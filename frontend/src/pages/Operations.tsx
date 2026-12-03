@@ -103,6 +103,8 @@ function WaterUsageAnalyticsPanel() {
 
 function HealthWorkspace() {
   const [tab, setTab] = useState('inspections');
+  const { inspectionTarget } = useApp();
+  useEffect(() => { if (inspectionTarget != null) setTab('inspections'); }, [inspectionTarget]);
   const sections = [
     { id: 'inspections', label: 'Inspecciones' },
     { id: 'monitoring', label: 'Monitoreo' },

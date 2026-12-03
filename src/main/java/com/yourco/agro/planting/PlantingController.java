@@ -1,5 +1,6 @@
 package com.yourco.agro.planting;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +17,10 @@ public class PlantingController {
   public PlantingController(PlantingService service) { this.service = service; }
 
   @GetMapping
+  @Operation(summary = "Consultar los ciclos de una finca y su balance de siembra",
+    description = "Cada ciclo incluye summary con área en hectáreas y plantas del plan aprobado, ejecución acumulada, "
+      + "saldo por ejecutar y última muestra de establecimiento. Los lotes informan cantidades reservada, "
+      + "consumida, física restante y disponible para otros planes.")
   public Map<String, Object> list(@RequestParam long farmId) { return service.list(farmId); }
 
   @PostMapping("/cycles")
@@ -52,6 +57,8 @@ public class PlantingController {
   public Map<String, Object> plan(@Valid @RequestBody PlanRequest request) { return service.createPlan(request); }
 
   @PostMapping("/plans/{id}/approve")
+  @Operation(summary = "Aprobar el plan y reservar sus plantas objetivo",
+    description = "La aprobación requiere saldo libre suficiente en el lote de material. Un saldo insuficiente devuelve 409.")
   public Map<String, Object> approvePlan(@PathVariable long id, @Valid @RequestBody Decision request) {
     return service.decidePlan(id, request, true);
   }
@@ -66,7 +73,12 @@ public class PlantingController {
 
   @PostMapping("/plans/{id}/executions")
   @ResponseStatus(HttpStatus.CREATED)
-  public Map<String, Object> execution(@PathVariable long id, @Valid @RequestBody ExecutionRequest request) {
+  @Operation(summary = "Registrar una jornada parcial de siembra",
+    description = "Cada jornada consume del lote las plantas sembradas y las descartadas en campo. "
+      + "Enviar el mismo requestId (UUID) y los mismos datos para el mismo plan devuelve la ejecución original. "
+      + "Reutilizar el identificador con otros datos devuelve 409. Los clientes anteriores pueden omitir requestId, "
+      + "en cuyo caso cada envío registra una jornada independiente.")
+  public ExecutionReceipt execution(@PathVariable long id, @Valid @RequestBody ExecutionRequest request) {
     return service.execute(id, request);
   }
 

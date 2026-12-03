@@ -9,6 +9,7 @@ import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionService;
+import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.inspections.TreatmentFollowupController;
 import com.yourco.agro.inspections.TreatmentFollowupService;
 import com.yourco.agro.persistence.JpaSql;
@@ -43,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({InspectionController.class, TreatmentFollowupController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class,
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class,
   TreatmentFollowupService.class, InventoryService.class, FinanceService.class, TreatmentFollowupApiTest.DatabaseConfig.class})
 class TreatmentFollowupApiTest {
   @TestConfiguration

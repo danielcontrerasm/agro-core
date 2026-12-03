@@ -1,6 +1,6 @@
 # Crop Management Requirements Audit
 
-Last reviewed **2026-11-26**.
+Last reviewed **2026-11-30**.
 
 This document covers fields and blocks, rows and plant positions, crop and
 variety catalogs, planting cycles and execution, establishment, phenology,
@@ -9,8 +9,8 @@ regional calendars, agronomist access, and the Agronomic Center.
 ## Overall coverage
 
 The planting workflow supports the main operations from cycle creation to
-establishment checks and phenology. The recorded browser coverage is strongest
-for creating the cycle, evaluating the lot and registering planting material.
+establishment checks and phenology. Browser coverage includes receiving material,
+approving a plan, recording partial executions and checking a sample after establishment.
 Automation, catalog lifecycle, permissions and unified audit history remain open.
 
 ## Status legend
@@ -28,11 +28,11 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | --- | --- | --- | --- |
 | Crop master catalog | Implemented | Farm-scoped crop records, codes, names, active state, and catalog UI. | Richer agronomic reference attributes and complete lifecycle editing/archive. |
 | Crop varieties | In progress | Varieties are associated with parent crops and selectable in planting workflows. | Seed/source, maturity, resistance, supplier data, and full lifecycle management. |
-| Planting cycles | In progress | Cycles store block/row, crop/variety, planting window, expected harvest, current stage, and stage history. Planned area and density belong to associated planting plans; actual area and plant counts belong to execution records. | Cycle-level area reconciliation, automatic stage transitions, replant links, and planned-versus-actual lifecycle reconciliation. |
+| Planting cycles | In progress | The cycle summary compares approved and recorded area and plant counts, includes the first and last execution dates, and shows the latest establishment sample. | Subarea overlap checks, automatic stage transitions, and replant links. |
 | Site/lote evaluation | Implemented | Assessment creation, review, approval, and rejection are available in the cycle workflow. | More rule-based risk validation and richer assessment history. |
-| Planting material | Implemented | Material lots can be registered and accepted or rejected before planting. | Complete lot-document lifecycle and stronger catalog validation. |
+| Planting material | Implemented | Approval reserves the target population from the accepted lot. Field executions consume material and closing the cycle releases outstanding reservations. | Complete lot-document lifecycle and stronger catalog validation. |
 | Planting plan and execution | Implemented | Area, density, responsible person, approval, task creation, and execution are available. | Calendar- and stage-driven scheduling and broader task automation. |
-| Establishment and phenology | In progress | Checks record inspected, surviving, dead, and replaced plant counts; dated stage observations and history are available. | Structured resowing follow-up, automatic replacement work, stage progression, alerts, and stronger cycle reconciliation. |
+| Establishment and phenology | In progress | Row-level mortality checks link to an assigned resowing task, material lot, field execution and establishment verification. | Configurable mortality thresholds, stage progression and cycle-level alerts. |
 | Regional calendars | In progress | Annual/perennial rules, suggestions, preparation lead time, and cycle-window validation exist. | Reusable templates, weather context, and automatic work generation. |
 | Agronomist access | In progress | AGRONOMIST role, agronomic access checks, configuration access, and approvals exist. | Capability-based, delegated, time-bound, regional, or module-specific permissions. |
 | Crop scheduling automation | Missing | Approved planting plans can create tasks manually. | Automatic preparation, planting, replanting, and stage-driven task generation. |
@@ -45,11 +45,11 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | CM-01 | Store farm-scoped crop master records with code, name, and active state. | Implemented | `V14__crop_variety_catalog.sql`, `CropCatalogController`, `CropCatalogService`, and catalog UI. | Add richer agronomic attributes and shared reference-data support. |
 | CM-02 | Store varieties and associate each variety with its parent crop. | In progress | Crop/variety persistence and API/UI association exist. | Add maturity, resistance, source, supplier, edit, archive, and approval lifecycle. |
 | CM-03 | Associate blocks, planting cycles, and material lots with crop and variety records. | Implemented | Catalog identifiers are wired into block, cycle, and material-lot workflows. | Gradually make catalog references mandatory for legacy-compatible records. |
-| CM-04 | Record a crop cycle by block with crop, variety, dates, area, expected harvest, and growth stage. | In progress | `PlantingDtos`, `PlantingController`, cycle persistence, and the Planting page provide the core flow. The cycle stores planting dates, expected harvest, current stage, and stage history; planned area/density are held by planting plans, and actual area/plant counts by execution records. | Add a cycle-level view and reconciliation of planned versus actual area and dates, automatic stage changes, and replant links. |
+| CM-04 | Record a crop cycle by block with crop, variety, dates, area, expected harvest, and growth stage. | In progress | The cycle view shows the planting window and expected harvest, approved area and population, actuals from each execution, outstanding balances and the most recent establishment sample. | Validate coverage geometry and add automatic stage changes and replant links. |
 | CM-05 | Evaluate a lot/site before planting, including risks and technical approval. | Implemented | Site-assessment creation, review, approval, and rejection are available from cycle details. | Add rule-based risk validation and more complete assessment history. |
-| CM-06 | Register planting-material lots and accept or reject them before use. | Implemented | Material-lot creation and decision endpoints are available in the planting workflow. | Complete document/certificate lifecycle and stronger lot-to-cycle traceability. |
+| CM-06 | Register planting-material lots and accept or reject them before use. | Implemented | Lot acceptance, reservations by approved plan, field consumption and balances are available in the planting workflow. | Complete document and certificate lifecycle. |
 | CM-07 | Create, approve, and execute a planting plan with area, density, responsible person, and target window. | Implemented | Planting-plan persistence, approval/cancellation, task creation, execution records, and UI controls exist. | Add reusable plan templates and automatic scheduling from calendar rules. |
-| CM-08 | Record establishment checks, survival, mortality, replacement, and resowing follow-up. | In progress | Establishment-check endpoint and cycle follow-up UI store inspected, surviving, dead, and replaced plant counts with dated notes. | Add structured resowing follow-up, automatic replacement work generation, count reconciliation, and cycle-level alerts. |
+| CM-08 | Record establishment checks, survival, mortality, replacement, and resowing follow-up. | In progress | Row-level checks record the sample and losses. An authorized user can schedule a resowing, and its task, consumption and subsequent survival count remain linked to that check. | Add configurable thresholds, unclassified counts and alerts. |
 | CM-09 | Record dated phenological stage observations for each cycle. | Implemented | Stage endpoint, stage history, and Planting page controls are available. | Add automatic progression rules and stage-based task triggers. |
 | CM-10 | Maintain regional annual and perennial planting calendars by region, crop, and optional variety. | In progress | `V15__agronomist_role_and_planting_calendars.sql`, calendar API, suggestions, and Settings UI exist. | Add reusable regional templates, weather-aware recommendations, and automatic preparation/replanting tasks. |
 | CM-11 | Give agronomists agronomic configuration and approval access without team administration. | In progress | `AGRONOMIST` role, `FarmAccess.requireAgronomic`, module checks, and role-aware Settings UI exist. | Add capability-level permissions, delegation, expiry, and region/module scope. |
@@ -62,10 +62,10 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 ## Implemented user-facing workflow
 
 **Siembra y ciclos** lists cycles by lot and opens the selected cycle's detail.
-The overview shows planned dates, its block, planned area across its plans,
-and the target and recorded plant counts. Progress counts five documented
+The overview shows planned dates, its block, approved and recorded area and
+population, and balances due. Progress counts five documented
 milestones. These are site approval, accepted planting material, plan approval,
-recorded execution, and an establishment check. Phenological stage comes from
+completion of planned area and population, and explicit cycle closure. Phenological stage comes from
 the cycle's stage observations. The page supports the following actions.
 
 1. Create and view a crop cycle.
@@ -73,8 +73,58 @@ the cycle's stage observations. The page supports the following actions.
 3. Register and accept/reject planting material.
 4. Create and approve the planting plan.
 5. Generate work and record field execution.
-6. Record establishment and replacement follow-up.
+6. Inspect establishment by row, assign a resowing for the recorded losses, and verify the replacement plants.
 7. Update and review phenological stages.
+
+### Material and cycle balances
+
+Approving a plan reserves its target plant count from the selected lot. Simultaneous
+approvals share the lot's available balance. Each partial execution consumes the
+plants planted and the plants discarded in the field. Only planted plants count
+toward the cycle's population target. Explicitly closing the cycle releases its
+outstanding reservations.
+
+The farm's planting response exposes `quantityConsumed` and `quantityReserved`
+on each plan and lot. For a lot, `quantityRemaining` is accepted material minus
+field consumption. `quantityAvailable` is the nonnegative quantity still free
+for other plans after reservations. An accepted lot of 1,000 fully reserved
+plants, with executions of 400 and 350 and no discards, has 250 plants on hand,
+250 reserved and zero available for a different plan.
+
+For existing records, migration V45 reconstructs consumption from recorded executions.
+It distributes remaining whole plants among approved plans in open cycles, in approval
+order. Historical consumption above the accepted quantity remains visible as a physical
+deficit, with zero material available for new reservations.
+
+Clients can send a UUID in the optional `requestId` field of
+`POST /api/v1/planting/plans/{id}/executions`. Use the same UUID and payload
+when retrying a workday after an interrupted response. The API returns the
+original execution and event identifiers with HTTP 201. Reusing that UUID on
+the same plan with different execution details returns HTTP 409. Sending a
+request without a UUID records a new execution if the plan and lot allow it.
+
+Each cycle's `summary` includes approved, executed and remaining area (ha) and
+population, first and last execution dates, and the count of living plants in
+the latest sample together with its sample size and inspection date. Before
+the first inspection these sample fields are `null`. Recording a partial
+execution or an establishment inspection leaves the cycle open.
+
+### Resowing after a mortality check
+
+In **Seguimiento**, record the sample and select its row. A cycle assigned to one row uses that row by default.
+Checks with a known row and outstanding losses can generate one resowing task. Choose the responsible farm
+member, date, accepted material lot and plant count. The count is limited to the dead plants in that sample
+minus replacements already recorded. A check with no identifiable row remains available in history.
+
+The task links **Mi trabajo de hoy** to the original check. Scheduling reserves the planned quantity.
+The assigned worker or an agronomic manager records the date and number actually replanted, which consumes
+that material and releases any unused reservation. An agronomic manager then records the verification date
+and how many took root, from zero to the quantity replanted. Verification completes the task. The original
+mortality sample and initial planting totals stay available for comparison. The farm workflow response
+includes a `resowings` collection with dates, counts, and identifiers for the check, row, assignee, task and lot.
+Closing a cycle cancels scheduled resowings and releases their reservations. Repeating a successful scheduling,
+execution or verification with the same data returns the existing resowing. A different submission for the same
+completed step returns HTTP 409.
 
 Crop and variety catalogs and regional calendars are managed from **Configuración**.
 **Ver calendario** opens the regional calendar directly from the cycle workspace.
@@ -140,6 +190,11 @@ farm access; write routes also require CSRF protection.
 | POST | `/api/v1/planting/plans/{id}/task` | Generate a field task from an approved plan. |
 | POST | `/api/v1/planting/plans/{id}/executions` | Record field execution of a planting plan. |
 | POST | `/api/v1/planting/cycles/{id}/establishment-checks` | Record establishment, survival, mortality, or replacement follow-up. |
+| GET | `/api/v1/tasks/assignees?farmId={farmId}` | List assignable members by ID and display name for users with agronomic permissions. |
+| POST | `/api/v1/planting/establishment-checks/{checkId}/resowings` | Schedule the resowing, reserve material and create the task. |
+| GET | `/api/v1/planting/resowings/{id}` | Read the resowing within the authorized farm. |
+| POST | `/api/v1/planting/resowings/{id}/execution` | Record the actual count, consume material and submit the task for review. |
+| POST | `/api/v1/planting/resowings/{id}/verification` | Record the number that took root and complete the task. |
 | POST | `/api/v1/planting/cycles/{id}/stages` | Record a phenological stage observation. |
 
 ### Regional planting calendars
@@ -165,6 +220,21 @@ JPA queries for their Flyway-managed tables. Approval and execution writes run i
 JPA transactions with version checks. [JPA persistence](../README.md#jpa-persistence)
 
 ### Tested functionality and results
+
+The planting regression cases include a MockMvc/PostgreSQL test with independent
+transactions for competing approvals, partial execution replay, material balances,
+establishment sampling, and reservation release at closure. The connected
+Playwright scenario discards the successful HTTP response for the second
+partial execution, reloads the page, resubmits the same workday, records the
+sample and reads back the cycle. On November 30, 2026 all three planting API
+tests passed with disposable PostGIS, and the browser scenario passed in
+desktop and mobile Chrome profiles. The table below records earlier runs.
+[Planting API tests](../src/test/java/com/yourco/agro/PlantingPostgresTest.java) · [Connected planting scenario](../frontend/tests/planting-balance.spec.ts)
+
+The connected resowing scenario passed on desktop and mobile Chrome with separate worker and administrator
+sessions. A check recorded 12 dead plants on row SURCO-08. The administrator scheduled 10 replacements,
+the worker replanted 8, and the administrator verified that 6 took root. Reloading showed a completed task
+and 22 available plants in the original lot of 30. [Connected resowing scenario](../frontend/tests/planting-resowing.spec.ts)
 
 | Automated test | Verified functionality | November 25, 2026 result |
 | --- | --- | --- |
@@ -199,8 +269,7 @@ script in `scripts/qa-modulos/`. [QA execution guide](../frontend/tests/manual-a
 4. Add unified crop-cycle approvals, history, and change traceability.
 5. Add field, block and row editing, geometry validation, and individual plant
    tracking within the row inventory.
-6. Add a connected test for the full planting chain from plan approval through
-   execution, establishment and dated phenology. Add coverage for calendar
+6. Extend connected coverage to dated phenology. Add coverage for calendar
    edits and deactivation, field exports, row position history and the Agronomic
    Center's block selection, layer controls and priority indicators.
 

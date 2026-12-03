@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { verifyFertilizationEvidenceRecovery } from './support/fertilization-evidence-qa';
 import { verifyFertilizationFarmCoverage } from './support/fertilization-map-qa';
+import { verifyFertilizationSpatialCoverage } from './support/fertilization-spatial-qa';
 import { verifyFertilizationConcurrentSave, verifyFertilizationMonthlySchedule, type ShowFertilizationStep } from './support/fertilization-resilience-qa';
 import { attachDemoPhoto, walkthrough } from '../qa/walkthrough';
 import type { FertilizationApplication, FertilizationData } from '../src/lib/fertilization';
@@ -216,20 +217,23 @@ async function workerSession(baseURL: string, credentials: { email: string; pass
 test('connected recurring fertilization keeps occurrence balances and posts compatible inventory consumption', async ({ page }, info) => {
   test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requires the isolated QA backend.');
   if (process.env.AGRO_MODULE_CONNECTED === '1') {
-    await walkthrough(({ page, step }) => connectedFertilization(page, info,
-      (title, explanation, focus) => step(title, explanation, async () => focus)), 'Fertilización en PostGIS')({ page }, info);
+    await walkthrough(async ({ page, step }) => {
+      const show: ShowFertilizationStep = (title, explanation, focus) => step(title, explanation, async () => focus);
+      if (process.env.AGRO_MODULE_COVERAGE_ONLY === '1') {
+        const { farm, admin } = await prepareFertilizationFarm(page, 'Finca QA del mapa del plan');
+        await verifyFertilizationSpatialCoverage(page, farm.id, admin.id, show);
+        return;
+      }
+      await connectedFertilization(page, info, show);
+    }, 'Fertilización en PostGIS')({ page }, info);
     return;
   }
   test.setTimeout(120_000);
   await connectedFertilization(page, info);
 });
 
-async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFertilizationStep) {
+async function prepareFertilizationFarm(page: Page, name: string) {
   const api = '/api/v1';
-  const recurrenceEnd = localDate();
-  const firstScheduled = new Date(`${recurrenceEnd}T12:00:00Z`);
-  firstScheduled.setUTCDate(firstScheduled.getUTCDate() - 7);
-  const scheduledOn = firstScheduled.toISOString().slice(0, 10);
   const credentials = { email: `fertilizacion-${randomUUID()}@example.com`, password: randomUUID() };
   await expect(await page.request.post(`${api}/auth/register`, {
     headers: await csrfHeaders(page.request), data: { name: 'AgroVision QA', ...credentials },
@@ -242,7 +246,17 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
     await expect(response).toBeOK();
     return await response.json() as { id: number };
   }
-  const farm = await create('farms', { name: 'Finca QA de fertilización recurrente' });
+  const farm = await create('farms', { name });
+  return { admin, headers, create, farm };
+}
+
+async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFertilizationStep) {
+  const api = '/api/v1';
+  const recurrenceEnd = localDate();
+  const firstScheduled = new Date(`${recurrenceEnd}T12:00:00Z`);
+  firstScheduled.setUTCDate(firstScheduled.getUTCDate() - 7);
+  const scheduledOn = firstScheduled.toISOString().slice(0, 10);
+  const { admin, headers, create, farm } = await prepareFertilizationFarm(page, 'Finca QA de fertilización recurrente');
   async function createWorker(name: string) {
     const credentials = { email: `fertilizacion-${randomUUID()}@example.com`, password: randomUUID() };
     await expect(await page.request.post(`${api}/auth/register`, { headers, data: { name, ...credentials } })).toBeOK();
@@ -373,7 +387,7 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
   await expect(dialog).toContainText('1.000 COP');
   const applicationPhotos = await attachDemoPhoto(page, dialog, 'aplicacion-qa.png', 'Aplicación parcial de fertilización');
   await show?.('Subir una foto de la aplicación', 'La aplicación de 4 kg conserva su evidencia, la salida de inventario y el costo asociado.', applicationPhotos);
-  await dismiss.click();
+  await page.reload();
   await page.getByRole('button', { name: 'Planes', exact: true }).click();
   await expect(planRow).toContainText('20 / 4 kg');
   await openApplication();
@@ -410,10 +424,9 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
   await expect(coverage).toContainText('Mapa de ejecución del plan');
   await coverage.getByRole('combobox', { name: 'Ocurrencia de cobertura' }).selectOption({ index: 1 });
   const totals = coverage.getByLabel('Cobertura y producto del plan');
-  await expect(totals.getByText('0,4 ha', { exact: true })).toBeVisible();
-  await expect(coverage).toContainText('0,6 ha');
-  await expect(coverage).toContainText('6 kg');
-  if (show) await show('Consultar el mapa de ejecución del plan', 'La primera recurrencia muestra 0,4 ha ejecutadas, 0,6 ha pendientes y un saldo de producto de 6 kg.', coverage);
+  await expect(totals.getByText('6 kg', { exact: true })).toBeVisible();
+  await expect(coverage.getByLabel('Zona por verificar', { exact: true }).first()).toBeVisible();
+  if (show) await show('Consultar un registro sin perímetro', 'La primera recurrencia conserva los 6 kg pendientes. Su aplicación histórica no delimita la zona tratada.', coverage);
   else await info.attach('mapa-del-plan-parcial', { body: await coverage.screenshot(), contentType: 'image/png' });
   await coverage.getByRole('combobox', { name: 'Ocurrencia de cobertura' }).selectOption({ index: 2 });
   await expect(coverage).toContainText('10 kg');
@@ -443,7 +456,7 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
   const firstCompletion = await completeApplication(firstTask.taskId, 6, 0.6);
   expect(firstCompletion.costCop).toBe(1500);
   await show?.('Completar la primera recurrencia', 'La segunda pasada completa los 10 kg previstos para la primera recurrencia.', dialog.getByText('1.500', { exact: false }).first());
-  await dismiss.click();
+  await page.reload();
   await page.getByRole('button', { name: 'Planes', exact: true }).click();
   await expect(planRow).toContainText('20 / 10 kg');
 
@@ -487,7 +500,6 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
     expect(workerApplication).not.toHaveProperty('financialEntryId');
     await expect(dialog.getByText('Costo contabilizado', { exact: true })).toHaveCount(0);
     await show?.('Completar la segunda recurrencia como operario', 'El operario registra 10 kg en su ocurrencia. La aplicación queda vinculada a su cuenta y el costo queda reservado a los roles autorizados.', dialog.getByText('Salida de inventario', { exact: true }));
-    await dismiss.click();
     await page.goto('/#tasks');
     await taskCards.click();
     await taskDetail.getByLabel('Notas y novedades').fill('Aplicación de fertilización completada según el plan QA.');
@@ -529,10 +541,10 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
   }
   const coverageOccurrence = coverage.getByRole('combobox', { name: 'Ocurrencia de cobertura' });
   await coverageOccurrence.selectOption(String(firstTask.taskId));
-  await expect(totals.getByText('1 ha', { exact: true })).toHaveCount(2);
-  await expect(coverage).toContainText('Si se superponen, una misma zona puede contarse más de una vez.');
+  await expect(coverage.getByLabel('Zona por verificar', { exact: true }).first()).toBeVisible();
+  await expect(coverage.getByLabel('Zona cubierta', { exact: true })).toHaveCount(0);
   await coverageOccurrence.selectOption(String(secondTask.taskId));
-  await expect(coverage.getByText(/Si se superponen/)).toHaveCount(0);
+  await expect(coverage.getByLabel('Zona por verificar', { exact: true }).first()).toBeVisible();
 
   const finalStock = await page.request.get(`${api}/inventory?farmId=${farm.id}`);
   await expect(finalStock).toBeOK();
@@ -556,8 +568,10 @@ async function connectedFertilization(page: Page, info: TestInfo, show?: ShowFer
     expect.objectContaining({ category: 'FERTILIZERS', amount, blockId: block.id, sourceType: 'FERTILIZATION_APPLICATION' }))));
   expect(new Set(expenses.map(entry => entry.sourceId)).size).toBe(3);
   await show?.('Verificar las dos recurrencias cerradas', 'Cada tarea quedó en 10 de 10 kg. Se verificaron tres aplicaciones, tres gastos por 5.000 COP en total y un saldo final de 6 kg en el lote.', taskTable);
-  await dismiss.click();
+  await page.reload();
+  await expect(page.getByLabel('Seleccionar finca', { exact: true })).toHaveValue(String(farm.id));
   await verifyFertilizationFarmCoverage(page, show);
+  await verifyFertilizationSpatialCoverage(page, farm.id, admin.id, show);
   const scenario = { farmId: farm.id, blockId: block.id, analysisId: analysis.id };
   await verifyFertilizationMonthlySchedule(page, scenario, show);
   await verifyFertilizationConcurrentSave(page, scenario, show);

@@ -5,13 +5,18 @@ import { useApp } from '../context';
 import { api } from '../lib/api';
 import { localDate, number } from '../lib/domain';
 import { readDemo, saveDemo } from '../lib/demo';
-import { assessmentLabels, demoInspections, incidence, inspectionCsv, inspectionDemoKey, loadSanitaryProblemsDemo } from '../lib/inspections';
+import { assessmentLabels, demoInspections, incidence, inspectionCsv, inspectionDemoKey, loadSanitaryProblemsDemo, pendingInspectionVisits, visitDueDate } from '../lib/inspections';
+import { farmDateTimeInput } from '../lib/farm-business-date';
+import { withDemoVisitSchedules } from '../lib/inspection-visit-work';
 import type { Inspection, NewInspection, SanitaryProblem, AssessmentStatus } from '../lib/inspections';
 import { addDemoMonitoringAlert, followingMonitoringWindow, monitoringDate } from '../lib/inspection-monitoring';
 import type { DemoMonitoredInspection, MonitoringAlert, MonitoringPlan } from '../lib/inspection-monitoring';
 import { Badge, Empty, Loading, Modal, Notice, Panel } from '../components/ui';
 import InspectionActions from '../components/InspectionActions';
+import InspectionReviewHistory from '../components/InspectionReviewHistory';
+import { demoReviewHistory } from '../lib/inspections';
 import InspectionMonitoring from '../components/InspectionMonitoring';
+import InspectionFocusDetails from '../components/InspectionFocusDetails';
 import InspectionOverview from '../components/InspectionOverview';
 import '../inspections.css';
 
@@ -26,10 +31,11 @@ function InspectionStatus({ record }: { record: Inspection }) {
 }
 
 export default function Inspections({ navigation, monitoring = false }: { navigation: ReactNode; monitoring?: boolean }) {
-  const { data, mode, farmId, profile, role, search, notify } = useApp();
+  const { data, mode, farmId, profile, role, search, notify, refreshVisitWork, inspectionTarget, clearInspectionTarget } = useApp();
   const [records, setRecords] = useState<DemoMonitoredInspection[]>([]);
   const [problems, setProblems] = useState<SanitaryProblem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [focusRefresh, setFocusRefresh] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState(false);
@@ -37,6 +43,8 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
   const [monitoringPlan, setMonitoringPlan] = useState<MonitoringPlan>();
   const [selected, setSelected] = useState<Inspection | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [savingFocus, setSavingFocus] = useState(false);
+  const detailBusy = reviewBusy || savingFocus;
   const [block, setBlock] = useState('');
   const [problem, setProblem] = useState('');
   const [from, setFrom] = useState('');
@@ -45,11 +53,18 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
   const register = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let active = true; setLoading(true); setError(''); setLoadError(''); setSelected(null); setForm(false); setCatalog(false); setMonitoringPlan(undefined); setRecords([]); setProblems([]);
-    if (mode === 'demo') { setRecords(readDemo(inspectionDemoKey, demoInspections())); setProblems(loadSanitaryProblemsDemo().filter(problem => problem.active)); setLoading(false); return; }
-    Promise.all([api.inspections(farmId), api.sanitaryProblems(farmId)]).then(([saved, catalog]) => { if (active) { setRecords(saved); setProblems(catalog); } })
+    if (mode === 'demo') { setRecords(withDemoVisitSchedules(readDemo(inspectionDemoKey, demoInspections()))); setProblems(loadSanitaryProblemsDemo()); setLoading(false); return; }
+    Promise.all([api.inspections(farmId), api.sanitaryProblems(farmId, true)]).then(([saved, catalog]) => { if (active) { setRecords(saved); setProblems(catalog); } })
       .catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : 'No se pudieron cargar las inspecciones y el catálogo.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [farmId, mode]);
+  useEffect(() => {
+    if (inspectionTarget == null || loading || loadError) return;
+    const target = records.find(record => record.farmId === farmId && record.id === inspectionTarget);
+    if (target) { setError(''); setSelected(target); }
+    else setError('Esta visita ya no está disponible en la finca seleccionada.');
+    clearInspectionTarget();
+  }, [inspectionTarget, clearInspectionTarget, loading, loadError, records, farmId]);
   function persist(next: DemoMonitoredInspection[]) {
     if (mode === 'demo' && !saveDemo(inspectionDemoKey, next)) throw new Error('No se pudo guardar la demostración.');
     setRecords(next);
@@ -63,10 +78,14 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
       inspectorName: profile.user.name, version: 0,
     };
     persist([mode === 'demo' ? addDemoMonitoringAlert(saved) : saved, ...records]); setForm(false); notify('Inspección registrada.');
+    if (saved.parentInspectionId != null) void refreshVisitWork();
   }
   function updateRecord(saved: Inspection) {
     // Demo threshold alerts are stored with their source inspection.
+    const previous = records.find(record => record.id === saved.id);
     persist(records.map(record => record.id === saved.id ? { ...record, ...saved } : record));
+    if (previous && (previous.canceledAt !== saved.canceledAt || previous.resolved !== saved.resolved
+      || previous.assessmentStatus !== saved.assessmentStatus)) void refreshVisitWork();
   }
   function reviewDemoAlert(alert: MonitoringAlert) {
     const source = records.find(record => record.id === alert.inspectionId);
@@ -79,13 +98,21 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
     setForm(true);
   }
   async function review(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!selected || selected.canceledAt || reviewBusy) return;
+    event.preventDefault(); if (!selected || selected.canceledAt || detailBusy) return;
     const fields = new FormData(event.currentTarget);
     const payload = { assessmentStatus: String(fields.get('assessmentStatus')) as AssessmentStatus, resolved: fields.get('resolved') === 'on', reviewNotes: String(fields.get('reviewNotes')).trim(), version: selected.version };
     setError(''); setReviewBusy(true);
     try {
       if (!selected.affectedPlants && payload.assessmentStatus === 'CONFIRMED') throw new Error('No se puede confirmar una afectación sin plantas afectadas.');
-      const saved = mode === 'live' ? await api.reviewInspection(selected.id, payload) : { ...selected, ...payload, reviewedByUserId: profile.user.id, reviewedAt: new Date().toISOString(), version: selected.version + 1 };
+      let saved: Inspection;
+      if (mode === 'live') {
+        saved = await api.reviewInspection(selected.id, payload);
+      } else {
+        const entry = { ...payload, version: selected.version + 1, reviewedByUserId: profile.user.id,
+          reviewerName: profile.user.name, reviewedAt: new Date().toISOString() };
+        saved = { ...selected, ...payload, version: entry.version, reviewedByUserId: entry.reviewedByUserId,
+          reviewedAt: entry.reviewedAt, reviewHistory: [entry, ...demoReviewHistory(selected)] };
+      }
       updateRecord(saved); setSelected(null); notify('Revisión guardada.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setReviewBusy(false); }
   }
@@ -94,6 +121,9 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
     && `${record.problemName} ${record.symptoms} ${record.inspectorName}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))
     .sort((first, second) => second.inspectedAt.localeCompare(first.inspectedAt) || second.id - first.id);
   const farmRecords = records.filter(record => record.farmId === farmId);
+  const activeProblems = problems.filter(problem => problem.active);
+  const pendingVisitIds = pendingInspectionVisits(farmRecords, problems);
+  const today = farmDateTimeInput().slice(0, 10);
   const blockLabel = (id: number) => data.blocks.find(item => item.id === id)?.code ?? `Bloque #${id}`;
   const rowLabel = (id?: number | null) => id == null ? 'Todo el bloque' : data.rows.find(item => item.id === id)?.rowCode ?? `Surco #${id}`;
   const openRecord = (record: Inspection | null) => { setError(''); setSelected(record); };
@@ -111,7 +141,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
       {!monitoring && <div className="heading-buttons">
         <button className="button secondary" onClick={showRegister}><ClipboardList size={17} />Registro de inspección</button>
         <button className="button secondary" disabled={loading || !!loadError} onClick={() => setCatalog(true)}><Bug size={17} />Catálogo de plagas</button>
-        <button className="button" disabled={!data.blocks.length || !problems.length || loading} onClick={() => showInspectionForm()}><Plus size={17} />Nueva inspección</button>
+        <button className="button" disabled={!data.blocks.length || !activeProblems.length || loading} onClick={() => showInspectionForm()}><Plus size={17} />Nueva inspección</button>
       </div>}
     </header>
     {navigation}
@@ -121,7 +151,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
       onRegister={plan => showInspectionForm({ plan })}
       onOpenInspection={id => openRecord(records.find(record => record.id === id) ?? null)}
       onReviewDemo={reviewDemoAlert} />) : <>
-    {!loading && !loadError && <InspectionOverview records={farmRecords} problems={problems} onOpen={openRecord} onShowRegister={showRegister} />}
+    {!loading && !loadError && <InspectionOverview focusRefresh={focusRefresh} records={farmRecords} problems={problems} pendingVisitIds={pendingVisitIds} onOpen={openRecord} onShowRegister={showRegister} />}
     <Panel className="inspection-register">
       <div className="inspection-register-header">
         <div><h2 ref={register} tabIndex={-1}>Inspecciones fitosanitarias</h2><p>Historial de hallazgos, evaluaciones y próximas visitas.</p></div>
@@ -129,7 +159,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
       </div>
       <div className="record-filters inspection-filters">
         <label>Bloque<select value={block} onChange={event => setBlock(event.target.value)}><option value="">Todos los bloques</option>{data.blocks.map(item => <option key={item.id} value={item.id}>{item.code}</option>)}</select></label>
-        <label>Problema<select value={problem} onChange={event => setProblem(event.target.value)}><option value="">Todos los problemas</option>{problems.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
+        <label>Problema<select value={problem} onChange={event => setProblem(event.target.value)}><option value="">Todos los problemas</option>{problems.map(item => <option key={item.code} value={item.code}>{item.name}{item.active ? '' : ' (inactivo)'}</option>)}</select></label>
         <label>Desde<input type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label>
         <label>Hasta<input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
       </div>
@@ -141,7 +171,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
             <td role="cell" data-heading="Incidencia"><strong>{number(record.incidencePercent, 1)} %</strong><small className="table-subtitle">{number(record.affectedPlants)} de {number(record.inspectedPlants)} plantas</small></td>
             <td role="cell" data-heading="Severidad y área">{number(record.severityPercent, 1)} %<small className="table-subtitle">{record.affectedAreaHa == null ? 'Área sin dato' : `${number(record.affectedAreaHa, 3)} ha`}</small></td>
             <td role="cell" data-heading="Evaluación"><InspectionStatus record={record} /></td>
-            <td role="cell" data-heading="Próxima visita">{visitDate(record.nextVisit)}{!record.canceledAt && record.nextVisit < localDate() && !record.resolved && record.assessmentStatus !== 'DISCARDED' && <small className="table-subtitle inspection-overdue">Visita vencida</small>}</td>
+            <td role="cell" data-heading="Próxima visita"><time dateTime={visitDueDate(record)}>{visitDate(visitDueDate(record))}</time>{pendingVisitIds.has(record.id) && visitDueDate(record) < today && <small className="table-subtitle inspection-overdue">Visita vencida</small>}</td>
             <td role="cell"><button className="button secondary" aria-label={`Ver inspección ${record.id}`} onClick={() => openRecord(record)}><Eye size={17} />Ver detalle</button></td>
           </tr>)}</tbody>
         </table>
@@ -150,12 +180,12 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
     </>}
     {catalog && <Modal title="Catálogo de plagas y enfermedades" className="inspection-modal" wide onClose={() => setCatalog(false)}>
       <div className="inspection-dialog-body">
-        {problems.length ? <ul className="inspection-catalog">{problems.map(item => <li key={item.code}><Bug size={18} /><strong>{item.name}</strong><Badge tone={item.category === 'PEST' ? 'gold' : 'neutral'}>{item.category === 'PEST' ? 'Plaga' : 'Enfermedad'}</Badge></li>)}</ul>
+        {activeProblems.length ? <ul className="inspection-catalog">{activeProblems.map(item => <li key={item.code}><Bug size={18} /><strong>{item.name}</strong><Badge tone={item.category === 'PEST' ? 'gold' : 'neutral'}>{item.category === 'PEST' ? 'Plaga' : 'Enfermedad'}</Badge></li>)}</ul>
           : <Empty title="Catálogo vacío" description="Aún no hay problemas fitosanitarios disponibles." />}
       </div>
     </Modal>}
-    {form && <InspectionForm problems={problems} followUp={followUp} monitoringPlan={monitoringPlan} onSave={create} onClose={() => setForm(false)} />}
-    {selected && <Modal key={selected.id} title="Detalle de inspección" className="inspection-modal" wide onClose={() => !reviewBusy && setSelected(null)}>
+    {form && <InspectionForm problems={activeProblems} followUp={followUp} monitoringPlan={monitoringPlan} onSave={create} onClose={() => setForm(false)} />}
+    {selected && <Modal key={selected.id} title="Detalle de inspección" className="inspection-modal" wide onClose={() => !detailBusy && setSelected(null)}>
       <div className="inspection-dialog-body">
         <div className="inspection-detail-summary">
           <div className="inspection-detail-heading"><div><span>Inspección #{selected.id}</span><h3>{selected.problemName}</h3></div><InspectionStatus record={selected} /></div>
@@ -165,14 +195,14 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
           <div><dt>Incidencia</dt><dd>{number(selected.incidencePercent, 1)} %<span>{number(selected.affectedPlants)} de {number(selected.inspectedPlants)} plantas</span></dd></div>
           <div><dt>Severidad</dt><dd>{number(selected.severityPercent, 1)} %</dd></div>
           <div><dt>Área afectada</dt><dd>{selected.affectedAreaHa == null ? 'Sin dato' : `${number(selected.affectedAreaHa, 3)} ha`}</dd></div>
-          <div><dt>Próxima visita</dt><dd>{visitDate(selected.nextVisit)}</dd></div>
+          <div><dt>Próxima visita</dt><dd>{visitDate(visitDueDate(selected))}</dd></div>
         </dl>
         <section className="inspection-detail-section">
           <h3>Hallazgos en campo</h3>
           <dl className="inspection-detail-copy"><div><dt>Síntomas observados</dt><dd>{selected.symptoms}</dd></div><div><dt>Método de evaluación</dt><dd>{selected.severityMethod}</dd></div>
-            {selected.reviewNotes && <div><dt>Última revisión</dt><dd>{selected.reviewNotes}{selected.reviewedAt && <time dateTime={selected.reviewedAt}>{new Date(selected.reviewedAt).toLocaleString('es-CO')}</time>}</dd></div>}
           </dl>
         </section>
+        <InspectionReviewHistory inspection={selected} />
         {!selected.canceledAt && role !== 'WORKER' && <section className="inspection-detail-section">
           <h3>Evaluación del hallazgo</h3>
           <form className="inspection-review-form" onSubmit={review}>
@@ -180,10 +210,17 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
             <label className="inspection-checkbox"><input type="checkbox" name="resolved" defaultChecked={selected.resolved} /> Hallazgo resuelto</label>
             <label className="inspection-full-row">Justificación de la revisión<textarea name="reviewNotes" required maxLength={4000} defaultValue={selected.reviewNotes ?? ''} /></label>
             {error && <p role="alert" className="form-error inspection-full-row">{error}</p>}
-            <div className="form-actions inspection-full-row"><button className="button" disabled={reviewBusy}>Guardar revisión</button></div>
+            <div className="form-actions inspection-full-row"><button className="button" disabled={detailBusy}>Guardar revisión</button></div>
           </form>
         </section>}
-        <InspectionActions key={selected.id} inspection={selected} related={records} onOpen={id => openRecord(records.find(record => record.id === id) ?? null)} onUpdate={saved => { updateRecord(saved); setSelected(saved); }} onFollowUp={() => { showInspectionForm({ followUp: selected }); setSelected(null); }} onBusyChange={setReviewBusy} />
+        <InspectionFocusDetails inspection={selected} disabled={reviewBusy} onBusy={setSavingFocus} onSaved={() => setFocusRefresh(value => value + 1)} />
+        <div className="inspection-action-sections" inert={savingFocus}>
+          <InspectionActions inspection={selected} related={records} onOpen={id => openRecord(records.find(record => record.id === id) ?? null)} onUpdate={saved => { updateRecord(saved); setSelected(saved); }}
+            onSchedule={effectiveNextVisit => {
+              setRecords(previous => previous.map(visit => visit.id === selected.id ? { ...visit, effectiveNextVisit } : visit));
+              setSelected(current => current?.id === selected.id ? { ...current, effectiveNextVisit } : current);
+            }} onFollowUp={activeProblems.some(item => item.code === selected.problemCode) ? () => { showInspectionForm({ followUp: selected }); setSelected(null); } : undefined} onBusyChange={setReviewBusy} />
+        </div>
       </div>
     </Modal>}
   </>;
@@ -219,9 +256,6 @@ function InspectionForm({ problems, followUp, monitoringPlan, onSave, onClose }:
       setBusy(true); await onSave(payload);
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo registrar.'); } finally { setBusy(false); }
   }
-  const problemList = followUp && !problems.some(item => item.code === followUp.problemCode)
-    ? [...problems, { code: followUp.problemCode, name: followUp.problemName }]
-    : problems;
   return <Modal title="Nueva inspección fitosanitaria" className="inspection-modal" wide onClose={() => !busy && onClose()}>
     <form className="inspection-dialog-body inspection-editor" onSubmit={submit}>
       {mode === 'demo' && <Notice>Se guardará en la demostración de este navegador.</Notice>}
@@ -232,7 +266,7 @@ function InspectionForm({ problems, followUp, monitoringPlan, onSave, onClose }:
         <div className="inspection-form-grid">
           <label>Bloque<select required disabled={!!targetProblem} value={blockId} onChange={event => setBlockId(event.target.value)}><option value="">Seleccionar bloque</option>{data.blocks.map(item => <option key={item.id} value={item.id}>{item.code}</option>)}</select></label>
           <label>Surco<select name="rowId" key={blockId} disabled={!!followUp} defaultValue={followUp?.rowId ?? ''}><option value="">Todo el bloque</option>{data.rows.filter(item => item.block.id === Number(blockId)).map(item => <option key={item.id} value={item.id}>{item.rowCode}</option>)}</select></label>
-          <label>Problema sospechado<select name="problemCode" disabled={!!targetProblem} defaultValue={targetProblem}>{problemList.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
+          <label>Problema sospechado<select name="problemCode" disabled={!!targetProblem} defaultValue={targetProblem}>{problems.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
           <label>Fecha de inspección<input type="datetime-local" name="inspectedAt" required max={localTime} defaultValue={localTime} /></label>
         </div>
       </fieldset>

@@ -21,8 +21,9 @@ import static com.yourco.agro.inspections.InspectionMonitoringDtos.*;
 @Service
 public class InspectionMonitoringService {
   private static final String PLAN_SELECT = """
-    SELECT p.*, f.farm_id, i.id AS last_inspection_id, i.inspected_at AS last_inspected_at
+    SELECT p.*, f.farm_id, problem.active AS problem_active, i.id AS last_inspection_id, i.inspected_at AS last_inspected_at
     FROM phytosanitary_monitoring_plan p
+    JOIN phytosanitary_problem problem ON problem.code = p.problem_code
     JOIN block b ON b.id = p.block_id
     JOIN field f ON f.id = b.field_id
     LEFT JOIN phytosanitary_inspection i ON i.id = (
@@ -173,7 +174,7 @@ public class InspectionMonitoringService {
     var lastInspectionId = lastInspectionDate == null ? null : row.value("last_inspection_id", Long.class);
     boolean active = row.booleanValue("active");
     LocalDate nextDue = null;
-    if (active) {
+    if (active && row.booleanValue("problem_active")) {
       long completedWindows = lastInspectionDate == null ? 0 : ChronoUnit.DAYS.between(start, lastInspectionDate) / interval + 1;
       nextDue = start.plusDays(completedWindows * interval);
     }

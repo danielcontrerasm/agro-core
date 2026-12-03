@@ -1,0 +1,42 @@
+.fertilization-application-coverage {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.fertilization-application-coverage > h4,
+.fertilization-application-coverage > p {
+  margin: 0;
+}
+.fertilization-application-map {
+  height: 260px;
+  width: 100%;
+  border: 1px solid #bfd9ca;
+  border-radius: 10px;
+  background: #f0f6f1;
+  isolation: isolate;
+}
+.fertilization-application-map.is-drawing {
+  cursor: crosshair;
+}
+.fertilization-coverage-coordinates {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+}
+.fertilization-coverage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 580px) {
+  .fertilization-coverage-coordinates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fertilization-coverage-coordinates > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}

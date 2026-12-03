@@ -8,6 +8,8 @@ export interface AppState {
   mapFieldId: number; mapBlockId: number; setMapBlockId: (id: number) => void;
   setDate: (date: string) => void; setFarmId: (id: number) => void; setFieldContextId: (id: number) => void;
   navigate: (page: Page, settingsTab?: 'calendar') => void; notify: (message: string, error?: boolean) => void;
+  openInspection: (inspectionId: number) => void; inspectionTarget: number | null; clearInspectionTarget: () => void;
+  visitWorkRevision: number; refreshVisitWork: () => void;
   setTasks: Dispatch<SetStateAction<Task[]>>;
   createTask: (payload: Record<string, unknown>) => Promise<void>;
   updateTask: (task: Task, status: Task['status'], notes: string) => Promise<Task>;

@@ -5,21 +5,15 @@ import { useApp } from '../context';
 import { api } from '../lib/api';
 import { readCatalogDemo, readCatalogForFarm, saveCatalogDemo, type CropCatalog } from '../lib/catalog';
 import { roleLabels } from '../lib/domain';
-import { readDemo, saveDemo } from '../lib/demo';
+import { readDemoMembers, saveDemo } from '../lib/demo';
 import { loadSanitaryProblemsDemo, saveSanitaryProblemsDemo, type SanitaryProblem } from '../lib/inspections';
 import type { Member, Role } from '../lib/types';
 import { Badge, Modal, Notice, Panel } from '../components/ui';
 import { ResourceForm } from '../components/Forms';
 import RegionalCalendar from '../components/RegionalCalendar';
 
-const initialMembers: Member[] = [
-  { userId: 1, name: 'Daniel Contreras', email: 'daniel@agrovision.demo', role: 'ADMIN' },
-  { userId: 2, name: 'María Rodríguez', email: 'maria@agrovision.demo', role: 'WORKER' },
-  { userId: 3, name: 'Carlos Mendoza', email: 'carlos@agrovision.demo', role: 'WORKER' },
-];
-
 export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 'profile' | 'calendar' }) {
-  const { mode, profile, role, data, farmId, setDemoRole, resetDemo, notify, connect, search } = useApp();
+  const { mode, profile, role, data, farmId, setDemoRole, resetDemo, notify, connect, search, refreshVisitWork } = useApp();
   const [tab, setTab] = useState<string>(initialTab);
   const [members, setMembers] = useState<Member[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
@@ -43,7 +37,7 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
   useEffect(() => {
     if (tab !== 'team' || !teamVisible) return;
     setMembersError('');
-    if (mode === 'demo') { setMembers(readDemo(`members.${farmId}`, farmId === 1 ? initialMembers : [{ ...initialMembers[0], role: 'ADMIN' }])); return; }
+    if (mode === 'demo') { setMembers(readDemoMembers(farmId)); return; }
     let active = true;
     setMembersLoading(true);
     api.members(farmId).then(result => { if (active) setMembers(result); })
@@ -156,6 +150,7 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
         if (!saveSanitaryProblemsDemo(next)) throw new Error('No se pudo guardar el catálogo en el navegador.');
         setSanitaryCatalog(next);
       }
+      refreshVisitWork();
       notify(active ? 'Problema sanitario activado.' : 'Problema sanitario desactivado.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo actualizar el estado.'); }
     finally { setBusy(false); }

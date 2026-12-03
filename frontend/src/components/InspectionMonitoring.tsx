@@ -64,7 +64,8 @@ export default function InspectionMonitoring({
     return () => { active = false; };
   }, [farmId, mode, records, retry]);
 
-  const plans = mode === 'demo' ? demoPlans.map(plan => summarizeDemoPlan(plan, records)) : livePlans;
+  const isProblemActive = (code: string) => activeProblems.some(problem => problem.code === code);
+  const plans = mode === 'demo' ? demoPlans.map(plan => summarizeDemoPlan(plan, records, isProblemActive(plan.problemCode))) : livePlans;
   const alerts = mode === 'demo' ? records.flatMap(record => record.farmId === farmId && record.demoMonitoringAlert
     ? [{ ...record.demoMonitoringAlert, inspectionCanceledAt: record.canceledAt }] : []) : liveAlerts;
   const visibleAlerts = alerts.filter(alert => alertFilter === 'ALL' || alert.status === alertFilter)
@@ -167,17 +168,20 @@ export default function InspectionMonitoring({
         {visiblePlans.map(plan => {
           const target = planTarget(plan);
           const nextVisit = plan.nextDueDate;
-          const problemActive = activeProblems.some(problem => problem.code === plan.problemCode);
+          const problemActive = isProblemActive(plan.problemCode);
+          const scheduled = nextVisit != null && problemActive;
+          const status = scheduled ? (plan.overdue ? 'Visita vencida' : 'Activo')
+            : plan.active ? 'Suspendido por catálogo' : 'Pausado';
           return <li className="monitoring-item" key={plan.id}>
             <div className="monitoring-item-copy">
-              <div className="monitoring-item-title"><strong>{target}</strong><Badge tone={plan.overdue ? 'gold' : plan.active ? 'green' : 'neutral'}>{plan.overdue ? 'Visita vencida' : plan.active ? 'Activo' : 'Pausado'}</Badge></div>
+              <div className="monitoring-item-title"><strong>{target}</strong><Badge tone={scheduled ? plan.overdue ? 'gold' : 'green' : 'neutral'}>{status}</Badge></div>
               <p>Visita {plan.intervalDays === 1 ? 'diaria' : `cada ${plan.intervalDays} días`} desde {displayDate(plan.startDate)}. {plan.incidenceThresholdPercent == null ? 'Sin alerta por umbral.' : `Alerta a partir de ${number(plan.incidenceThresholdPercent, 4)} % de incidencia.`}</p>
               <p><CalendarDays size={15} aria-hidden="true" />{nextVisit ? <>Próxima visita: <time dateTime={nextVisit}>{displayDate(nextVisit)}</time></> : 'Agenda pausada'}</p>
               <p>{plan.lastInspectionDate ? <>Última inspección: <time dateTime={plan.lastInspectionDate}>{displayDate(plan.lastInspectionDate)}</time></> : 'Sin inspección registrada desde el inicio del plan.'}</p>
               {!problemActive && <p>El problema ya no está disponible en el catálogo activo.</p>}
             </div>
             <div className="monitoring-actions">
-              {plan.active && plan.startDate <= monitoringDate() && data.blocks.some(block => block.id === plan.blockId) && problemActive && <button className="button secondary" disabled={busy} onClick={() => onRegister(plan)}>Registrar visita</button>}
+              {scheduled && plan.startDate <= monitoringDate() && data.blocks.some(block => block.id === plan.blockId) && <button className="button secondary" disabled={busy} onClick={() => onRegister(plan)}>Registrar visita</button>}
               {canManage && <>
                 <button className="button secondary" disabled={busy} onClick={() => showEditor({ plan })}>Editar plan</button>
                 <button className="button secondary" disabled={busy || (!plan.active && !problemActive)} onClick={() => togglePlan(plan)}>{plan.active ? 'Pausar plan' : 'Reanudar plan'}</button>

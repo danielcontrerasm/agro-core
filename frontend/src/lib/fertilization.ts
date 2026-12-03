@@ -1,5 +1,5 @@
 import { readDemo } from './demo.ts';
-import type { AnalyticsLayer } from './types';
+import type { AnalyticsLayer, PolygonGeometry, TaskStatus } from './types';
 
 export const fertilizationKey = 'fertilization';
 export const nutrientNames = { N: 'Nitrógeno (N)', P: 'Fósforo (P)', K: 'Potasio (K)', PH: 'pH', OM: 'Materia orgánica', CA: 'Calcio (Ca)', MG: 'Magnesio (Mg)', S: 'Azufre (S)', B: 'Boro (B)', ZN: 'Zinc (Zn)' };
@@ -18,12 +18,40 @@ export interface NutrientInterpretation { nutrient: Nutrient; value: number; uni
 export interface InterpretationSummary { interpretations: NutrientInterpretation[]; low: number; adequate: number; high: number; unknown: number; attention: number }
 export interface Followup { id: number; analysisId?: number; observations: string; reviewedBy: number; reviewedAt: string }
 export interface FertilizerProduct { id: number; farmId: number; code: string; name: string; composition: string; defaultDoseUnit: keyof typeof doseUnits; notes?: string; active: boolean; createdBy: number; createdAt: string }
-export interface FertilizationTask { taskId: number; occurrenceOn: string }
-export interface FertilizationPlan { id: number; blockId: number; analysisId: number; inspectionId?: number; growthStage: string; diagnosis: string; objective: string; product: string; composition: string; dose: number; doseUnit: keyof typeof doseUnits; coverage: number; method: string; scheduledOn: string; scheduledTime: string; assigneeId: number; followUpOn: string; totalQuantity: number; appliedQuantity: number; status: 'DRAFT' | 'APPROVED' | 'CANCELED'; version: number; taskId?: number; productId?: number; inventoryProductId?: number | null; recurrence?: FertilizerRecurrence; recurrenceUntil?: string; tasks?: FertilizationTask[]; createdBy: number; approvedBy?: number; approvedAt?: string; decisionReason?: string; followups: Followup[] }
-export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number }
+export interface FertilizationOccurrenceChange {
+  operationId: string;
+  action: 'RESCHEDULE' | 'CANCEL_BALANCE';
+  reason: string;
+  changedBy: number;
+  changedAt: string;
+  previousOccurrenceOn: string;
+  occurrenceOn: string;
+  appliedQuantity: number;
+  previousPendingQuantity: number;
+  pendingQuantity: number;
+  canceledQuantity: number;
+}
+export interface FertilizationTask {
+  taskId: number;
+  occurrenceOn: string;
+  originalOccurrenceOn?: string;
+  version?: number;
+  taskStatus?: TaskStatus;
+  plannedQuantity?: number;
+  appliedQuantity?: number;
+  canceledQuantity?: number;
+  pendingQuantity?: number;
+  canReschedule?: boolean;
+  canCancelBalance?: boolean;
+  history?: FertilizationOccurrenceChange[];
+}
+export interface FertilizationPlan { id: number; blockId: number; analysisId: number; inspectionId?: number; growthStage: string; diagnosis: string; objective: string; product: string; composition: string; dose: number; doseUnit: keyof typeof doseUnits; coverage: number; method: string; scheduledOn: string; scheduledTime: string; assigneeId: number; followUpOn: string; totalQuantity: number; appliedQuantity: number; canceledQuantity?: number; pendingQuantity?: number; status: 'DRAFT' | 'APPROVED' | 'CANCELED'; version: number; taskId?: number; productId?: number; inventoryProductId?: number | null; recurrence?: FertilizerRecurrence; recurrenceUntil?: string; tasks?: FertilizationTask[]; createdBy: number; approvedBy?: number; approvedAt?: string; decisionReason?: string; followups: Followup[] }
+export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; coverageGeometry?: PolygonGeometry | null; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number }
 export interface FertilizationData { analyses: Analysis[]; plans: FertilizationPlan[]; applications: FertilizationApplication[] }
 export const quantityUnit = (unit: keyof typeof doseUnits) => unit === 'L_HA' || unit === 'ML_PLANT' ? 'L' : 'kg';
 export const coverageUnit = (unit: keyof typeof doseUnits) => unit === 'G_PLANT' || unit === 'ML_PLANT' ? 'plantas' : 'ha';
+export const pendingFertilizerQuantity = (plan: FertilizationPlan) =>
+  plan.pendingQuantity ?? Math.max(0, Number((plan.totalQuantity - plan.appliedQuantity - (plan.canceledQuantity ?? 0)).toFixed(6)));
 export const totalQuantity = (dose: number, coverage: number, unit: keyof typeof doseUnits) => Math.round(dose * coverage / (unit === 'G_PLANT' || unit === 'ML_PLANT' ? 1000 : 1) * 1e6) / 1e6;
 export const planLabels = { DRAFT: 'Pendiente de aprobación', APPROVED: 'Aprobado', CANCELED: 'Anulado' };
 export const nutrientStatusLabels: Record<NutrientStatus, string> = { LOW: 'Bajo', ADEQUATE: 'En rango', HIGH: 'Alto', UNKNOWN: 'Sin interpretar' };

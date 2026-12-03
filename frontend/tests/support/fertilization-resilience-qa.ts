@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type APIResponse, type Locator, type Page } from '@playwright/test';
 import type { FinanceMonth } from '../../src/lib/costs';
+import { farmDateTimeInput } from '../../src/lib/farm-business-date';
 import type { FertilizationApplication, FertilizationData, FertilizationPlan } from '../../src/lib/fertilization';
 import type { InventoryLot, InventoryOverview, InventoryProduct } from '../../src/lib/inventory';
 import type { FieldEvent, Profile } from '../../src/lib/types';
@@ -74,7 +75,7 @@ export async function verifyFertilizationConcurrentSave(page: Page, scenario: Sc
   expect(receipt.balanceAfter).toBe(stock);
 
   const occurredAt = new Date().toISOString();
-  const date = occurredAt.slice(0, 10);
+  const date = farmDateTimeInput(new Date(occurredAt)).slice(0, 10);
   const nextWeek = new Date(Date.parse(date) + 7 * 86_400_000).toISOString().slice(0, 10);
   const plan = await approvePlan(fixture, scenario, {
     product: productName, scheduledOn: date, recurrenceUntil: nextWeek, recurrence: 'WEEKLY',

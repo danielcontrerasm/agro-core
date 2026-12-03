@@ -7,7 +7,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
-import java.util.function.Function;
 import java.util.Map;
 import java.util.Set;
 
@@ -15,25 +14,23 @@ import java.util.Set;
 public class TaskService {
   private final JpaSql queries;
   private final FarmAccess access;
-  private static final String SELECT = "SELECT t.*, u.name AS assignee FROM farm_task t JOIN app_user u ON u.id=t.assignee_id ";
-  private static final Function<JpaSql.Row, TaskDtos.Task> MAPPER = result -> new TaskDtos.Task(
-    result.text("id"), result.longValue("farm_id"), result.value("field_id", Long.class),
-    result.value("block_id", Long.class), result.longValue("assignee_id"), result.text("assignee"),
-    result.text("title"), TaskDtos.Activity.valueOf(result.text("activity")),
-    result.date("scheduled_date"), result.time("scheduled_time"),
-    TaskDtos.Priority.valueOf(result.text("priority")), TaskDtos.Status.valueOf(result.text("status")),
-    result.text("instructions"), result.text("notes"), result.longValue("version"));
+  private final FarmTaskRepository repository;
 
-  public TaskService(JpaSql queries, FarmAccess access) { this.queries = queries; this.access = access; }
+  public TaskService(JpaSql queries, FarmAccess access, FarmTaskRepository repository) {
+    this.queries = queries;
+    this.access = access;
+    this.repository = repository;
+  }
+
+  @Transactional(readOnly = true)
+  public List<TaskDtos.Assignee> listAssignees(long farmId) {
+    access.requireAgronomic(farmId);
+    return repository.listAssignees(farmId);
+  }
 
   public List<TaskDtos.Task> list(Long farmId) {
     if (farmId != null) access.require(farmId, false);
-    String query = SELECT + """
-      JOIN farm_membership m ON m.farm_id=t.farm_id AND m.user_id=?
-      WHERE (m.role IN ('ADMIN', 'SUPERVISOR', 'AGRONOMIST') OR t.assignee_id=m.user_id)
-      """;
-    if (farmId == null) return queries.select(query + " ORDER BY t.scheduled_date, t.scheduled_time, t.id", MAPPER, access.userId());
-    return queries.select(query + " AND t.farm_id=? ORDER BY t.scheduled_date, t.scheduled_time, t.id", MAPPER, access.userId(), farmId);
+    return repository.listVisibleTasks(access.userId(), farmId);
   }
 
   @Transactional
@@ -54,18 +51,37 @@ public class TaskService {
       """, request.farmId(), request.fieldId(), request.blockId(), request.assigneeId(), request.title().trim(),
       request.activity().name(), request.date(), request.time(), request.priority().name(), request.instructions().trim(),
       access.userId());
-    return get(id);
+    return repository.readCreatedTask(id);
   }
 
   @Transactional
   public TaskDtos.Task update(Long id, TaskDtos.UpdateRequest request) {
-    var current = get(id);
+    var current = repository.requireTask(id);
     access.require(current.farmId(), false);
     String role = queries.value("SELECT role FROM farm_membership WHERE farm_id=? AND user_id=?",
       String.class, current.farmId(), access.userId());
     boolean manager = Set.of("ADMIN", "SUPERVISOR", "AGRONOMIST").contains(role);
     if (!manager && !current.assigneeId().equals(access.userId())) throw failure(HttpStatus.FORBIDDEN, "Solo puedes actualizar tus tareas.");
     if (request.version() != current.version()) throw failure(HttpStatus.CONFLICT, "La tarea cambió. Actualiza la página antes de continuar.");
+    if (Boolean.TRUE.equals(current.fertilizationCanceled())) {
+      throw failure(HttpStatus.CONFLICT, "El saldo de la ocurrencia de fertilización ya se canceló.");
+    }
+    if (current.resowingCheckId() != null && (!"SCHEDULED".equals(current.resowingStatus())
+      || request.status() == TaskDtos.Status.review || request.status() == TaskDtos.Status.completed)) {
+      throw failure(HttpStatus.CONFLICT, "Registra la ejecución o verifica el prendimiento desde la resiembra del surco.");
+    }
+    if (current.inspectionId() != null) {
+      if (!Boolean.TRUE.equals(current.inspectionWorkActive())) {
+        throw failure(HttpStatus.CONFLICT, "La visita de origen ya no está activa.");
+      }
+      if (current.followupInspectionId() == null
+        && (request.status() == TaskDtos.Status.review || request.status() == TaskDtos.Status.completed)) {
+        throw failure(HttpStatus.CONFLICT, "Registra una visita de seguimiento antes de revisar o completar la tarea.");
+      }
+      if (current.followupInspectionId() != null && request.status() != TaskDtos.Status.completed) {
+        throw failure(HttpStatus.CONFLICT, "La tarea atendida requiere revisión del seguimiento.");
+      }
+    }
     if (current.status() == TaskDtos.Status.review && !manager) throw failure(HttpStatus.FORBIDDEN, "La revisión requiere un administrador o supervisor.");
     Map<TaskDtos.Status, Set<TaskDtos.Status>> allowed = Map.of(
       TaskDtos.Status.pending, Set.of(TaskDtos.Status.progress, TaskDtos.Status.blocked),
@@ -83,12 +99,7 @@ public class TaskService {
       WHERE id=? AND version=?
       """, request.status().name(), notes, id, current.version());
     if (changed == 0) throw failure(HttpStatus.CONFLICT, "La tarea cambió. Actualiza la página antes de continuar.");
-    return get(id);
-  }
-
-  private TaskDtos.Task get(Long id) {
-    return queries.select(SELECT + "WHERE t.id=?", MAPPER, id).stream().findFirst()
-      .orElseThrow(() -> failure(HttpStatus.NOT_FOUND, "Tarea no encontrada."));
+    return repository.requireTask(id);
   }
 
   private ResponseStatusException failure(HttpStatus status, String message) { return new ResponseStatusException(status, message); }

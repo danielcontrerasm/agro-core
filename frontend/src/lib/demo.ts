@@ -1,10 +1,19 @@
 import { localDate } from './domain.ts';
-import type { AnalyticsLayer, Block, DashboardAnalytics, FarmData, Profile, Task } from './types';
+import type { AnalyticsLayer, Block, DashboardAnalytics, FarmData, Member, Profile, Task } from './types';
 
 export const demoProfile: Profile = {
   user: { id: 1, name: 'Daniel Contreras', email: 'daniel@agrovision.demo' },
   memberships: [{ farmId: 1, farmName: 'Finca El Paraíso', role: 'ADMIN' }],
 };
+
+const initialMembers: Member[] = [
+  { userId: 1, name: 'Daniel Contreras', email: 'daniel@agrovision.demo', role: 'ADMIN' },
+  { userId: 2, name: 'María Rodríguez', email: 'maria@agrovision.demo', role: 'WORKER' },
+  { userId: 3, name: 'Carlos Mendoza', email: 'carlos@agrovision.demo', role: 'WORKER' },
+];
+export function readDemoMembers(farmId: number) {
+  return readDemo(`members.${farmId}`, farmId === 1 ? initialMembers : [initialMembers[0]]);
+}
 
 const farm = { id: 1, name: 'Finca El Paraíso', country: 'Colombia', region: 'Zona Bananera, Magdalena' };
 const fields = [

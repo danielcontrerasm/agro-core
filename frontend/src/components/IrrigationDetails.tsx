@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api } from '../lib/api';
 import { CalendarDays, Droplets, MapPin } from 'lucide-react';
 import { number } from '../lib/domain';
 import { moistureLabels, moistureUnits } from '../lib/irrigation';
-import type { IrrigationExecution, IrrigationMeasurement, IrrigationPlan, IrrigationSector } from '../lib/irrigation';
+import type { IrrigationExecution, IrrigationMeasurement, IrrigationPlan, IrrigationReschedule, IrrigationSector } from '../lib/irrigation';
 import PhotoGallery from './PhotoGallery';
 import { Badge } from './ui';
 
@@ -11,6 +12,8 @@ type RecordItem = IrrigationExecution | IrrigationPlan | IrrigationSector;
 const recordedDate = (value?: string) => value ? new Date(value).toLocaleString('es-CO', {
   day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
 }) : 'Sin fecha';
+
+const turnTime = (time: string) => time.replace(/^(\d\d:\d\d):00(?:\.0+)?$/, '$1');
 
 function Quantity({ value, unit }: { value?: number; unit: string }) {
   return value == null ? 'Sin dato' : `${number(value, 6)} ${unit}`;
@@ -25,7 +28,7 @@ function DetailValue({ label, children, wide }: { label: string; children: React
 }
 
 function Reading({ reading }: { reading?: IrrigationMeasurement }) {
-  if (!reading) return 'Sin medición registrada';
+  if (!reading) return 'Sin lectura utilizable';
   return <>
     <Quantity value={reading.value} unit={moistureUnits[reading.unit]} /> · {reading.depthCm} cm
     <small>{recordedDate(reading.recordedAt)} · {reading.source === 'SENSOR' ? 'Sensor' : 'Manual'}</small>
@@ -51,7 +54,7 @@ function SectorDetails({ sector, blockName, snapshot }: {
         : `${number(sector.lowerBound, 3)} a ${number(sector.upperBound, 3)} ${moistureUnits[sector.unit]}`}</DetailValue>
       {!snapshot && <DetailValue label="Fundamento técnico" wide>{sector.technicalBasis || 'Sin fundamento registrado'}</DetailValue>}
     </DetailSection>
-    <DetailSection title={snapshot ? 'Lectura al programar' : 'Última lectura de humedad'}>
+    <DetailSection title={snapshot ? 'Lectura al programar' : 'Última lectura de humedad utilizable'}>
       <DetailValue label="Humedad"><Reading reading={sector.latest ?? undefined} /></DetailValue>
       <DetailValue label="Estado">{moistureLabels[sector.condition]}</DetailValue>
       <DetailValue label="Lluvia registrada"><Quantity value={sector.latest?.rainMm} unit="mm" /></DetailValue>
@@ -60,8 +63,34 @@ function SectorDetails({ sector, blockName, snapshot }: {
   </>;
 }
 
-export default function IrrigationDetails({ detail, plans, measurements, sectorName, blockName, memberName, onPhotoBusy }: {
+function RescheduleHistory({ plan, demo }: { plan: IrrigationPlan; demo: boolean }) {
+  const [history, setHistory] = useState<IrrigationReschedule[]>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (demo) return;
+    let active = true;
+    setError('');
+    api.irrigationReschedules(plan.id).then(rows => { if (active) setHistory(rows); })
+      .catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'No se pudo cargar el historial.'); });
+    return () => { active = false; };
+  }, [plan.id, demo, attempt]);
+  const rows = demo ? plan.reschedules ?? [] : history;
+  return <section className="irrigation-detail-section">
+    <h3>Historial de reprogramaciones</h3>
+    {error ? <p role="alert">{error} <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></p>
+      : !rows ? <p role="status">Cargando historial…</p>
+      : rows.length === 0 ? <p>Sin reprogramaciones.</p>
+      : <ul>{rows.map(change => <li key={change.id}>
+        <strong>{change.previousScheduledOn} {turnTime(change.previousScheduledTime)} → {change.scheduledOn} {turnTime(change.scheduledTime)}</strong>
+        <p>{change.reason}</p><small>{change.changedByName} · {recordedDate(change.changedAt)}</small>
+      </li>)}</ul>}
+  </section>;
+}
+
+export default function IrrigationDetails({ detail, demo, plans, measurements, sectorName, blockName, memberName, onPhotoBusy }: {
   detail: RecordItem;
+  demo: boolean;
   plans: IrrigationPlan[];
   measurements: IrrigationMeasurement[];
   sectorName: (id: number) => string;
@@ -71,7 +100,7 @@ export default function IrrigationDetails({ detail, plans, measurements, sectorN
 }) {
   if ('eventId' in detail) {
     const plan = plans.find(item => item.id === detail.planId);
-    const readings = measurements.filter(reading => reading.sectorId === plan?.sectorId)
+    const readings = measurements.filter(reading => reading.sectorId === plan?.sectorId && !reading.calibrationFailed)
       .sort((first, second) => Date.parse(first.recordedAt) - Date.parse(second.recordedAt));
     const before = readings.filter(reading => Date.parse(reading.recordedAt) <= Date.parse(detail.startedAt)).at(-1);
     const after = readings.find(reading => Date.parse(reading.recordedAt) >= Date.parse(detail.endedAt));
@@ -130,6 +159,7 @@ export default function IrrigationDetails({ detail, plans, measurements, sectorN
       {detail.canceledBy != null && <DetailValue label="Anulada por">{memberName(detail.canceledBy)}</DetailValue>}
     </DetailSection>
     {detail.sectorSnapshot && <SectorDetails sector={detail.sectorSnapshot} blockName={blockName} snapshot />}
+    <RescheduleHistory key={`${detail.id}-${detail.version}`} plan={detail} demo={demo} />
     <p className="irrigation-detail-audit">Creada por {memberName(detail.createdBy)} · {recordedDate(detail.createdAt)}</p>
   </>;
 

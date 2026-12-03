@@ -143,12 +143,15 @@ def main():
     parser.add_argument("--headless", action="store_true", help="Grabar Chrome en segundo plano")
     parser.add_argument("--workers", type=nonnegative, default=1, help="Procesos de prueba")
     parser.add_argument("--postgis", action="store_true", help="Ejecutar Fertilización contra una base PostGIS desechable")
+    parser.add_argument("--coverage-only", action="store_true", help="Ver solo el dibujo y la cobertura espacial del plan de Fertilización en PostGIS")
     parser.add_argument("--offline", action="store_true", help="Arrancar la API de pruebas usando la caché de Gradle")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers debe ser mayor o igual que 1")
     if args.postgis and args.modulo != "fertilizacion":
         parser.error("--postgis está disponible para el módulo fertilizacion")
+    if args.coverage_only and not args.postgis:
+        parser.error("--coverage-only requiere --postgis")
 
     selected = list(MODULES) if args.modulo == "all" else [args.modulo]
     web_port = available_loopback_port()
@@ -162,6 +165,7 @@ def main():
         **runtime_env,
         "AGRO_MODULE_PORT": str(web_port),
         "AGRO_MODULE_CONNECTED": "1" if args.postgis else "0",
+        "AGRO_MODULE_COVERAGE_ONLY": "1" if args.coverage_only else "0",
         "AGRO_MODULE_PAUSE_MS": str(args.pause_ms),
         "AGRO_MODULE_ACTION_MS": str(args.action_ms),
         "AGRO_MODULE_HEADLESS": "1" if args.headless else "0",

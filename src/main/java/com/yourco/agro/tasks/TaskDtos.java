@@ -1,5 +1,6 @@
 package com.yourco.agro.tasks;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.*;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -18,7 +19,12 @@ public class TaskDtos {
   public record UpdateRequest(@NotNull Status status, @Size(max = 4000) String notes,
     @NotNull @Min(0) Long version) {}
 
+  public record Assignee(long userId, String name) {}
+
   public record Task(String id, Long farmId, Long fieldId, Long blockId, Long assigneeId,
     String assignee, String title, Activity activity, LocalDate date, LocalTime time,
-    Priority priority, Status status, String instructions, String notes, long version) {}
+    Priority priority, Status status, String instructions, String notes, long version,
+    Long resowingCycleId, Long resowingCheckId, String resowingStatus,
+    Long inspectionId, Long followupInspectionId, Boolean inspectionWorkActive,
+    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fertilizationCanceled) {}
 }

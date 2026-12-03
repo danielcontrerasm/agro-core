@@ -1,5 +1,6 @@
 package com.yourco.agro.fertilization;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.FarmAccess;
@@ -12,6 +13,7 @@ import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,12 +28,15 @@ import static com.yourco.agro.fertilization.FertilizationDtos.*;
 @Service
 public class FertilizationService {
     private static final String APPLICATION_SELECT = """
-            SELECT a.*, expense.amount AS cost_cop FROM fertilization_application a
+            SELECT a.id, a.plan_id, a.event_id, a.task_id, a.details, a.created_by, a.operation_id,
+              a.inventory_lot_id, a.inventory_movement_id, a.financial_entry_id, expense.amount AS cost_cop
+            FROM fertilization_application a
             LEFT JOIN farm_financial_entry expense ON expense.id=a.financial_entry_id
             """;
 
     private record ApplicationDetails(Instant occurredAt, BigDecimal quantity, BigDecimal coverage,
-                                      String method, String lot, String notes) {
+                                      String method, String lot, String notes,
+                                      @JsonInclude(JsonInclude.Include.NON_NULL) CoveragePolygon coverageGeometry) {
     }
 
     private final JpaSql queries;
@@ -39,15 +44,20 @@ public class FertilizationService {
     private final TaskService tasks;
     private final InventoryService inventory;
     private final FinanceService finance;
+    private final FertilizationCoverageService coverage;
+    private final FertilizationOccurrenceService occurrences;
     private final ObjectMapper json;
 
     public FertilizationService(JpaSql queries, FarmAccess access, TaskService tasks,
-                                InventoryService inventory, FinanceService finance, ObjectMapper json) {
+                                InventoryService inventory, FinanceService finance, FertilizationCoverageService coverage,
+                                FertilizationOccurrenceService occurrences, ObjectMapper json) {
         this.queries = queries;
         this.access = access;
         this.tasks = tasks;
         this.inventory = inventory;
         this.finance = finance;
+        this.coverage = coverage;
+        this.occurrences = occurrences;
         this.json = json;
     }
 
@@ -107,9 +117,6 @@ public class FertilizationService {
         return result;
     }
 
-    private record PlanTask(long taskId, LocalDate occurrenceOn) {
-    }
-
     private record PlanFollowup(long id, Long analysisId, String observations, long reviewedBy, Instant reviewedAt) {
     }
 
@@ -120,14 +127,20 @@ public class FertilizationService {
             result.put(entry.getKey(), value == null ? null : value instanceof java.time.temporal.TemporalAccessor ? value.toString() : value);
         }
         result.put("inventoryProductId", row.get("inventory_product_id"));
-        result.put("appliedQuantity", queries.value("SELECT COALESCE(SUM(quantity),0) FROM fertilization_application WHERE plan_id=?", BigDecimal.class, row.get("id")));
-        var tasks = queries.select("""
-                SELECT task_id, occurrence_on FROM fertilization_plan_task WHERE plan_id = ? ORDER BY occurrence_on
-                """, task -> new PlanTask(task.longValue("task_id"), task.date("occurrence_on")), row.get("id"));
-        result.put("tasks", tasks);
-        if (!"NONE".equals(row.get("recurrence")) && !tasks.isEmpty()) {
-            result.put("totalQuantity", ((BigDecimal) row.get("total_quantity")).multiply(BigDecimal.valueOf(tasks.size())));
+        long planId = number(row, "id");
+        var appliedQuantity = queries.value("SELECT COALESCE(SUM(quantity),0) FROM fertilization_application WHERE plan_id=?", BigDecimal.class, planId);
+        result.put("appliedQuantity", appliedQuantity);
+        boolean recurring = !"NONE".equals(row.get("recurrence"));
+        var planOccurrences = occurrences.listOccurrences(planId, recurring && "APPROVED".equals(row.get("status")));
+        result.put("tasks", planOccurrences);
+        BigDecimal totalQuantity = (BigDecimal) row.get("total_quantity");
+        if (recurring && !planOccurrences.isEmpty()) {
+            totalQuantity = totalQuantity.multiply(BigDecimal.valueOf(planOccurrences.size()));
         }
+        var canceledQuantity = planOccurrences.stream().map(Occurrence::canceledQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+        result.put("totalQuantity", totalQuantity);
+        result.put("canceledQuantity", canceledQuantity);
+        result.put("pendingQuantity", totalQuantity.subtract(appliedQuantity).subtract(canceledQuantity).max(BigDecimal.ZERO));
         result.put("canceledBy", row.get("canceled_by"));
         result.put("canceledAt", row.get("canceled_at"));
         result.put("followups", queries.select("""
@@ -138,6 +151,7 @@ public class FertilizationService {
         return result;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> list(long farmId) {
         access.require(farmId, false);
         var analyses = queries.rows("SELECT a.id,a.block_id,a.details,a.created_by,a.report_type FROM soil_analysis a JOIN block b ON b.id=a.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY sampled_on DESC,a.id DESC", farmId).stream().map(this::presentAnalysis).toList();
@@ -488,6 +502,9 @@ public class FertilizationService {
                 && queries.value("SELECT COUNT(*) FROM fertilization_plan_task WHERE plan_id=? AND task_id=?", Long.class, id, taskId) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "La tarea no pertenece al plan");
         }
+        if (occurrences.isBalanceCanceled(id, taskId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La ocurrencia tiene el saldo cancelado.");
+        }
         if (queries.values("SELECT user_id FROM farm_membership WHERE farm_id=? AND user_id=? FOR UPDATE",
                 Long.class, farmId, request.assigneeId()).isEmpty()) {
             throw bad("El responsable debe pertenecer a la finca");
@@ -514,11 +531,12 @@ public class FertilizationService {
         Long taskId = request.taskId();
         if (taskId == null && recurrence == Recurrence.NONE && row.get("task_id") != null)
             taskId = number(row, "task_id");
+        var coverageGeometry = coverage.normalizePolygon(request.coverageGeometry());
         var previous = queries.rows(APPLICATION_SELECT + " WHERE a.plan_id=? AND a.operation_id=?", id, request.operationId())
                 .stream().findFirst();
         if (previous.isPresent()) {
             var saved = previous.get();
-            if (number(saved, "created_by") != userId || !sameApplication(saved, taskId, request)) {
+            if (number(saved, "created_by") != userId || !sameApplication(saved, taskId, request, coverageGeometry)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Este identificador ya corresponde a otra aplicación. Consulta los registros de fertilización.");
             }
             return presentApplication(saved, canReadFinance(farmId));
@@ -532,6 +550,9 @@ public class FertilizationService {
             throw bad("La tarea no pertenece a la ocurrencia del plan");
         var task = queries.row("SELECT assignee_id,status FROM farm_task WHERE id=? FOR UPDATE", taskId);
         if (number(task, "assignee_id") != userId) access.require(farmId, true);
+        if (recurrence != Recurrence.NONE && occurrences.isBalanceCanceled(id, taskId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La ocurrencia tiene el saldo cancelado.");
+        }
         if (!Set.of("pending", "progress").contains(task.get("status")))
             throw bad("La tarea debe estar pendiente o en progreso");
         LocalDate appliedOn = FarmBusinessDate.from(request.occurredAt());
@@ -544,6 +565,7 @@ public class FertilizationService {
                 : queries.value("SELECT COALESCE(SUM(quantity),0) FROM fertilization_application WHERE plan_id=? AND task_id=?", BigDecimal.class, id, taskId);
         if (applied.add(request.quantity()).compareTo((BigDecimal) row.get("total_quantity")) > 0)
             throw bad("La cantidad acumulada supera el plan aprobado; requiere un nuevo plan");
+        coverage.validateBlockContainment(plan.blockId(), coverageGeometry);
         String unit = quantityUnit(plan.doseUnit());
         Long boundProductId = JpaSql.convert(row.get("inventory_product_id"), Long.class);
         var inventoryProduct = inventory.findApplicationProduct(farmId, boundProductId, boundProductId == null ? plan.product() : null, unit);
@@ -556,7 +578,7 @@ public class FertilizationService {
             queries.execute("UPDATE fertilization_plan SET inventory_product_id=? WHERE id=?", inventoryProduct.id(), id);
         }
         var details = new ApplicationDetails(request.occurredAt(), request.quantity(), request.coverage(),
-                request.method(), consumption.lotCode(), request.notes());
+                request.method(), consumption.lotCode(), request.notes(), coverageGeometry);
         String eventNotes = String.join(" · ", "Plan #" + id, plan.product(), request.quantity() + " " + unit,
                 "Lote " + consumption.lotCode(), Objects.toString(request.notes(), ""));
         long eventId = queries.insert("INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id,notes) VALUES ('FERTILIZER_APPLICATION',?,?,?,?)",
@@ -577,7 +599,7 @@ public class FertilizationService {
         return presentApplication(queries.row(APPLICATION_SELECT + " WHERE a.id=?", applicationId), canReadFinance(farmId));
     }
 
-    private boolean sameApplication(Map<String, Object> row, Long taskId, Application request) {
+    private boolean sameApplication(Map<String, Object> row, Long taskId, Application request, CoveragePolygon coverageGeometry) {
         if (!Objects.equals(taskId, JpaSql.convert(row.get("task_id"), Long.class))
                 || !Objects.equals(request.inventoryLotId(), JpaSql.convert(row.get("inventory_lot_id"), Long.class)))
             return false;
@@ -590,7 +612,8 @@ public class FertilizationService {
         return saved.occurredAt().equals(request.occurredAt())
                 && saved.quantity().compareTo(request.quantity()) == 0
                 && saved.coverage().compareTo(request.coverage()) == 0
-                && saved.method().equals(request.method()) && Objects.equals(saved.notes(), request.notes());
+                && saved.method().equals(request.method()) && Objects.equals(saved.notes(), request.notes())
+                && Objects.equals(saved.coverageGeometry(), coverageGeometry);
     }
 
     @Transactional

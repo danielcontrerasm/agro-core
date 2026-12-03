@@ -86,6 +86,35 @@ test('periodic inspections advance the demo schedule and preserve threshold deci
   await verifyMonitoring({ page, blockName: 'Bloque E', info });
 });
 
+test('inactive problems keep their inspection filter and suspend the monitoring agenda', async ({ page }) => {
+  await page.goto('/#disease');
+  await openMonitoring(page);
+  await page.getByRole('button', { name: 'Nuevo plan de monitoreo' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Bloque', exact: true }).selectOption({ label: 'Bloque E' });
+  await dialog.getByRole('combobox', { name: 'Problema fitosanitario', exact: true }).selectOption('SIGATOKA');
+  await dialog.getByLabel('Fecha de inicio').fill('2020-01-01');
+  await dialog.getByRole('button', { name: 'Guardar plan' }).click();
+  const plan = page.getByRole('list', { name: 'Planes de monitoreo periódico' }).getByRole('listitem');
+  await expect(plan).toContainText('Visita vencida');
+
+  await page.goto('/#settings');
+  await page.getByRole('button', { name: 'Catálogo fitosanitario' }).click();
+  const problem = page.locator('.list-card').filter({ hasText: 'Sigatoka negra' });
+  await problem.getByRole('button', { name: 'Desactivar' }).click();
+  await expect(problem).toContainText('Inactivo');
+  await page.goto('/#disease');
+  await page.getByRole('combobox', { name: 'Problema', exact: true }).selectOption('SIGATOKA');
+  await expect(page.getByRole('region', { name: 'Historial de inspecciones' }).locator('tbody tr')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Ver inspección 1', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Registrar seguimiento' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await openMonitoring(page);
+  await expect(plan).toContainText('Suspendido por catálogo');
+  await expect(plan).not.toContainText('Visita vencida');
+  await expect(plan.getByRole('button', { name: 'Registrar visita' })).toHaveCount(0);
+});
+
 test('connected monitoring persists schedules and threshold reviews in PostGIS', async ({ page }, info) => {
   test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requires an isolated running Agro Core backend.');
   test.setTimeout(90_000);

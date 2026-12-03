@@ -7,14 +7,13 @@ import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneOffset;
 import java.util.*;
 
 import static com.yourco.agro.planting.PlantingDtos.*;
@@ -26,14 +25,19 @@ public class PlantingService {
   private final CropCatalogService catalog;
   private final PlantingCalendarService calendars;
   private final TaskService tasks;
+  private final PlantingExecutionRepository executionRepository;
+  private final ResowingRepository resowings;
 
   public PlantingService(JpaSql queries, FarmAccess access, CropCatalogService catalog,
-                         PlantingCalendarService calendars, TaskService tasks) {
+                         PlantingCalendarService calendars, TaskService tasks,
+                         PlantingExecutionRepository executionRepository, ResowingRepository resowings) {
     this.queries = queries;
     this.access = access;
     this.catalog = catalog;
     this.calendars = calendars;
     this.tasks = tasks;
+    this.executionRepository = executionRepository;
+    this.resowings = resowings;
   }
 
   private ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
@@ -61,7 +65,11 @@ public class PlantingService {
     var cycle = row("crop_cycle", number(plan, "cycle_id"));
     long farmId = access.blockFarm(number(cycle, "block_id"));
     if (manage) access.requireAgronomic(farmId); else access.require(farmId, false);
-    if (lock) return queries.row("SELECT * FROM planting_plan WHERE id=? FOR UPDATE", id);
+    if (lock) {
+      // Closing a cycle releases its plans' reservations. Acquire locks in the same order.
+      executionRepository.lockCycle(number(cycle, "id"));
+      return queries.row("SELECT * FROM planting_plan WHERE id=? FOR UPDATE", id);
+    }
     return plan;
   }
 
@@ -84,10 +92,11 @@ public class PlantingService {
     result.put("closedOn", source.get("closed_on"));
     result.put("notes", source.get("notes"));
     result.put("version", source.get("version"));
+    result.put("summary", executionRepository.summarizeCycle(number(source, "id")));
     result.put("siteAssessment", queries.rows("SELECT * FROM crop_cycle_site_assessment WHERE cycle_id=?", source.get("id"))
       .stream().findFirst().orElse(null));
     result.put("stageHistory", queries.rows("SELECT id,stage,observed_on AS \"observedOn\",notes,created_by AS \"createdBy\" FROM crop_cycle_stage_history WHERE cycle_id=? ORDER BY observed_on DESC,id DESC", source.get("id")));
-    result.put("establishmentChecks", queries.rows("SELECT id,checked_on AS \"checkedOn\",plants_checked AS \"plantsChecked\",surviving_plants AS \"survivingPlants\",dead_plants AS \"deadPlants\",replaced_plants AS \"replacedPlants\",uniformity,causes,notes,created_by AS \"createdBy\" FROM planting_establishment_check WHERE cycle_id=? ORDER BY checked_on DESC,id DESC", source.get("id")));
+    result.put("establishmentChecks", resowings.listChecks(number(source, "id")));
     result.put("plans", queries.rows("SELECT id,material_lot_id AS \"materialLotId\",planned_area_ha AS \"plannedAreaHa\",planting_system AS \"plantingSystem\",target_density_ha AS \"targetDensityHa\",target_plants AS \"targetPlants\",window_from AS \"windowFrom\",window_to AS \"windowTo\",responsible_id AS \"responsibleId\",status,task_id AS \"taskId\",version FROM planting_plan WHERE cycle_id=? ORDER BY id DESC", source.get("id")));
     return result;
   }
@@ -108,6 +117,15 @@ public class PlantingService {
     result.put("quantityReceived", source.get("quantity_received"));
     result.put("quantityAccepted", source.get("quantity_accepted"));
     result.put("quantityRejected", source.get("quantity_rejected"));
+    var balance = source.containsKey("quantity_reserved")
+      ? new PlantingExecutionRepository.MaterialBalance(
+          Optional.ofNullable((BigDecimal) source.get("quantity_accepted")).orElse(BigDecimal.ZERO),
+          number(source, "quantity_reserved"), number(source, "quantity_consumed"))
+      : executionRepository.getMaterialBalance(number(source, "id"));
+    result.put("quantityReserved", balance.reserved());
+    result.put("quantityConsumed", balance.consumed());
+    result.put("quantityRemaining", balance.remaining());
+    result.put("quantityAvailable", balance.available());
     result.put("healthInspection", source.get("health_inspection"));
     result.put("status", source.get("status"));
     result.put("version", source.get("version"));
@@ -126,6 +144,8 @@ public class PlantingService {
     result.put("plantSpacingM", source.get("plant_spacing_m"));
     result.put("targetDensityHa", source.get("target_density_ha"));
     result.put("targetPlants", source.get("target_plants"));
+    result.put("quantityReserved", source.get("reserved_plants"));
+    result.put("quantityConsumed", source.get("quantity_consumed"));
     result.put("windowFrom", source.get("window_from"));
     result.put("windowTo", source.get("window_to"));
     result.put("responsibleId", source.get("responsible_id"));
@@ -151,17 +171,17 @@ public class PlantingService {
     return result;
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Map<String, Object> list(long farmId) {
     access.require(farmId, false);
     var cycles = queries.rows("SELECT c.* FROM crop_cycle c JOIN block b ON b.id=c.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY c.id DESC", farmId)
       .stream().map(this::presentCycle).toList();
-    var materials = queries.rows("SELECT * FROM planting_material_lot WHERE farm_id=? ORDER BY id DESC", farmId)
-      .stream().map(this::presentMaterial).toList();
-    var plans = queries.rows("SELECT p.*,c.code AS cycle_code FROM planting_plan p JOIN crop_cycle c ON c.id=p.cycle_id JOIN block b ON b.id=c.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY p.id DESC", farmId)
-      .stream().map(this::presentPlan).toList();
+    var materials = executionRepository.listMaterials(farmId).stream().map(this::presentMaterial).toList();
+    var plans = executionRepository.listPlans(farmId).stream().map(this::presentPlan).toList();
     var executions = queries.rows("SELECT e.*,p.cycle_id FROM planting_execution e JOIN planting_plan p ON p.id=e.plan_id JOIN crop_cycle c ON c.id=p.cycle_id JOIN block b ON b.id=c.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY e.executed_on DESC,e.id DESC", farmId)
       .stream().map(this::presentExecution).toList();
-    return Map.of("cycles", cycles, "materialLots", materials, "plans", plans, "executions", executions);
+    return Map.of("cycles", cycles, "materialLots", materials, "plans", plans, "executions", executions,
+      "resowings", resowings.list(farmId));
   }
 
   @Transactional
@@ -170,7 +190,7 @@ public class PlantingService {
     access.require(farmId, false);
     if (request.plannedPlantingTo().isBefore(request.plannedPlantingFrom())) throw bad("La ventana de siembra es inválida");
     if (request.rowId() != null && access.rowFarm(request.rowId()) != farmId) throw bad("La hilera no pertenece a la finca");
-    if (request.rowId() != null && queries.value("SELECT block_id FROM row_line WHERE id=?", Long.class, request.rowId()) != request.blockId()) throw bad("La hilera no pertenece al bloque");
+    if (request.rowId() != null && !resowings.isRowInBlock(request.rowId(), request.blockId())) throw bad("La hilera no pertenece al bloque");
     var selection = catalog.resolve(farmId, request.cropId(), request.varietyId());
     Long cropId = selection == null ? null : selection.cropId();
     Long varietyId = selection == null ? null : selection.varietyId();
@@ -218,8 +238,8 @@ public class PlantingService {
 
   @Transactional
   public Map<String, Object> decideMaterial(long id, MaterialDecision request) {
-    var material = row("planting_material_lot", id);
-    access.requireAgronomic(number(material, "farm_id"));
+    access.requireAgronomic(number(row("planting_material_lot", id), "farm_id"));
+    var material = executionRepository.lockMaterialLot(id);
     if (number(material, "version") != request.version() || !"RECEIVED".equals(material.get("status"))) throw conflict("El lote vegetal cambió o ya fue decidido");
     BigDecimal accepted = request.quantityAccepted() == null ? BigDecimal.ZERO : request.quantityAccepted();
     BigDecimal rejected = request.quantityRejected() == null ? BigDecimal.ZERO : request.quantityRejected();
@@ -254,7 +274,17 @@ public class PlantingService {
       var cycle = row("crop_cycle", number(current, "cycle_id"));
       var assessment = queries.rows("SELECT status FROM crop_cycle_site_assessment WHERE cycle_id=?", current.get("cycle_id"));
       if (assessment.isEmpty() || !"APPROVED".equals(assessment.get(0).get("status"))) throw bad("Aprueba la evaluación del lote antes del plan");
-      queries.execute("UPDATE planting_plan SET status='APPROVED',version=version+1,approved_by=?,approved_at=CURRENT_TIMESTAMP,decision_reason=? WHERE id=?", access.userId(), request.reason(), id);
+      requireOpenCycle(cycle);
+      long materialLotId = number(current, "material_lot_id");
+      var lot = executionRepository.lockMaterialLot(materialLotId);
+      if (!"ACCEPTED".equals(lot.get("status"))) {
+        throw conflict("El lote de material debe estar aceptado para reservar plantas");
+      }
+      var balance = executionRepository.getMaterialBalance(materialLotId);
+      if (balance.available().compareTo(BigDecimal.valueOf(number(current, "target_plants"))) < 0) {
+        throw conflict("El saldo libre del lote es insuficiente para reservar las plantas del plan");
+      }
+      executionRepository.approvePlan(id, access.userId(), request.reason());
       queries.execute("UPDATE crop_cycle SET status='PLANNED',version=version+1 WHERE id=? AND status='DRAFT'", cycle.get("id"));
     } else {
       queries.execute("UPDATE planting_plan SET status='CANCELED',version=version+1,canceled_by=?,canceled_at=CURRENT_TIMESTAMP,decision_reason=? WHERE id=?", access.userId(), request.reason(), id);
@@ -275,38 +305,95 @@ public class PlantingService {
   }
 
   @Transactional
-  public Map<String, Object> execute(long id, ExecutionRequest request) {
+  public ExecutionReceipt execute(long id, ExecutionRequest request) {
     var current = plan(id, false, true);
-    var cycle = cycle(number(current, "cycle_id"), false, true);
-    if (!"APPROVED".equals(current.get("status")) || current.get("task_id") == null) throw bad("Se requiere un plan aprobado con tarea");
-    var task = queries.row("SELECT assignee_id,status FROM farm_task WHERE id=? FOR UPDATE", current.get("task_id"));
-    if (number(task, "assignee_id") != access.userId()) access.requireAgronomic(access.blockFarm(number(cycle, "block_id")));
-    if (!Set.of("pending", "progress").contains(task.get("status"))) throw bad("La tarea debe estar pendiente o en progreso");
-    if (request.executedOn().isBefore(JpaSql.convert(current.get("window_from"), LocalDate.class)) || request.executedOn().isAfter(JpaSql.convert(current.get("window_to"), LocalDate.class))) throw bad("La ejecución está fuera de la ventana del plan");
-    BigDecimal areaUsed = queries.value("SELECT COALESCE(SUM(area_ha),0) FROM planting_execution WHERE plan_id=?", BigDecimal.class, id);
-    int plantsUsed = Optional.ofNullable(queries.value("SELECT COALESCE(SUM(plants_planted),0) FROM planting_execution WHERE plan_id=?", Integer.class, id)).orElse(0);
-    if (areaUsed.add(request.areaHa()).compareTo((BigDecimal) current.get("planned_area_ha")) > 0 || plantsUsed + request.plantsPlanted() > number(current, "target_plants")) throw bad("La ejecución acumulada supera el plan");
-    long eventId = queries.insert("INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id,row_id,notes) VALUES ('HANDLING_EVENT',?,?,?,?,?)", Timestamp.valueOf(request.executedOn().atStartOfDay()), access.userId(), number(cycle, "block_id"), cycle.get("row_id"), "Siembra · plan #" + id + " · " + request.plantsPlanted() + " plantas");
-    long executionId = queries.insert("INSERT INTO planting_execution(plan_id,event_id,executed_on,area_ha,material_lot_id,plants_planted,plants_rejected,location_details,operator_notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)", id, eventId, request.executedOn(), request.areaHa(), current.get("material_lot_id"), request.plantsPlanted(), request.plantsRejected(), request.locationDetails(), request.operatorNotes(), access.userId());
-    queries.execute("UPDATE crop_cycle SET status='ESTABLISHING',current_stage='ESTABLISHMENT',planted_on=COALESCE(planted_on,?),version=version+1 WHERE id=?", request.executedOn(), cycle.get("id"));
-    queries.execute("UPDATE farm_task SET status='progress',version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'", current.get("task_id"));
-    var result = new LinkedHashMap<String, Object>(); result.put("id", executionId); result.put("planId", id); result.put("eventId", eventId); result.put("executedOn", request.executedOn()); result.put("areaHa", request.areaHa()); result.put("plantsPlanted", request.plantsPlanted()); return result;
+    var cycle = row("crop_cycle", number(current, "cycle_id"));
+    if (!"APPROVED".equals(current.get("status")) || current.get("task_id") == null) {
+      throw bad("Se requiere un plan aprobado con tarea");
+    }
+    long taskId = number(current, "task_id");
+    var task = queries.row("SELECT assignee_id,status FROM farm_task WHERE id=? FOR UPDATE", taskId);
+    if (number(task, "assignee_id") != access.userId()) {
+      access.requireAgronomic(access.blockFarm(number(cycle, "block_id")));
+    }
+    if (request.requestId() != null) {
+      var previous = executionRepository.findExecution(id, request.requestId());
+      if (previous.isPresent()) {
+        if (!previous.get().matches(request)) {
+          throw conflict("El requestId ya se usó para otra ejecución de este plan");
+        }
+        return previous.get().receipt();
+      }
+    }
+    requireOpenCycle(cycle);
+    if (!Set.of("pending", "progress").contains(task.get("status"))) {
+      throw bad("La tarea debe estar pendiente o en progreso");
+    }
+    if (request.executedOn().isBefore(JpaSql.convert(current.get("window_from"), LocalDate.class))
+      || request.executedOn().isAfter(JpaSql.convert(current.get("window_to"), LocalDate.class))) {
+      throw bad("La ejecución está fuera de la ventana del plan");
+    }
+    var progress = executionRepository.getPlanProgress(id);
+    if (progress.areaHa().add(request.areaHa()).compareTo((BigDecimal) current.get("planned_area_ha")) > 0
+      || progress.plantsPlanted() + request.plantsPlanted() > number(current, "target_plants")) {
+      throw bad("La ejecución acumulada supera el plan");
+    }
+    long lotId = number(current, "material_lot_id");
+    executionRepository.lockMaterialLot(lotId);
+    var balance = executionRepository.getMaterialBalance(lotId);
+    BigDecimal availableForPlan = balance.available().add(BigDecimal.valueOf(number(current, "reserved_plants")));
+    long materialUsed = (long) request.plantsPlanted() + request.plantsRejected();
+    if (availableForPlan.compareTo(BigDecimal.valueOf(materialUsed)) < 0) {
+      throw conflict("El lote no tiene saldo suficiente para las plantas sembradas y rechazadas");
+    }
+    return executionRepository.recordExecution(id, lotId, number(cycle, "id"), number(cycle, "block_id"),
+      JpaSql.convert(cycle.get("row_id"), Long.class), taskId, access.userId(), request);
+  }
+
+  private void requireOpenCycle(Map<String, Object> cycle) {
+    if (Set.of("CLOSED", "CANCELED").contains(cycle.get("status"))) {
+      throw conflict("El ciclo de siembra está cerrado o cancelado");
+    }
   }
 
   @Transactional
   public Map<String, Object> establishmentCheck(long cycleId, EstablishmentCheckRequest request) {
-    cycle(cycleId, false, true);
-    if (request.survivingPlants() + request.deadPlants() > request.plantsChecked()) throw bad("Supervivientes y muertas no pueden superar el conteo");
-    long id = queries.insert("INSERT INTO planting_establishment_check(cycle_id,checked_on,plants_checked,surviving_plants,dead_plants,replaced_plants,uniformity,causes,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)", cycleId, request.checkedOn(), request.plantsChecked(), request.survivingPlants(), request.deadPlants(), request.replacedPlants(), request.uniformity(), request.causes(), request.notes(), access.userId());
-    return row("planting_establishment_check", id);
+    var cycle = cycle(cycleId, false, true);
+    Long cycleRowId = JpaSql.convert(cycle.get("row_id"), Long.class);
+    Long rowId = request.rowId() != null ? request.rowId() : cycleRowId;
+    if (rowId != null && (!resowings.isRowInBlock(rowId, number(cycle, "block_id"))
+      || (cycleRowId != null && !cycleRowId.equals(rowId)))) {
+      throw bad("El surco del control debe pertenecer al bloque y coincidir con el surco del ciclo");
+    }
+    if ((long) request.survivingPlants() + request.deadPlants() > request.plantsChecked()) {
+      throw bad("Supervivientes y muertas no pueden superar el conteo");
+    }
+    long id = resowings.saveCheck(cycleId, rowId, request, access.userId());
+    var result = new LinkedHashMap<>(row("planting_establishment_check", id));
+    result.put("rowId", rowId);
+    return result;
   }
 
   @Transactional
   public Map<String, Object> observeStage(long cycleId, StageRequest request) {
     var cycle = cycle(cycleId, false, true);
-    long id = queries.insert("INSERT INTO crop_cycle_stage_history(cycle_id,stage,observed_on,notes,created_by) VALUES (?,?,?,?,?)", cycleId, request.stage().name(), request.observedOn(), request.notes(), access.userId());
-    String status = request.stage() == Stage.CLOSED ? "CLOSED" : request.stage() == Stage.PLANNED ? "PLANNED" : "ACTIVE";
-    queries.execute("UPDATE crop_cycle SET current_stage=?,status=?,closed_on=CASE WHEN ?='CLOSED' THEN ? ELSE closed_on END,version=version+1 WHERE id=?", request.stage().name(), status, request.stage().name(), request.observedOn(), cycleId);
+    queries.insert("INSERT INTO crop_cycle_stage_history(cycle_id,stage,observed_on,notes,created_by) VALUES (?,?,?,?,?)", cycleId, request.stage().name(), request.observedOn(), request.notes(), access.userId());
+    LocalDate plantedOn = JpaSql.convert(cycle.get("planted_on"), LocalDate.class);
+    boolean precedesPlanting = plantedOn != null && request.observedOn().isBefore(plantedOn);
+    boolean closesBeforeExecution = request.stage() == Stage.CLOSED
+      && executionRepository.hasLaterExecution(cycleId, request.observedOn());
+    if (!precedesPlanting && !closesBeforeExecution && !executionRepository.hasLaterObservation(cycleId, request.observedOn())) {
+      String status = switch (request.stage()) {
+        case CLOSED -> "CLOSED";
+        case PLANNED -> "PLANNED";
+        default -> "ACTIVE";
+      };
+      executionRepository.updateObservedStage(cycleId, request, status);
+      if (request.stage() == Stage.CLOSED) {
+        executionRepository.releaseCycleReservations(cycleId);
+        resowings.cancelScheduled(cycleId);
+      }
+    }
     return presentCycle(cycle(cycleId, false, false));
   }
 }

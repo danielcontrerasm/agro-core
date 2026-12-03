@@ -2,6 +2,7 @@ package com.yourco.agro.farm;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 
 public final class FarmBusinessDate {
@@ -15,5 +16,9 @@ public final class FarmBusinessDate {
 
   public static LocalDate today() {
     return LocalDate.now(COLOMBIA);
+  }
+
+  public static LocalDateTime now() {
+    return LocalDateTime.now(COLOMBIA);
   }
 }

@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowRight, BellRing, CheckCircle2, Clock3, Droplets, Gauge, ThermometerSun, CalendarDays, Download, TriangleAlert } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
 import { saveDemo } from '../lib/demo';
 import { csvCell, localDate, number } from '../lib/domain';
 import { emptyIrrigation, readIrrigationDemo, refreshIrrigation, moistureLabels, moistureUnits, irrigationKey, executionAmounts } from '../lib/irrigation';
-import type { IrrigationData, IrrigationSector, IrrigationPlan, IrrigationExecution, IrrigationMeasurement, IrrigationWaterSource, IrrigationWaterQuality, IrrigationInfrastructure, IrrigationWaterBalance, IrrigationMaintenance, IrrigationSensorCheck, IrrigationRecurringSchedule, MoistureUnit, RecurrenceUnit } from '../lib/irrigation';
+import type { IrrigationData, IrrigationSector, IrrigationPlan, IrrigationReschedule, IrrigationExecution, IrrigationMeasurement, IrrigationWaterSource, IrrigationWaterQuality, IrrigationInfrastructure, IrrigationWaterBalance, IrrigationMaintenance, IrrigationSensorCheck, IrrigationRecurringSchedule, MoistureUnit, RecurrenceUnit } from '../lib/irrigation';
 import type { Member, Task } from '../lib/types';
 import { Badge, Modal, Notice, Panel } from '../components/ui';
 import IrrigationDetails from '../components/IrrigationDetails';
@@ -18,7 +19,7 @@ type ManagementRecord = IrrigationWaterSource | IrrigationWaterQuality | Irrigat
 type ManagementEditor = { kind: 'waterSource'; record?: IrrigationWaterSource } | { kind: 'quality'; record?: IrrigationWaterQuality } | { kind: 'infrastructure'; record?: IrrigationInfrastructure } | { kind: 'balance'; record?: IrrigationWaterBalance } | { kind: 'maintenance'; record?: IrrigationMaintenance } | { kind: 'sensorCheck'; record?: IrrigationSensorCheck };
 type RecurringAction = 'PAUSED' | 'ACTIVE' | 'CANCELED';
 type RecurringEditor = { kind: 'recurringSchedule'; record?: IrrigationRecurringSchedule } | { kind: 'recurringAction'; record: IrrigationRecurringSchedule; action: RecurringAction };
-type Editor = { kind: 'sector' } | { kind: 'measurement' } | { kind: 'plan' } | ManagementEditor | RecurringEditor | { kind: 'thresholds'; sector: IrrigationSector } | { kind: 'execution' | 'cancel'; plan: IrrigationPlan };
+type Editor = { kind: 'sector' } | { kind: 'measurement' } | { kind: 'plan' } | ManagementEditor | RecurringEditor | { kind: 'thresholds'; sector: IrrigationSector } | { kind: 'execution' | 'cancel' | 'reschedule'; plan: IrrigationPlan };
 type ManagementAction = 'waterSource' | 'quality' | 'infrastructure' | 'balance' | 'maintenance' | 'sensorCheck';
 type Device = { id: number; name: string; active: boolean; block?: { id: number } };
 const asLocalTime = (date = new Date()) => `${localDate(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -58,9 +59,14 @@ const irrigationTabs = [
 ] as const;
 type IrrigationTab = typeof irrigationTabs[number]['id'];
 
+function isUnstartedPlan(plan: IrrigationPlan) {
+  const openTask = !plan.taskStatus || ['pending', 'progress', 'blocked'].includes(plan.taskStatus);
+  return plan.status === 'SCHEDULED' && openTask && plan.actualDurationMinutes === 0;
+}
+
 export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const app = useApp(); const { mode, role, farmId, data, date, profile, notify } = app;
-  const demo = mode === 'demo'; const manager = role !== 'WORKER';
+  const demo = mode === 'demo'; const manager = role === 'ADMIN' || role === 'SUPERVISOR';
   const [records, setRecords] = useState<IrrigationData>(emptyIrrigation);
   const [members, setMembers] = useState<Member[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -86,33 +92,67 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     return () => clearInterval(timer);
   }, [demo]);
   const sectors = records.sectors.filter(sector => data.blocks.some(block => block.id === sector.blockId));
-  const plans = records.plans.filter(plan => sectors.some(sector => sector.id === plan.sectorId));
+  const visiblePlans = records.plans.filter(plan => sectors.some(sector => sector.id === plan.sectorId));
+  const demoTaskStatuses = new Map(demo ? app.tasks.map(task => [task.id, task.status]) : []);
+  const plans = demo ? visiblePlans.map(plan => ({
+    ...plan, taskStatus: demoTaskStatuses.get(String(plan.taskId)) ?? plan.taskStatus,
+  })) : visiblePlans;
   const executions = records.executions.filter(execution => plans.some(plan => plan.id === execution.planId));
   const measurements = records.measurements.filter(reading => sectors.some(sector => sector.id === reading.sectorId));
   const sectorName = (id: number) => sectors.find(sector => sector.id === id)?.name ?? `Sector #${id}`;
   const blockName = (id: number) => data.blocks.find(block => block.id === id)?.code ?? `Bloque #${id}`;
   const memberName = (id: number) => members.find(member => member.userId === id)?.name ?? (profile.user.id === id ? profile.user.name : `Usuario #${id}`);
   const matches = (id: number) => !filter || id === Number(filter);
+  const detailPlan = detail && 'scheduledOn' in detail ? plans.find(plan => plan.id === detail.id) : undefined;
+  function canExecute(plan: IrrigationPlan) {
+    if (plan.status !== 'SCHEDULED' || !plan.taskId || !['pending', 'progress'].includes(plan.taskStatus ?? '')) return false;
+    const task = app.tasks.find(item => item.id === String(plan.taskId));
+    return manager || (task?.assigneeId ?? plan.assigneeId) === profile.user.id;
+  }
+  function reviewAlert(nextTab: 'measurements' | 'plans' | 'management', plan?: IrrigationPlan) {
+    if (plan) {
+      setError('');
+      setDetail(plan);
+    } else {
+      setTab(nextTab);
+    }
+  }
   function persist(next: IrrigationData) { const updated = refreshIrrigation(next); if (!saveDemo(irrigationKey, updated)) throw new Error('No se pudo guardar la demostración. Revisa el almacenamiento del navegador.'); setRecords(updated); }
-  async function run(operation: () => Promise<void>) {
+  async function run(operation: () => Promise<void>, refreshTasks = false) {
     setBusy(true); setError('');
-    try { await operation(); setEditor(undefined); if (!demo) { try { setRecords(await api.irrigation(farmId)); } catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Recarga; no repitas la creación.'); } } notify('Registro de riego guardado.'); }
+    try {
+      await operation();
+      setEditor(undefined);
+      if (!demo) {
+        try {
+          await Promise.all([api.irrigation(farmId).then(setRecords), refreshTasks && app.refresh(true)]);
+        } catch {
+          throw new Error('El registro se guardó. Recarga para actualizar la vista.');
+        }
+      }
+      notify('Registro de riego guardado.');
+    }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setBusy(false); }
   }
   function open(next: Editor) {
     const record = 'record' in next ? next.record : undefined;
     const recordSector = record && 'sectorId' in record && record.sectorId != null ? Number(record.sectorId) : 0;
-    setDetail(undefined); setError(''); setChosenSector(Number(filter) || recordSector || sectors[0]?.id || 0); setVolumeMode('METER'); setEditor(next);
+    if (next.kind !== 'execution' && next.kind !== 'reschedule') setDetail(undefined);
+    setError(''); setChosenSector(Number(filter) || recordSector || sectors[0]?.id || 0); setVolumeMode('METER'); setEditor(next);
   }
   function openManagement(kind: ManagementAction, record?: ManagementRecord) { open({ kind, record } as ManagementEditor); }
   async function generateTask(plan: IrrigationPlan) {
     await run(async () => {
-      if (!demo) { await api.irrigationAction(`plans/${plan.id}/task`); await app.refresh(true); return; }
+      if (!demo) {
+        const saved = await api.irrigationAction<IrrigationPlan>(`plans/${plan.id}/task`);
+        setRecords(previous => ({ ...previous, plans: previous.plans.map(item => item.id === plan.id ? saved : item) }));
+        return;
+      }
       if (plan.taskId) return;
       const sector = sectors.find(item => item.id === plan.sectorId)!; const taskId = Date.now();
       persist({ ...records, plans: records.plans.map(item => item.id === plan.id ? { ...item, taskId, taskStatus: 'pending', version: item.version + 1 } : item) });
       app.setTasks(previous => [...previous, { id: String(taskId), farmId, blockId: sector.blockId, assigneeId: plan.assigneeId, assignee: members.find(member => member.userId === plan.assigneeId)?.name ?? 'Responsable', title: `Riego #${plan.id} · ${sector.name}`, activity: 'irrigation', date: plan.scheduledOn, time: plan.scheduledTime, priority: 'Media', status: 'pending', version: 0, instructions: `${plan.durationMinutes} min · ${plan.volumeM3} m³. ${plan.instructions}. ${plan.justification}` }]);
-    });
+    }, true);
   }
   async function generateRecurring(schedule: IrrigationRecurringSchedule) {
     await run(async () => {
@@ -121,6 +161,49 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       const generated=demoRecurringGeneration(schedule,sector,records.plans,farmId,members); const plans=[...generated.plans,...records.plans];
       persist({ ...records, plans, recurringSchedules: (records.recurringSchedules ?? []).map(item => item.id === schedule.id ? demoScheduleSummary(item,plans) : item) }); app.setTasks(previous => [...generated.tasks,...previous]);
     });
+  }
+  async function reschedule(plan: IrrigationPlan, scheduledOn: string, scheduledTime: string, reason: string) {
+    const newStart = farmInputInstant(`${scheduledOn}T${scheduledTime}`);
+    if (Date.parse(newStart) <= Date.now()) throw new Error('Elige una fecha y hora futuras en Colombia.');
+    if (newStart === farmInputInstant(`${plan.scheduledOn}T${plan.scheduledTime}`)) throw new Error('La nueva fecha u hora debe cambiar.');
+    if (!reason) throw new Error('Indica el motivo de la reprogramación por lluvia.');
+    if (!demo) {
+      try {
+        const change = await api.irrigationAction<IrrigationReschedule>(`plans/${plan.id}/reschedule`, { scheduledOn, scheduledTime, reason, version: plan.version });
+        const updated = { ...plan, scheduledOn: change.scheduledOn, scheduledTime: change.scheduledTime, version: plan.version + 1 };
+        setRecords(previous => ({ ...previous, plans: previous.plans.map(item => item.id === plan.id ? updated : item) }));
+        setDetail(updated);
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 409) {
+          setRecords(await api.irrigation(farmId));
+          setEditor(undefined);
+          setDetail(plan);
+        }
+        throw failure;
+      }
+      return;
+    }
+    const current = readIrrigationDemo();
+    const saved = current.plans.find(item => item.id === plan.id);
+    const task = app.tasks.find(item => item.id === String(plan.taskId));
+    if (!manager || !saved || saved.version !== plan.version
+      || !isUnstartedPlan({ ...saved, taskStatus: task?.status ?? saved.taskStatus })) {
+      setRecords(current);
+      setEditor(undefined);
+      setDetail(plan);
+      throw new Error('La programación cambió. Revisa el turno actualizado.');
+    }
+    if (saved.taskId && !task) throw new Error('No se encontró la tarea vinculada al turno.');
+    const change: IrrigationReschedule = {
+      id: (saved.reschedules?.[0]?.id ?? 0) + 1, planId: saved.id, previousScheduledOn: saved.scheduledOn,
+      previousScheduledTime: saved.scheduledTime, scheduledOn, scheduledTime, reason,
+      changedBy: profile.user.id, changedByName: profile.user.name, changedAt: new Date().toISOString(),
+    };
+    const updated = { ...saved, scheduledOn, scheduledTime, version: saved.version + 1, reschedules: [change, ...(saved.reschedules ?? [])] };
+    persist({ ...current, plans: current.plans.map(item => item.id === saved.id ? updated : item) });
+    if (task) app.setTasks(previous => previous.map(item => item.id === task.id
+      ? { ...item, date: scheduledOn, time: scheduledTime, version: (item.version ?? 0) + 1 } : item));
+    setDetail(updated);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!editor) return;
@@ -195,6 +278,13 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       } else if (editor.kind === 'balance') {
         const payload = { sectorId: numeric('sectorId'), balanceDate: text('balanceDate'), rainfallMm: numeric('rainfallMm'), et0Mm: optional('et0Mm'), cropCoefficient: optional('cropCoefficient'), rootDepthCm: optional('rootDepthCm'), availableWaterMm: optional('availableWaterMm'), requiredVolumeM3: optional('requiredVolumeM3'), appliedVolumeM3: optional('appliedVolumeM3'), deficitMm: optional('deficitMm'), notes: text('notes') };
         const record = editor.record;
+        if (demo && payload.deficitMm == null && payload.requiredVolumeM3 != null && payload.appliedVolumeM3 != null) {
+          const sector = sectors.find(item => item.id === payload.sectorId);
+          if (!sector || !(sector.areaHa > 0)) throw new Error('El sector requiere un área positiva para calcular el déficit.');
+          const deficitMm = (payload.requiredVolumeM3 - payload.appliedVolumeM3) / (10 * sector.areaHa);
+          payload.deficitMm = Math.sign(deficitMm) * Math.round(Math.abs(deficitMm) * 1000) / 1000;
+          if (Math.abs(payload.deficitMm) >= 1_000_000_000) throw new Error('El déficit calculado supera el rango admitido.');
+        }
         if (record) {
           if (demo) persist({ ...records, waterBalances: (records.waterBalances ?? []).map(item => item.id === record.id ? { ...item, ...payload, version: (item.version ?? 0) + 1 } : item) });
           else await api.irrigationUpdate(`water-balances/${record.id}`, { ...payload, version: record.version ?? 0 });
@@ -217,6 +307,8 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
           else await api.irrigationUpdate(`sensor-checks/${record.id}`, { ...payload, version: record.version ?? 0 });
         } else if (demo) persist({ ...records, sensorChecks: [{ ...payload, id: Date.now(), sectorId: payload.sectorId, sensorDeviceId: payload.sensorDeviceId, checkedOn: payload.checkedOn, calibrationStatus: payload.calibrationStatus }, ...(records.sensorChecks ?? [])] });
         else await api.irrigationAction('sensor-checks', payload);
+      } else if (editor.kind === 'reschedule') {
+        await reschedule(editor.plan, text('scheduledOn'), text('scheduledTime'), text('reason'));
       } else if (editor.kind === 'cancel') {
         if (demo) persist({ ...records, plans: records.plans.map(plan => plan.id === editor.plan.id ? { ...plan, status: 'CANCELED', canceledBy: profile.user.id, cancelReason: text('reason'), version: plan.version + 1 } : plan) });
         else await api.irrigationAction(`plans/${editor.plan.id}/cancel`, { version: editor.plan.version, reason: text('reason') });
@@ -236,10 +328,10 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
           execution = { ...payload, ...amounts, id: Date.now(), planId: plan.id, eventId, createdBy: profile.user.id, createdAt: new Date().toISOString() };
           persist({ ...records, executions: [execution, ...records.executions], plans: records.plans.map(item => item.id === plan.id ? { ...item, actualVolumeM3: item.actualVolumeM3 + amounts.volumeM3, actualDurationMinutes: item.actualDurationMinutes + amounts.durationMinutes, taskStatus: 'progress' } : item) });
           app.setTasks(previous => previous.map(item => item.id === String(plan.taskId) && item.status === 'pending' ? { ...item, status: 'progress', version: (item.version ?? 0) + 1 } : item));
-        } else { execution = await api.irrigationAction<IrrigationExecution>(`plans/${plan.id}/executions`, payload); await app.refresh(true); }
+        } else { execution = await api.irrigationAction<IrrigationExecution>(`plans/${plan.id}/executions`, payload); }
         setTab('executions'); setDetail(execution);
       }
-    });
+    }, editor.kind === 'execution' || editor.kind === 'reschedule');
   }
   function exportCsv() {
     const rows = [['Plan', 'Sector', 'Inicio', 'Fin', 'Minutos efectivos', 'Volumen m3', 'Origen volumen', 'Operador', 'Desviación', 'Notas'], ...executions.filter(execution => matches(plans.find(plan => plan.id === execution.planId)!.sectorId)).map(execution => [execution.planId, sectorName(plans.find(plan => plan.id === execution.planId)!.sectorId), execution.startedAt, execution.endedAt, execution.durationMinutes, execution.volumeM3, execution.volumeMode === 'METER' ? 'Medido por contador' : 'Estimado por caudal', execution.createdBy, execution.varianceReason, execution.notes])];
@@ -273,7 +365,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       {loadError ? <p className="form-error" role="alert">{loadError}</p> : tab === 'summary' ? (
         loading ? <p role="status">Cargando riego…</p> : <IrrigationOverview key={farmId} data={data} demo={demo} date={date}
           sectors={sectors} plans={plans} executions={executions} infrastructure={records.infrastructure} maintenance={records.maintenance ?? []}
-          alerts={<IrrigationAlerts sectors={sectors} plans={plans} records={records} onReview={setTab} onViewAll={() => setTab('measurements')} />}
+          alerts={<IrrigationAlerts sectors={sectors} plans={plans} records={records} onReview={reviewAlert} onViewAll={() => setTab('measurements')} />}
           onView={sector => { setError(''); setDetail(sector); }}
           onCreate={manager ? () => open({ kind: 'sector' }) : undefined} canCreate={data.blocks.length > 0} />
       ) : <div className="irrigation-legacy-workspace">
@@ -282,18 +374,18 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       <label>Filtrar sector<select aria-label="Filtrar sector" value={filter} onChange={event => setFilter(event.target.value)}><option value="">Todos</option>{sectors.map(sector => <option value={sector.id} key={sector.id}>{sector.name}</option>)}</select></label>
     </div>
     {loading ? <p role="status">Cargando riego…</p> : <div className={tab === 'management' ? 'irrigation-tab-management' : 'irrigation-tab-standard'}>
-      {tab === 'measurements' && <IrrigationAlerts sectors={sectors} plans={plans} records={records} onReview={nextTab => setTab(nextTab)} />}
+      {tab === 'measurements' && <IrrigationAlerts sectors={sectors} plans={plans} records={records} onReview={reviewAlert} />}
       <div className={tab === 'management' ? 'water-management-view' : 'water-management-view hidden'}><WaterManagement records={records} manager={manager} onOpen={openManagement} sectors={sectors} blockName={blockName} filter={filter} devices={devices} /></div>
       {tab === 'measurements' || tab === 'sensors' ? <>
         {tab === 'measurements' && <Panel title="Sectores y configuración técnica"
           action={manager ? <button className="button small" onClick={() => open({ kind: 'sector' })} disabled={!data.blocks.length}>Nuevo sector</button> : undefined}>
           <div className="table-wrap"><table className="irrigation-history-table" role="table">
-            <thead><tr><th>Sector / bloque</th><th>Sistema / fuente</th><th>Última lectura</th><th>Estado</th><th>Configuración</th></tr></thead>
+            <thead><tr><th>Sector / bloque</th><th>Sistema / fuente</th><th>Última lectura utilizable</th><th>Estado</th><th>Configuración</th></tr></thead>
             <tbody role="rowgroup">{sectors.filter(sector => matches(sector.id)).map(sector => <tr key={sector.id} role="row">
               <td role="cell"><strong>{sector.name}</strong><small>{blockName(sector.blockId)} · {sector.areaHa} ha</small></td>
               <td role="cell" data-label="Sistema y fuente">{sector.system}<small>{sector.waterSource}{sector.flowM3h != null && ` · ${number(sector.flowM3h, 3)} m³/h`}</small></td>
-              <td role="cell" data-label="Última lectura">
-                {sector.latest ? `${sector.latest.value} ${moistureUnits[sector.unit]} · ${sector.depthCm} cm` : 'Sin medición'}
+              <td role="cell" data-label="Última lectura utilizable">
+                {sector.latest ? `${sector.latest.value} ${moistureUnits[sector.unit]} · ${sector.depthCm} cm` : 'Sin lectura utilizable'}
                 {sector.latest && <small>{new Date(sector.latest.recordedAt).toLocaleString('es-CO')}</small>}
               </td>
               <td role="cell" data-label="Estado"><Badge tone={sector.condition === 'IN_RANGE' ? 'green' : 'neutral'}>{moistureLabels[sector.condition]}</Badge></td>
@@ -316,7 +408,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
                   <td role="cell" data-label="Humedad y profundidad">{reading.value} {moistureUnits[reading.unit]} · {reading.depthCm} cm</td>
                   <td role="cell" data-label="Origen e instrumento">{reading.source === 'MANUAL'
                     ? reading.createdBy == null ? 'Manual' : `Manual · ${memberName(reading.createdBy)}`
-                    : 'Sensor'}<small>{reading.instrument}</small></td>
+                    : 'Sensor'}<small>{reading.instrument}</small>{reading.calibrationFailed && <Badge tone="red">Excluida por calibración fallida</Badge>}</td>
                   <td role="cell" data-label="Lluvia registrada">{reading.rainMm != null ? `${reading.rainMm} mm` : 'Sin registro'}</td>
                   <td role="cell" data-label="Drenaje y notas" className="irrigation-history-note">{reading.drainage || 'Sin observación'}{reading.notes && <small>{reading.notes}</small>}</td>
                 </tr>)}
@@ -345,7 +437,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
                   <button className="text-button" disabled={busy} onClick={() => void generateTask(plan)}>Generar tarea</button>
                   <button className="text-button" onClick={() => open({ kind: 'cancel', plan })}>Anular</button>
                 </>}
-                {plan.status === 'SCHEDULED' && plan.taskId && (manager || plan.assigneeId === profile.user.id) &&
+                {canExecute(plan) &&
                   <button className="text-button" onClick={() => open({ kind: 'execution', plan })}>Registrar ejecución</button>}
               </div></td>
             </tr>)}</tbody>
@@ -361,7 +453,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     </div>}
     </div>}
     </section>
-    {editor && <Modal className="farm-work-modal water-modal irrigation-editor" title={editor.kind === 'sector' ? 'Nuevo sector de riego' : editor.kind === 'measurement' ? 'Nueva medición de humedad' : editor.kind === 'plan' ? 'Programar riego' : editor.kind === 'recurringSchedule' ? editor.record ? 'Editar recurrencia' : 'Nueva recurrencia' : editor.kind === 'recurringAction' ? editor.action === 'PAUSED' ? 'Pausar recurrencia' : editor.action === 'ACTIVE' ? 'Reanudar recurrencia' : 'Anular recurrencia' : editor.kind === 'waterSource' ? editor.record ? 'Editar fuente de agua' : 'Registrar fuente de agua' : editor.kind === 'quality' ? editor.record ? 'Editar calidad del agua' : 'Registrar calidad del agua' : editor.kind === 'infrastructure' ? editor.record ? 'Editar infraestructura hidráulica' : 'Registrar infraestructura hidráulica' : editor.kind === 'balance' ? editor.record ? 'Editar balance hídrico' : 'Registrar balance hídrico' : editor.kind === 'maintenance' ? editor.record ? 'Editar mantenimiento' : 'Programar mantenimiento' : editor.kind === 'sensorCheck' ? editor.record ? 'Editar verificación del sensor' : 'Verificar calibración del sensor' : editor.kind === 'execution' ? 'Registrar ejecución de riego' : editor.kind === 'thresholds' ? 'Configurar límites del sector' : 'Anular programación'} onClose={() => { if (!busy) setEditor(undefined); }} wide><form className="irrigation-form" onSubmit={submit}><fieldset className="irrigation-form-fields" disabled={busy}>{error && <p className="form-error" role="alert">{error}</p>}
+    {editor && <Modal className="farm-work-modal water-modal irrigation-editor" title={editor.kind === 'sector' ? 'Nuevo sector de riego' : editor.kind === 'measurement' ? 'Nueva medición de humedad' : editor.kind === 'plan' ? 'Programar riego' : editor.kind === 'recurringSchedule' ? editor.record ? 'Editar recurrencia' : 'Nueva recurrencia' : editor.kind === 'recurringAction' ? editor.action === 'PAUSED' ? 'Pausar recurrencia' : editor.action === 'ACTIVE' ? 'Reanudar recurrencia' : 'Anular recurrencia' : editor.kind === 'waterSource' ? editor.record ? 'Editar fuente de agua' : 'Registrar fuente de agua' : editor.kind === 'quality' ? editor.record ? 'Editar calidad del agua' : 'Registrar calidad del agua' : editor.kind === 'infrastructure' ? editor.record ? 'Editar infraestructura hidráulica' : 'Registrar infraestructura hidráulica' : editor.kind === 'balance' ? editor.record ? 'Editar balance hídrico' : 'Registrar balance hídrico' : editor.kind === 'maintenance' ? editor.record ? 'Editar mantenimiento' : 'Programar mantenimiento' : editor.kind === 'sensorCheck' ? editor.record ? 'Editar verificación del sensor' : 'Verificar calibración del sensor' : editor.kind === 'execution' ? 'Registrar ejecución de riego' : editor.kind === 'reschedule' ? 'Reprogramar por lluvia' : editor.kind === 'thresholds' ? 'Configurar límites del sector' : 'Anular programación'} onClose={() => { if (!busy) setEditor(undefined); }} wide><form className="irrigation-form" onSubmit={submit}><fieldset className="irrigation-form-fields" disabled={busy}>{error && <p className="form-error" role="alert">{error}</p>}
       {editor.kind === 'sector' && <>
         <IrrigationFormSection title="Identificación del sector">
           <label>Bloque<select name="blockId" aria-label="Bloque" required>
@@ -410,7 +502,10 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       {editor.kind === 'waterSource' && <>{input('Nombre de la fuente', 'name', { value: editor.record?.name })}<label>Tipo de fuente<select name="sourceType" defaultValue={editor.record?.sourceType ?? 'RESERVOIR'}><option value="RESERVOIR">Reservorio</option><option value="WELL">Pozo</option><option value="CANAL">Canal</option><option value="RIVER">Río</option><option value="RAINWATER">Agua lluvia</option><option value="OTHER">Otra fuente</option></select></label>{input('Capacidad (m³, opcional)', 'capacityM3', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.capacityM3 ?? undefined })}{input('Latitud (opcional)', 'latitude', { type: 'number', min: -90, max: 90, step: 'any', required: false, value: editor.record?.latitude ?? undefined })}{input('Longitud (opcional)', 'longitude', { type: 'number', min: -180, max: 180, step: 'any', required: false, value: editor.record?.longitude ?? undefined })}{editor.record && <label>Estado<select name="active" defaultValue={editor.record.active ? 'true' : 'false'}><option value="true">Activa</option><option value="false">Inactiva</option></select></label>}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
       {editor.kind === 'quality' && <>{(records.waterSources ?? []).length ? <label>Fuente<select name="sourceId" required defaultValue={editor.record?.sourceId ?? records.waterSources?.[0]?.id}>{(records.waterSources ?? []).map(source => <option value={source.id} key={source.id}>{source.name}</option>)}</select></label> : <Notice>Primero registra una fuente de agua para poder asociar este análisis.</Notice>}{input('Fecha de muestra', 'sampledOn', { type: 'date', value: editor.record?.sampledOn ?? localDate() })}{input('pH', 'ph', { type: 'number', min: 0, max: 14, step: 'any', required: false, value: editor.record?.ph ?? undefined })}{input('Conductividad (dS/m)', 'conductivityDsM', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.conductivityDsM ?? undefined })}{input('Salinidad (ppm)', 'salinityPpm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.salinityPpm ?? undefined })}{input('Sólidos suspendidos (mg/L)', 'suspendedSolidsMgL', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.suspendedSolidsMgL ?? undefined })}{input('Referencia de laboratorio', 'laboratoryReference', { required: false, value: editor.record?.laboratoryReference ?? undefined })}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
       {editor.kind === 'infrastructure' && <>{input('Código del activo', 'code', { value: editor.record?.code })}<label>Tipo de activo<select name="assetType" defaultValue={editor.record?.assetType ?? 'FILTER'}><option value="FILTER">Filtro</option><option value="PUMP">Bomba</option><option value="VALVE">Válvula</option><option value="PIPE">Tubería</option><option value="METER">Medidor</option><option value="DRAIN">Drenaje</option><option value="CANAL">Canal</option><option value="RESERVOIR">Reservorio</option><option value="OTHER">Otro activo</option></select></label><label>Bloque asociado (opcional)<select name="blockId" defaultValue={editor.record?.blockId ?? ''}><option value="">Finca / general</option>{data.blocks.map(block => <option value={block.id} key={block.id}>{block.code}</option>)}</select></label><label>Fuente asociada (opcional)<select name="sourceId" defaultValue={editor.record?.sourceId ?? ''}><option value="">Sin fuente</option>{(records.waterSources ?? []).map(source => <option value={source.id} key={source.id}>{source.name}</option>)}</select></label><label>Estado<select name="status" defaultValue={editor.record?.status ?? 'ACTIVE'}><option value="ACTIVE">Activo</option><option value="MAINTENANCE">En mantenimiento</option><option value="INACTIVE">Inactivo</option></select></label>{input('Latitud (opcional)', 'latitude', { type: 'number', min: -90, max: 90, step: 'any', required: false, value: editor.record?.latitude ?? undefined })}{input('Longitud (opcional)', 'longitude', { type: 'number', min: -180, max: 180, step: 'any', required: false, value: editor.record?.longitude ?? undefined })}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
-      {editor.kind === 'balance' && <>{sectorSelect}{input('Fecha', 'balanceDate', { type: 'date', value: editor.record?.balanceDate ?? localDate() })}{input('Lluvia (mm)', 'rainfallMm', { type: 'number', min: 0, step: 'any', value: editor.record?.rainfallMm })}{input('ET0 (mm, opcional)', 'et0Mm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.et0Mm ?? undefined })}{input('Coeficiente de cultivo', 'cropCoefficient', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.cropCoefficient ?? undefined })}{input('Profundidad radicular (cm, opcional)', 'rootDepthCm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.rootDepthCm ?? undefined })}{input('Agua disponible (mm, opcional)', 'availableWaterMm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.availableWaterMm ?? undefined })}{input('Volumen requerido (m³, opcional)', 'requiredVolumeM3', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.requiredVolumeM3 ?? undefined })}{input('Volumen aplicado (m³, opcional)', 'appliedVolumeM3', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.appliedVolumeM3 ?? undefined })}{input('Déficit (mm, opcional)', 'deficitMm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.deficitMm ?? undefined })}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
+      {editor.kind === 'balance' && <>{sectorSelect}{input('Fecha', 'balanceDate', { type: 'date', value: editor.record?.balanceDate ?? localDate() })}{input('Lluvia (mm)', 'rainfallMm', { type: 'number', min: 0, step: 'any', value: editor.record?.rainfallMm })}{input('ET0 (mm, opcional)', 'et0Mm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.et0Mm ?? undefined })}{input('Coeficiente de cultivo', 'cropCoefficient', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.cropCoefficient ?? undefined })}{input('Profundidad radicular (cm, opcional)', 'rootDepthCm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.rootDepthCm ?? undefined })}{input('Agua disponible (mm, opcional)', 'availableWaterMm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.availableWaterMm ?? undefined })}{input('Volumen requerido (m³, opcional)', 'requiredVolumeM3', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.requiredVolumeM3 ?? undefined })}{input('Volumen aplicado (m³, opcional)', 'appliedVolumeM3', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.appliedVolumeM3 ?? undefined })}
+        {input('Déficit (mm, opcional)', 'deficitMm', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.deficitMm != null && editor.record.deficitMm >= 0 ? editor.record.deficitMm : undefined })}
+        <small>Deja el déficit vacío para calcularlo con los volúmenes y el área del sector. Un resultado negativo indica un excedente.</small>
+        <label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
       {editor.kind === 'maintenance' && <><label>Sector asociado (opcional)<select name="sectorId" defaultValue={editor.record?.sectorId ?? ''}><option value="">General</option>{sectors.map(sector => <option value={sector.id} key={sector.id}>{sector.name} · {blockName(sector.blockId)}</option>)}</select></label><label>Infraestructura asociada (opcional)<select name="infrastructureId" defaultValue={editor.record?.infrastructureId ?? ''}><option value="">Sin activo específico</option>{(records.infrastructure ?? []).map(asset => <option value={asset.id} key={asset.id}>{asset.code} · {readable(asset.assetType, assetTypeLabels)}</option>)}</select></label><label>Tipo de mantenimiento<select name="maintenanceType" defaultValue={editor.record?.maintenanceType ?? 'FILTER_WASH'}><option value="FILTER_WASH">Lavado de filtro</option><option value="PUMP_CHECK">Revisión de bomba</option><option value="VALVE_CHECK">Revisión de válvula</option><option value="LEAK_REPAIR">Reparación de fuga</option><option value="METER_CALIBRATION">Calibración de medidor</option><option value="DRAIN_CLEANING">Limpieza de drenaje</option><option value="OTHER">Otro mantenimiento</option></select></label>{input('Fecha programada', 'scheduledOn', { type: 'date', value: editor.record?.scheduledOn ?? localDate() })}{input('Fecha de finalización (opcional)', 'completedOn', { type: 'date', required: false, value: editor.record?.completedOn ?? undefined })}<label>Estado<select name="status" defaultValue={editor.record?.status ?? 'PLANNED'}><option value="PLANNED">Programado</option><option value="IN_PROGRESS">En progreso</option><option value="COMPLETED">Completado</option><option value="BLOCKED">Bloqueado</option></select></label>{input('Presión (kPa, opcional)', 'pressureKpa', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.pressureKpa ?? undefined })}{input('Caudal (m³/h, opcional)', 'flowM3h', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.flowM3h ?? undefined })}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
       {editor.kind === 'sensorCheck' && <>{sectorSelect}{activeDevices.length ? <label>Sensor asociado<select name="sensorDeviceId" required defaultValue={editor.record?.sensorDeviceId ?? activeDevices[0]?.id}>{activeDevices.map(device => <option value={device.id} key={device.id}>{device.name}</option>)}</select></label> : input('ID del sensor', 'sensorDeviceId', { type: 'number', min: 1, value: editor.record?.sensorDeviceId })}{input('Fecha', 'checkedOn', { type: 'date', value: editor.record?.checkedOn ?? localDate() })}<label>Estado de calibración<select name="calibrationStatus" defaultValue={editor.record?.calibrationStatus ?? 'VALID'}><option value="VALID">Vigente</option><option value="DUE">Por verificar</option><option value="FAILED">Fallida</option></select></label>{input('Valor de referencia', 'referenceValue', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.referenceValue ?? undefined })}{input('Valor observado', 'observedValue', { type: 'number', min: 0, step: 'any', required: false, value: editor.record?.observedValue ?? undefined })}{input('Técnico', 'technician', { required: false, value: editor.record?.technician ?? undefined })}<label>Notas<textarea name="notes" defaultValue={editor.record?.notes ?? ''} /></label></>}
       {editor.kind === 'plan' && <>
@@ -434,6 +529,15 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       </>}
       {editor.kind === 'recurringSchedule' && <>{sectorSelect}{input('Fecha de inicio', 'startDate', { type: 'date', value: editor.record?.startDate ?? localDate() })}{input('Fecha final', 'endDate', { type: 'date', value: editor.record?.endDate ?? localDate(new Date(Date.now() + 30 * 86400000)) })}{input('Hora programada', 'scheduledTime', { type: 'time', value: editor.record?.scheduledTime ?? '08:00' })}<label>Frecuencia<select name="recurrenceUnit" aria-label="Frecuencia" defaultValue={editor.record?.recurrenceUnit ?? 'DAILY'}><option value="DAILY">Diaria</option><option value="WEEKLY">Semanal</option></select></label>{input('Cada cuántos días o semanas', 'recurrenceInterval', { type: 'number', min: 1, max: 365, value: editor.record?.recurrenceInterval ?? 1 })}{input('Duración por ocurrencia (min)', 'durationMinutes', { type: 'number', min: 0.000001, max: 43200, step: 'any', value: editor.record?.durationMinutes ?? 60 })}{input('Volumen por ocurrencia (m³)', 'volumeM3', { type: 'number', min: 0.000001, max: 1000000000, step: 'any', value: editor.record?.volumeM3 ?? 12 })}<label>Responsable<select name="assigneeId" aria-label="Responsable" required defaultValue={editor.record?.assigneeId ?? members[0]?.userId}>{members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label><label>Justificación técnica<textarea name="justification" required maxLength={2000} defaultValue={editor.record?.justification ?? ''} /></label><label>Instrucciones de ejecución<textarea name="instructions" required maxLength={1000} defaultValue={editor.record?.instructions ?? ''} /></label><Notice>Se generan ocurrencias y tareas por adelantado hasta 30 días. Editar la recurrencia aplica a las fechas futuras aún no generadas.</Notice></>}
       {editor.kind === 'recurringAction' && <>{editor.action === 'CANCELED' ? <label>Motivo de anulación<textarea name="reason" required maxLength={2000} /></label> : <Notice>{editor.action === 'PAUSED' ? 'No se crearán nuevas ocurrencias mientras la recurrencia esté pausada.' : 'La generación automática continuará para las fechas futuras.'}</Notice>}</>}
+      {editor.kind === 'reschedule' && <>
+        <div className="farm-work-context"><div><strong>{sectorName(editor.plan.sectorId)} · Programación #{editor.plan.id}</strong>
+          <small>Turno actual: {editor.plan.scheduledOn} · {editor.plan.scheduledTime.slice(0, 5)} (hora de Colombia)</small></div></div>
+        <IrrigationFormSection title="Nuevo turno">
+          <label>Nueva fecha<input type="date" name="scheduledOn" required min={farmDateTimeInput().slice(0, 10)} /></label>
+          <label>Nueva hora<input type="time" name="scheduledTime" required defaultValue={editor.plan.scheduledTime.slice(0, 5)} /></label>
+          <label>Motivo<textarea name="reason" required maxLength={2000} /></label>
+        </IrrigationFormSection>
+      </>}
       {editor.kind === 'cancel' && <label>Motivo de anulación<textarea name="reason" required maxLength={2000} /></label>}
       {editor.kind === 'execution' && <>
         <div className="farm-work-context">
@@ -473,7 +577,17 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       wide
     >
       {error && <p className="form-error" role="alert">{error}</p>}
-      <IrrigationDetails detail={detail} plans={plans} measurements={measurements}
+      {detailPlan && <div className="form-actions">
+        {manager && detailPlan.status === 'SCHEDULED' && !detailPlan.taskId &&
+          <button className="button" disabled={busy} onClick={() => void generateTask(detailPlan)}>Generar tarea</button>}
+        {canExecute(detailPlan) &&
+          <button className="button" disabled={busy} onClick={() => open({ kind: 'execution', plan: detailPlan })}>Registrar ejecución</button>}
+        {manager && isUnstartedPlan(detailPlan) &&
+          <button className="button secondary" disabled={busy} onClick={() => open({ kind: 'reschedule', plan: detailPlan })}>Reprogramar por lluvia</button>}
+      </div>}
+      {detailPlan?.taskStatus === 'blocked' && <p>La tarea está bloqueada. Para registrar la ejecución, primero hay que retomarla en Mi trabajo de hoy.</p>}
+      {detailPlan?.status === 'SCHEDULED' && !detailPlan.taskId && !manager && <p>El administrador o supervisor debe generar la tarea para poder registrar la ejecución.</p>}
+      <IrrigationDetails detail={detailPlan ?? detail} demo={demo} plans={plans} measurements={measurements}
         sectorName={sectorName} blockName={blockName} memberName={memberName} onPhotoBusy={setPhotoBusy} />
     </Modal>}
   </>;
@@ -483,23 +597,25 @@ function IrrigationFormSection({ title, children }: { title: string; children: R
   return <fieldset className="irrigation-form-section"><legend>{title}</legend>{children}</fieldset>;
 }
 
-function IrrigationAlerts({ sectors, plans, records, onReview, onViewAll }: { sectors: IrrigationSector[]; plans: IrrigationPlan[]; records: IrrigationData; onReview: (tab: 'measurements' | 'plans' | 'management') => void; onViewAll?: () => void }) {
-  type AlertItem = { id: string; severity: 'critical' | 'warning' | 'info'; title: string; detail: string; meta: string; icon: 'moisture' | 'sensor' | 'schedule' | 'maintenance' };
+function IrrigationAlerts({ sectors, plans, records, onReview, onViewAll }: { sectors: IrrigationSector[]; plans: IrrigationPlan[]; records: IrrigationData; onReview: (tab: 'measurements' | 'plans' | 'management', plan?: IrrigationPlan) => void; onViewAll?: () => void }) {
+  type AlertItem = { id: string; severity: 'critical' | 'warning' | 'info'; title: string; detail: string; meta: string; plan?: IrrigationPlan; icon: 'moisture' | 'sensor' | 'schedule' | 'maintenance' };
   const alerts: AlertItem[] = [];
   sectors.forEach(sector => {
     if (sector.condition === 'BELOW_RANGE') alerts.push({ id: `dry-${sector.id}`, severity: 'critical', title: `${sector.name} requiere revisión`, detail: 'La última lectura está por debajo del rango técnico configurado.', meta: sector.latest ? `${sector.latest.value} · límite inferior ${sector.lowerBound}` : 'Sin lectura', icon: 'moisture' });
     if (sector.condition === 'ABOVE_RANGE') alerts.push({ id: `wet-${sector.id}`, severity: 'warning', title: `${sector.name} supera el rango configurado`, detail: sector.unit === 'KPA' ? 'La tensión del suelo supera el límite configurado. Revisa la lectura y la programación.' : 'Revisa el drenaje, la lluvia reciente y la programación vigente.' , meta: sector.latest ? `${sector.latest.value} · límite superior ${sector.upperBound}` : 'Sin lectura', icon: 'moisture' });
     if (sector.condition === 'STALE' || sector.condition === 'NO_DATA') alerts.push({ id: `sensor-${sector.id}`, severity: 'warning', title: `${sector.name} sin lectura confiable`, detail: sector.sensorDeviceId ? 'El sensor no tiene una lectura vigente; revisa comunicación y calibración.' : 'Registra una medición antes de tomar una decisión de riego.', meta: sector.sensorDeviceId ? `Sensor #${sector.sensorDeviceId}` : 'Medición manual pendiente', icon: 'sensor' });
   });
+  const now = Date.now();
   plans.forEach(plan => {
-    const overdue = plan.status === 'SCHEDULED' && `${plan.scheduledOn}T${plan.scheduledTime}` < asLocalTime() && !plan.taskStatus;
+    const overdue = isUnstartedPlan(plan) && Date.parse(farmInputInstant(`${plan.scheduledOn}T${plan.scheduledTime}`)) < now;
     const exceeded = plan.actualVolumeM3 > plan.volumeM3 || plan.actualDurationMinutes > plan.durationMinutes;
-    if (overdue) alerts.push({ id: `late-${plan.id}`, severity: 'warning', title: `Programación #${plan.id} pendiente`, detail: 'La programación pasó su hora prevista y aún no tiene revisión de ejecución.', meta: `${plan.scheduledOn} · ${plan.scheduledTime}`, icon: 'schedule' });
-    if (exceeded) alerts.push({ id: `variance-${plan.id}`, severity: 'warning', title: `Desviación en programación #${plan.id}`, detail: 'El consumo o la duración real superan lo planificado.', meta: `${plan.actualVolumeM3} / ${plan.volumeM3} m³`, icon: 'schedule' });
+    if (overdue) alerts.push({ id: `late-${plan.id}`, plan, severity: 'warning', title: `Programación #${plan.id} pendiente`, detail: 'Pasó la hora de inicio y aún no se ha registrado una ejecución.', meta: `${plan.scheduledOn} · ${plan.scheduledTime}`, icon: 'schedule' });
+    if (exceeded) alerts.push({ id: `variance-${plan.id}`, plan, severity: 'warning', title: `Desviación en programación #${plan.id}`, detail: 'El consumo o la duración real superan lo planificado.', meta: `${plan.actualVolumeM3} / ${plan.volumeM3} m³`, icon: 'schedule' });
   });
   (records.maintenance ?? []).filter(item => item.status === 'BLOCKED').forEach(item => alerts.push({ id: `maintenance-${item.id}`, severity: 'critical', title: `Mantenimiento bloqueado: ${item.maintenanceType}`, detail: item.notes || 'Requiere una revisión del responsable.', meta: `Programado ${item.scheduledOn}`, icon: 'maintenance' }));
   const ordered = alerts.sort((first, second) => ({ critical: 0, warning: 1, info: 2 }[first.severity] - ({ critical: 0, warning: 1, info: 2 }[second.severity])));
   const icon = (kind: AlertItem['icon']) => kind === 'moisture' ? <Droplets size={18} /> : kind === 'sensor' ? <Gauge size={18} /> : kind === 'schedule' ? <Clock3 size={18} /> : <ThermometerSun size={18} />;
+  const review = (item: AlertItem) => onReview(item.icon === 'schedule' ? 'plans' : item.icon === 'maintenance' ? 'management' : 'measurements', item.plan);
   if (onViewAll) return <section className="irrigation-alert-card">
     <div className="irrigation-section-heading">
       <h3>Alertas de riego</h3>
@@ -511,11 +627,11 @@ function IrrigationAlerts({ sectors, plans, records, onReview, onViewAll }: { se
         <div className="irrigation-alert-title"><strong>{alert.title}</strong><span className={`irrigation-alert-priority ${alert.severity}`}>{alert.severity === 'critical' ? 'Crítica' : alert.severity === 'warning' ? 'Advertencia' : 'Información'}</span></div>
         <small>{alert.detail}</small><em>{alert.meta}</em>
       </div>
-      <button className="outline-action" onClick={() => onReview(alert.icon === 'maintenance' ? 'management' : alert.icon === 'schedule' ? 'plans' : 'measurements')}>Revisar</button>
+      <button className="outline-action" onClick={() => review(alert)}>Revisar</button>
     </div>)}
     {!ordered.length && <div className="irrigation-alerts-empty"><CheckCircle2 size={24} /><strong>Sin alertas pendientes</strong><p>Las lecturas fuera de rango y las incidencias de programación aparecen aquí.</p></div>}
   </section>;
-  return <section className="irrigation-alert-center"><div className="alert-center-heading"><div><span className="eyebrow">CONTROL OPERATIVO</span><h2>Alertas de riego</h2><p>Prioriza humedad, sensores, programación y mantenimiento antes de intervenir.</p></div><div className="alert-counts"><strong>{ordered.filter(item => item.severity === 'critical').length}<small>Críticas</small></strong><strong>{ordered.filter(item => item.severity === 'warning').length}<small>Advertencias</small></strong><strong>{ordered.length === 0 ? <CheckCircle2 size={20} /> : ordered.length}<small>{ordered.length === 0 ? 'Todo controlado' : 'Pendientes'}</small></strong></div></div>{ordered.length === 0 ? <div className="alert-empty"><CheckCircle2 size={21} /><span>No hay alertas activas para los sectores visibles.</span></div> : <div className="alert-list">{ordered.map(item => <article className={`irrigation-alert alert-${item.severity}`} key={item.id}><span className="alert-icon">{icon(item.icon)}</span><div className="alert-copy"><div><strong>{item.title}</strong><span className="alert-severity">{item.severity === 'critical' ? 'CRÍTICA' : item.severity === 'warning' ? 'ADVERTENCIA' : 'INFO'}</span></div><p>{item.detail}</p><small>{item.meta}</small></div><button className="alert-action" onClick={() => onReview(item.icon === 'schedule' ? 'plans' : item.icon === 'maintenance' ? 'management' : 'measurements')}><BellRing size={14} /> Revisar</button></article>)}</div>}</section>;
+  return <section className="irrigation-alert-center"><div className="alert-center-heading"><div><span className="eyebrow">CONTROL OPERATIVO</span><h2>Alertas de riego</h2><p>Prioriza humedad, sensores, programación y mantenimiento antes de intervenir.</p></div><div className="alert-counts"><strong>{ordered.filter(item => item.severity === 'critical').length}<small>Críticas</small></strong><strong>{ordered.filter(item => item.severity === 'warning').length}<small>Advertencias</small></strong><strong>{ordered.length === 0 ? <CheckCircle2 size={20} /> : ordered.length}<small>{ordered.length === 0 ? 'Todo controlado' : 'Pendientes'}</small></strong></div></div>{ordered.length === 0 ? <div className="alert-empty"><CheckCircle2 size={21} /><span>No hay alertas activas para los sectores visibles.</span></div> : <div className="alert-list">{ordered.map(item => <article className={`irrigation-alert alert-${item.severity}`} key={item.id}><span className="alert-icon">{icon(item.icon)}</span><div className="alert-copy"><div><strong>{item.title}</strong><span className="alert-severity">{item.severity === 'critical' ? 'CRÍTICA' : item.severity === 'warning' ? 'ADVERTENCIA' : 'INFO'}</span></div><p>{item.detail}</p><small>{item.meta}</small></div><button className="alert-action" onClick={() => review(item)}><BellRing size={14} /> Revisar</button></article>)}</div>}</section>;
 }
 
 function RecurringSchedulePanel({ schedules, sectors, members, manager, busy, onCreate, onEdit, onGenerate, onAction }: { schedules: IrrigationRecurringSchedule[]; sectors: IrrigationSector[]; members: Member[]; manager: boolean; busy: boolean; onCreate: () => void; onEdit: (schedule: IrrigationRecurringSchedule) => void; onGenerate: (schedule: IrrigationRecurringSchedule) => void; onAction: (schedule: IrrigationRecurringSchedule, action: RecurringAction) => void }) {

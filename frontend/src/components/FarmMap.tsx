@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import type { MultiPolygon, Point, Polygon } from 'geojson';
 import { Plus, Minus, LocateFixed, Layers, Maximize, Navigation, X, ArrowUpRight, SquareStack, Rows3, Leaf, Droplets, FlaskConical, CircleCheck, TriangleAlert } from 'lucide-react';
 import { blockHealth } from '../lib/demo';
 import { moistureLabels } from '../lib/irrigation';
@@ -11,6 +12,7 @@ import RealFarmMap from './RealFarmMap';
 
 export type MapLayer = 'satellite' | 'health' | 'moisture' | 'nutrients';
 export type BlockPresentation = { color: string; detail: string; label?: string; indicator?: 'check' | 'alert' };
+export type MapArea = { geometry: Polygon | MultiPolygon; color: string; label: string };
 export type MapPoint = { latitude: number; longitude: number; label: string };
 export interface FarmMapProps {
   blocks: Block[];
@@ -26,6 +28,7 @@ export interface FarmMapProps {
   onSelectField?: (id: number) => void;
   onInspectBlock?: () => void;
   blockPresentation?: ReadonlyMap<number, BlockPresentation>;
+  areas?: readonly { geometry: Polygon | MultiPolygon | Point; color: string; label: string; onOpen?: () => void }[];
   fitWholeGeometry?: boolean;
   irrigationNetwork?: boolean;
   infrastructurePoints?: MapPoint[];
@@ -201,7 +204,7 @@ function IllustratedFarmMap({ blocks, fields = [], layer = 'satellite', comparis
   const renderLiveLayer = (activeLayer: MapLayer, clipPath?: string) => <g clipPath={clipPath ? `url(#${clipPath})` : undefined} style={{ transform: `translate(430px, 245px) scale(${zoom}) translate(-430px, -245px)`, transition: 'transform .25s ease' }}>{mappedFields.map((field, fieldIndex) => {
     const [labelX, labelY] = labelPosition(field.geom!);
     return <g key={`${activeLayer}-field-${field.id}`} className="map-plot" role="button" tabIndex={0} aria-label={`Seleccionar campo ${field.name}`} onClick={() => { setSelectedField(field.id); onSelect?.(0); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedField(field.id); onSelect?.(0); } }}><path d={polygonPath(field.geom!)} fill={tones.satellite[fieldIndex % tones.satellite.length]} fillOpacity={activeLayer === 'satellite' ? '.3' : '.12'} fillRule="evenodd" stroke="#366c42" strokeWidth={selectedField === field.id ? 4 : 2} /><title>{field.name}: {field.areaHa ?? 'Sin área'} ha</title><text x={labelX} y={labelY - 3} textAnchor="middle" fill="#23382a" fontSize="12" fontWeight="700" pointerEvents="none">{field.name.replace(' [PRUEBA]', '')}</text><text x={labelX} y={labelY + 15} textAnchor="middle" fill="#43513f" fontSize="11" pointerEvents="none">{field.areaHa ?? '—'} ha</text></g>;
-  })}{mappedBlocks.map(block => <path key={`${activeLayer}-block-${block.id}`} className="map-plot" role="button" tabIndex={0} aria-label={`Seleccionar ${block.code}`} d={polygonPath(block.geom!)} fill={liveColor(block, activeLayer)} fillOpacity={analytics ? '.65' : '.15'} fillRule="evenodd" stroke="#476648" strokeDasharray="6 3" strokeWidth={selected === block.id ? 4 : 1.5} onClick={() => { setSelectedField(0); onSelect?.(block.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedField(0); onSelect?.(block.id); } }}><title>{liveLabel(block, activeLayer)}</title></path>)}{rows && activeLayer === 'health' && disease?.features.map(feature => <polyline key={`${activeLayer}-${feature.properties.rowId}`} points={feature.geometry.coordinates.map(project).join(' ')} fill="none" stroke={(feature.properties.maxSeverity ?? 0) >= 3 ? '#eb7150' : '#65b55a'} strokeWidth="5"><title>Observaciones históricas · {feature.properties.rowCode}: {feature.properties.countObservations} observaciones</title></polyline>)}</g>;
+  })}{mappedBlocks.map(block => <path key={`${activeLayer}-block-${block.id}`} className="map-plot" role="button" tabIndex={0} aria-label={`Seleccionar ${block.code}`} d={polygonPath(block.geom!)} fill={liveColor(block, activeLayer)} fillOpacity={analytics ? '.65' : '.15'} fillRule="evenodd" stroke="#476648" strokeDasharray="6 3" strokeWidth={selected === block.id ? 4 : 1.5} onClick={() => { setSelectedField(0); onSelect?.(block.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedField(0); onSelect?.(block.id); } }}><title>{liveLabel(block, activeLayer)}</title></path>)}{rows && activeLayer === 'health' && disease?.features.map(feature => <polyline key={`${activeLayer}-${feature.properties.rowId}`} points={feature.geometry.coordinates.map(project).join(' ')} fill="none" stroke={feature.properties.maxSeverity == null ? '#8897a1' : feature.properties.maxSeverity >= 3 ? '#eb7150' : '#65b55a'} strokeWidth="5"><title>Observaciones históricas · {feature.properties.rowCode}: {feature.properties.countObservations} observaciones</title></polyline>)}</g>;
   const renderLayer = (activeLayer: MapLayer, clipPath?: string) => demo ? renderDemoLayer(activeLayer, clipPath) : renderLiveLayer(activeLayer, clipPath);
   const activeValue = () => {
     if (!chosen) return { label: layerLabels[layer], value: 'Selecciona un bloque' };

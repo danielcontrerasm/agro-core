@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { laboratoryPdf } from './support/fertilization-evidence-qa';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
@@ -99,7 +101,8 @@ test('connected laboratory evidence links to its inspection and preserves the fi
   await expect(region).toContainText('Registrado por AgroVision QA');
   const result = await page.request.get(`${base}/inspections/${inspection.id}/laboratory-results`);
   await expect(result).toBeOK();
-  expect(await result.json()).toEqual([expect.objectContaining({
+  const visitResults = await result.json();
+  expect(visitResults).toEqual([expect.objectContaining({
     inspectionId: inspection.id, sampleReference: reference, outcome: 'CONFIRMED', reportReference: report,
   })]);
   const verification = await page.request.get(`${base}/inspections?farmId=${farm.id}`);
@@ -108,4 +111,38 @@ test('connected laboratory evidence links to its inspection and preserves the fi
     id: inspection.id, assessmentStatus: 'SUSPECTED', version: 0,
   }));
   await testInfo.attach('resultado-de-laboratorio-en-la-inspección', { body: await region.screenshot(), contentType: 'image/png' });
+
+  const pdf = laboratoryPdf();
+  const fileInput = region.getByLabel('Informe de laboratorio (PDF, máximo 10 MiB)', { exact: true });
+  await fileInput.setInputFiles({ name: 'inválido.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') });
+  await region.getByRole('button', { name: 'Adjuntar informe', exact: true }).click();
+  await expect(region.getByRole('alert')).toContainText('PDF válido');
+  const reportPath = `${base}/inspections/${inspection.id}/laboratory-results/${visitResults[0].id}/report`;
+  const firstUpload = await page.request.post(reportPath, { headers: { [csrf.headerName]: csrf.token },
+    multipart: { file: { name: 'informe-anterior.pdf', mimeType: 'application/pdf', buffer: pdf } } });
+  await expect(firstUpload).toBeOK();
+  await fileInput.setInputFiles({ name: 'informe-distinto.pdf', mimeType: 'application/pdf',
+    buffer: Buffer.concat([pdf, Buffer.from('\n')]) });
+  await region.getByRole('button', { name: 'Adjuntar informe', exact: true }).click();
+  await expect(region.getByRole('alert')).toContainText('ya tiene un informe adjunto');
+  await expect(region.getByRole('button', { name: 'Descargar informe' })).toBeVisible();
+
+  const samples = `inspections/${inspection.id}/focus/samples`;
+  const sample = await create(samples, { requestId: randomUUID(), reference, matrix: 'Suelo', origin: 'Bloque QA',
+    collectedAt: `${day(1)}T14:05:00Z`, collectedBy: 'Inspector QA' });
+  for (const [version, type] of ['DISPATCHED','RECEIVED'].entries()) {
+    await create(`${samples}/${sample.id}/custody-events`, { requestId: randomUUID(), type, version,
+      occurredAt: `${day(1)}T${version + 15}:00:00Z`, recipient: type === 'RECEIVED' ? laboratory : 'Transporte QA' });
+  }
+  await page.reload();
+  await openLaboratory(page, inspection.id);
+  const linked = page.getByRole('region', { name: 'Resultados de la muestra', exact: true });
+  await linked.getByRole('button', { name: /Vincular resultado de esta visita/ }).click();
+  await expect(linked.getByRole('article')).toContainText('informe-anterior.pdf');
+  await expect(region.getByRole('article')).toHaveCount(0);
+  const [persisted] = await (await page.request.get(`${base}/${samples}/${sample.id}/laboratory-results`)).json();
+  expect(persisted.sampleId).toBe(sample.id);
+  const download = await page.request.get(`${base}/inspections/${inspection.id}/laboratory-results/${persisted.id}/report`);
+  await expect(download).toBeOK();
+  expect(await download.body()).toEqual(pdf);
 });

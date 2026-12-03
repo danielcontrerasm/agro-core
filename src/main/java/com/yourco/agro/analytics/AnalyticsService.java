@@ -6,6 +6,7 @@ import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.inspections.InspectionService;
 import com.yourco.agro.fertilization.FertilizationService;
 import com.yourco.agro.irrigation.IrrigationService;
+import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.monitoring.CropMonitoringRecordRepository;
 import com.yourco.agro.persistence.JpaSql;
@@ -33,11 +34,13 @@ public class AnalyticsService {
     private final FertilizationService fertilization;
     private final FertilizerUsageRepository fertilizerUsage;
     private final IrrigationService irrigation;
+    private final IrrigationMoistureReadingRepository irrigationMoistureReadings;
     private final ObjectMapper json;
 
     public AnalyticsService(BlockRepository blocks, SensorDeviceRepository devices, SensorReadingRepository readings, CropMonitoringRecordRepository monitoring,
                             FarmAccess access, JpaSql queries, InspectionService inspections, FertilizationService fertilization,
-                            FertilizerUsageRepository fertilizerUsage, IrrigationService irrigation, ObjectMapper json) {
+                            FertilizerUsageRepository fertilizerUsage, IrrigationService irrigation,
+                            IrrigationMoistureReadingRepository irrigationMoistureReadings, ObjectMapper json) {
         this.blocks = blocks;
         this.devices = devices;
         this.readings = readings;
@@ -48,6 +51,7 @@ public class AnalyticsService {
         this.fertilization = fertilization;
         this.fertilizerUsage = fertilizerUsage;
         this.irrigation = irrigation;
+        this.irrigationMoistureReadings = irrigationMoistureReadings;
         this.json = json;
     }
 
@@ -231,16 +235,13 @@ public class AnalyticsService {
             moistureSums.merge(sectorId, decimal(details.get("value")), BigDecimal::add);
             moistureCounts.merge(sectorId, 1L, Long::sum);
         }
-        for (var reading : queries.rows("""
-                SELECT s.id AS sector_id,r.soil_moisture FROM irrigation_sector s JOIN sensor_device d ON d.id=s.sensor_device_id
-                JOIN sensor_reading r ON r.device_id=d.id JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id
-                WHERE f.farm_id=? AND r.recorded_at>=? AND r.recorded_at<? AND r.soil_moisture IS NOT NULL
-                """, farmId, periodStart, periodEnd)) {
-            var value = sectors.get(((Number) reading.get("sector_id")).longValue());
-            if (value == null) continue;
-            long sectorId = ((Number) reading.get("sector_id")).longValue();
-            moistureSums.merge(sectorId, decimal(reading.get("soil_moisture")), BigDecimal::add);
-            moistureCounts.merge(sectorId, 1L, Long::sum);
+        for (var reading : irrigationMoistureReadings.findReliableForFarm(farmId, periodStart, periodEnd)) {
+            var sector = sectors.get(reading.sectorId());
+            if (sector == null || (reading.moisture() > 100 && !"KPA".equals(sector.get("moistureUnit")))) {
+                continue;
+            }
+            moistureSums.merge(reading.sectorId(), BigDecimal.valueOf(reading.moisture()), BigDecimal::add);
+            moistureCounts.merge(reading.sectorId(), 1L, Long::sum);
         }
         moistureSums.forEach((sectorId, sum) -> {
             var value = sectors.get(sectorId);

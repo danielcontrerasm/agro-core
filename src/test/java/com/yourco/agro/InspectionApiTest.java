@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(InspectionController.class)
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InventoryService.class, FinanceService.class, InspectionApiTest.DatabaseConfig.class})
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InventoryService.class, FinanceService.class, InspectionApiTest.DatabaseConfig.class})
 class InspectionApiTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
@@ -48,7 +48,8 @@ class InspectionApiTest {
         "db/migration/V22__phytosanitary_catalog_and_inspection_area.sql",
         "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
         "db/migration/V29__inspection_treatment_followups.sql", "db/migration/V30__inventory_application_costs.sql",
-        "db/migration/V32__treatment_application_inventory.sql"
+        "db/migration/V32__treatment_application_inventory.sql",
+        "db/migration/V40__inspection_review_history.sql"
       );
     }
   }
@@ -107,6 +108,40 @@ class InspectionApiTest {
     mvc.perform(patch("/api/v1/inspections/" + id).with(authentication(login(2))).with(csrf()).contentType("application/json").content(review)).andExpect(status().isConflict());
   }
 
+  @Test
+  void reviewHistoryPreservesEachAcceptedDecisionAfterAnnulment() throws Exception {
+    String path = "/api/v1/inspections/" + create(payload());
+    mvc.perform(get(path + "/reviews").with(authentication(login(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+    var confirmed = new InspectionDtos.ReviewRequest(InspectionDtos.AssessmentStatus.CONFIRMED,
+      false, "Daño confirmado en campo", 0L);
+    var discarded = new InspectionDtos.ReviewRequest(InspectionDtos.AssessmentStatus.DISCARDED,
+      true, "Descartado en la segunda revisión", 1L);
+    for (var review : List.of(confirmed, discarded)) {
+      mvc.perform(patch(path).with(authentication(login(2))).with(csrf())
+          .contentType("application/json").content(json.writeValueAsString(review)))
+        .andExpect(status().isOk());
+    }
+    mvc.perform(patch(path).with(authentication(login(2))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(discarded)))
+      .andExpect(status().isConflict());
+    mvc.perform(post(path + "/cancel").with(authentication(login(2))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(new InspectionDtos.CancelRequest("Duplicada", 2L))))
+      .andExpect(status().isOk());
+
+    mvc.perform(get(path + "/reviews").with(authentication(login(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+      .andExpect(jsonPath("$[0].version").value(2)).andExpect(jsonPath("$[0].assessmentStatus").value("DISCARDED"))
+      .andExpect(jsonPath("$[0].resolved").value(true)).andExpect(jsonPath("$[0].reviewNotes").value(discarded.reviewNotes()))
+      .andExpect(jsonPath("$[1].version").value(1)).andExpect(jsonPath("$[1].assessmentStatus").value("CONFIRMED"))
+      .andExpect(jsonPath("$[1].resolved").value(false)).andExpect(jsonPath("$[1].reviewNotes").value(confirmed.reviewNotes()))
+      .andExpect(jsonPath("$[1].reviewedByUserId").value(2)).andExpect(jsonPath("$[1].reviewerName").value("Manager"))
+      .andExpect(jsonPath("$[1].reviewedAt").isNotEmpty());
+    queries.execute("DELETE FROM farm_membership WHERE user_id = 1");
+    mvc.perform(get(path + "/reviews").with(authentication(login(1)))).andExpect(status().isForbidden());
+  }
+
   @Test void rejectsInvalidCountsMethodsTargetsAndMissingCsrf() throws Exception {
     for (var invalid : List.of(Map.of("affectedPlants", 21), Map.of("affectedAreaHa", -1), Map.of("inspectedPlants", 0), Map.of("severityPercent", 101),
       Map.of("severityMethod", " "), Map.of("problemCode", "UNKNOWN"), Map.of("rowId", 16), Map.of("nextVisit", "2025-12-01"))) {
@@ -148,6 +183,36 @@ class InspectionApiTest {
       service.review(id, new InspectionDtos.ReviewRequest(InspectionDtos.AssessmentStatus.DISCARDED, true, "Descartado", 0L));
       assertThat(service.healthStatus(12L, LocalDate.of(2026, 1, 12))).isEqualTo("NO_ACTIVE_FINDINGS");
     } finally { SecurityContextHolder.clearContext(); }
+  }
+
+  @Test
+  void healthStatusKeepsIndependentFocusActiveAndFollowsItsLatestValidInspection() throws Exception {
+    var location = payload();
+    location.put("rowId", 13);
+    long firstFocus = create(location);
+    long secondFocus = create(location);
+    var followup = new HashMap<>(location);
+    followup.put("parentInspectionId", firstFocus);
+    long firstFollowup = create(followup);
+    followup.put("parentInspectionId", firstFollowup);
+    long latestFollowup = create(followup);
+
+    var today = LocalDate.of(2026, 1, 12);
+    var discard = new InspectionDtos.ReviewRequest(InspectionDtos.AssessmentStatus.DISCARDED, true, "Descartado", 0L);
+    SecurityContextHolder.getContext().setAuthentication(login(2));
+    try {
+      service.cancel(firstFollowup, new InspectionDtos.CancelRequest("Visita intermedia duplicada", 0L));
+      service.review(secondFocus, discard);
+      service.review(latestFollowup, discard);
+      assertThat(service.healthStatus(12L, today)).isEqualTo("NO_ACTIVE_FINDINGS");
+
+      service.cancel(latestFollowup, new InspectionDtos.CancelRequest("Seguimiento duplicado", 1L));
+      assertThat(service.healthStatus(12L, today)).isEqualTo("ACTIVE_FINDINGS");
+      service.review(firstFocus, discard);
+      assertThat(service.healthStatus(12L, today)).isEqualTo("NO_ACTIVE_FINDINGS");
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
   }
 
   @Test void treatmentsAndEvidenceRemainLinkedAndRespectFarmAccess() throws Exception {

@@ -113,3 +113,24 @@ test('legacy observations and treatment entry remain accessible in the health wo
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('tbody')).toContainText('Tratamiento del historial anterior.');
 });
+
+
+test('reviewing an inspection twice preserves both decisions after reload', async ({ page }) => {
+  await page.goto('/#disease');
+  const inspection = page.getByRole('button', { name: 'Ver inspección 1', exact: true });
+  const dialog = page.getByRole('dialog');
+  for (const [assessment, notes] of [['CONFIRMED', 'Confirmación visual en la primera visita.'],
+    ['DISCARDED', 'Descartada tras revisar la muestra.']]) {
+    await inspection.click();
+    await dialog.getByLabel('Estado de evaluación').selectOption(assessment);
+    await dialog.getByLabel('Justificación de la revisión').fill(notes);
+    await dialog.getByRole('button', { name: 'Guardar revisión' }).click();
+    await expect(dialog).not.toBeVisible();
+  }
+  await page.reload();
+  await inspection.click();
+  const history = dialog.getByRole('region', { name: 'Historial de dictámenes' }).getByRole('listitem');
+  await expect(history).toHaveCount(2);
+  await expect(history.first()).toContainText('Descartada tras revisar la muestra.');
+  await expect(history.last()).toContainText('Confirmación visual en la primera visita.');
+});

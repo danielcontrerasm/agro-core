@@ -9,6 +9,10 @@ import java.util.UUID;
 public final class InspectionDtos {
   private InspectionDtos() {}
 
+  static double calculateIncidencePercent(int inspectedPlants, int affectedPlants) {
+    return 100.0 * affectedPlants / inspectedPlants;
+  }
+
   public enum AssessmentStatus { SUSPECTED, CONFIRMED, DISCARDED }
 
   public record Problem(String code, String name, String category, boolean active) {}
@@ -40,6 +44,9 @@ public final class InspectionDtos {
     @NotBlank @Size(max = 4000) String reviewNotes,
     @NotNull @Min(0) Long version) {}
 
+  public record Review(long version, AssessmentStatus assessmentStatus, boolean resolved,
+    String reviewNotes, Long reviewedByUserId, String reviewerName, Instant reviewedAt) {}
+
   public record Inspection(Long id, Long farmId, Long blockId, Long rowId,
     String problemCode, String problemName, Instant inspectedAt,
     int inspectedPlants, int affectedPlants, Double affectedAreaHa, double incidencePercent,
@@ -47,7 +54,7 @@ public final class InspectionDtos {
     AssessmentStatus assessmentStatus, boolean resolved, LocalDate nextVisit,
     Long createdByUserId, String inspectorName, Long reviewedByUserId,
     String reviewNotes, Instant reviewedAt, long version,
-    Instant canceledAt, Long canceledByUserId, String cancellationReason, Long parentInspectionId) {}
+    Instant canceledAt, Long canceledByUserId, String cancellationReason, Long parentInspectionId, LocalDate effectiveNextVisit) {}
 
   public record CancelRequest(@NotBlank @Size(max = 4000) String reason, @NotNull @Min(0) Long version) {}
 

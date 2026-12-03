@@ -10,6 +10,7 @@ import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionMonitoringController;
 import com.yourco.agro.inspections.InspectionMonitoringService;
 import com.yourco.agro.inspections.InspectionService;
+import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest({InspectionController.class, InspectionMonitoringController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionMonitoringService.class, InventoryService.class, FinanceService.class,
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InspectionMonitoringService.class, InventoryService.class, FinanceService.class,
   InspectionMonitoringApiTest.DatabaseConfig.class})
 @Transactional
 class InspectionMonitoringApiTest {
@@ -155,6 +156,29 @@ class InspectionMonitoringApiTest {
       .andExpect(status().isOk());
     getList(ALERTS, 1).andExpect(jsonPath("$[1].status").value("REVIEWED"))
       .andExpect(jsonPath("$[1].inspectionCanceledAt").exists());
+  }
+
+  @Test
+  void deactivatingProblemSuspendsDueDatesAndPreservesManualPlanPauses() throws Exception {
+    LocalDate start = today.minusDays(14);
+    write(post(PLANS), 2, plan(start, 12, "WEEVILS", 7, 25)).andExpect(status().isCreated());
+    long pausedPlan = identifier(write(post(PLANS), 2, plan(start, 14, "WEEVILS", 7, 25)).andExpect(status().isCreated()));
+    write(patch(PLANS + "/" + pausedPlan), 2, Map.of("version", 0, "active", false)).andExpect(status().isOk());
+    long inspectionId = visit(12, null, "WEEVILS", start, 5);
+
+    String problemPath = "/api/v1/phytosanitary-problems/WEEVILS";
+    mvc.perform(delete(problemPath).param("farmId", "10").with(authentication(login(2))).with(csrf()))
+      .andExpect(status().isOk());
+    getList(PLANS, 1).andExpect(jsonPath("$[0].overdue").value(false))
+      .andExpect(jsonPath("$[0].nextDueDate").doesNotExist())
+      .andExpect(jsonPath("$[0].lastInspectionId").value(inspectionId));
+    getList(ALERTS, 1).andExpect(jsonPath("$[0].inspectionId").value(inspectionId));
+
+    write(patch(problemPath), 2, Map.of("farmId", 10, "name", "Picudos", "category", "PEST", "active", true))
+      .andExpect(status().isOk());
+    getList(PLANS, 1).andExpect(jsonPath("$[0].nextDueDate").value(start.plusDays(7).toString()))
+      .andExpect(jsonPath("$[0].overdue").value(true)).andExpect(jsonPath("$[1].active").value(false))
+      .andExpect(jsonPath("$[1].nextDueDate").doesNotExist());
   }
 
   @Test

@@ -1,5 +1,5 @@
 import type { Profile, Farm, Field, Block, Row, FieldEvent, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
-import type { Inspection, NewInspection, InspectionReview, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
+import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
@@ -49,6 +49,7 @@ export async function request<T>(path: string, method = 'GET', payload?: unknown
 
 export const api = {
   irrigation: (farmId: number) => request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}`),
+  irrigationReschedules: (planId: number) => request<import('./irrigation').IrrigationReschedule[]>(`/irrigation/plans/${planId}/reschedules`),
   irrigationAction: <T,>(path: string, payload?: unknown) => request<T>(`/irrigation/${path}`, 'POST', payload),
   irrigationUpdate: <T,>(path: string, payload: unknown) => request<T>(`/irrigation/${path}`, 'PATCH', payload),
   fertilization: (farmId: number) => request<import('./fertilization').FertilizationData>(`/fertilization?farmId=${farmId}`),
@@ -56,6 +57,7 @@ export const api = {
   nutrientProfiles: (farmId: number) => request<import('./fertilization').NutrientReferenceProfile[]>(`/fertilization/profiles?farmId=${farmId}`),
   fertilizerProducts: (farmId: number) => request<import('./fertilization').FertilizerProduct[]>(`/fertilization/products?farmId=${farmId}`),
   planting: (farmId: number) => request<import('./planting').PlantingData>(`/planting?farmId=${farmId}`),
+  plantingAssignees: (farmId: number) => request<Pick<Member, 'userId' | 'name'>[]>(`/tasks/assignees?farmId=${farmId}`),
   productionRecords: (farmId: number, params = '') => request<ProductionRecord[]>(`/monitoring-records?farmId=${farmId}&recordType=HARVEST${params}`),
   createProductionRecord: (payload: unknown) => request<ProductionRecord>('/monitoring-records', 'POST', payload),
   updateProductionRecord: (id: number, payload: unknown) => request<ProductionRecord>(`/monitoring-records/${id}`, 'PATCH', payload),
@@ -70,6 +72,7 @@ export const api = {
   updateSanitaryProblem: (code: string, payload: unknown) => request<SanitaryProblem>(`/phytosanitary-problems/${encodeURIComponent(code)}`, 'PATCH', payload),
   inspections: (farmId: number) => request<Inspection[]>(`/inspections?farmId=${farmId}`),
   createInspection: (payload: NewInspection) => request<Inspection>('/inspections', 'POST', payload),
+  inspectionReviews: (id: number) => request<InspectionReviewEntry[]>(`/inspections/${id}/reviews`),
   reviewInspection: (id: number, payload: InspectionReview) => request<Inspection>(`/inspections/${id}`, 'PATCH', payload),
   cancelInspection: (id: number, reason: string, version: number) => request<Inspection>(`/inspections/${id}/cancel`, 'POST', { reason, version }),
   inspectionTreatments: (id: number) => request<InspectionTreatment[]>(`/inspections/${id}/treatments`),

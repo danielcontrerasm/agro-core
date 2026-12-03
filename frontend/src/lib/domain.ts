@@ -34,7 +34,9 @@ export function farmMetrics(data: FarmData) {
 
 export function todayTasks(tasks: Task[], date: string, assignee?: string) {
   return tasks.filter(task => (!assignee || task.assignee === assignee) &&
-    (task.date === date || (task.date < date && !['completed', 'review'].includes(task.status))))
+    task.inspectionWorkActive !== false && !task.fertilizationCanceled &&
+    (task.date === date || (task.date < date && task.status !== 'completed'
+      && (task.status !== 'review' || task.followupInspectionId != null))))
     .sort((first, second) => `${first.date}T${first.time}`.localeCompare(`${second.date}T${second.time}`));
 }
 

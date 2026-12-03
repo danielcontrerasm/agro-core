@@ -4,6 +4,7 @@ import { useApp } from '../context';
 import { api } from '../lib/api';
 import { farmMetrics, number, eventLabels, statusLabels, todayTasks } from '../lib/domain';
 import { demoAnalytics, readDemo } from '../lib/demo';
+import { readIrrigationDemo, withIrrigation } from '../lib/irrigation';
 import { demoInspections, inspectionDemoKey, withInspectionHealth } from '../lib/inspections';
 import { Badge, Donut, Empty, LineChart, LinkButton, Panel } from '../components/ui';
 import FarmMap, { type BlockPresentation, type MapLayer } from '../components/FarmMap';
@@ -120,7 +121,10 @@ export default function Dashboard() {
       productionMap.set(block.id, { color: detail ? '#579359' : '#a9b5ae', detail: detail || (monthlyHarvest ? 'Sin cosecha registrada en el mes' : 'Datos de cosecha no disponibles') });
     }
   }
-  const visibleMapAnalytics = demo ? withInspectionHealth(demoAnalytics, readDemo(inspectionDemoKey, demoInspections())) : currentSources?.analyticsMap;
+  const visibleMapAnalytics = demo
+    ? mapTab === 'moisture' ? withIrrigation(demoAnalytics, readIrrigationDemo().sectors)
+      : withInspectionHealth(demoAnalytics, readDemo(inspectionDemoKey, demoInspections()))
+    : currentSources?.analyticsMap;
   const affectedBlocks = currentSources?.analyticsMap?.features?.filter(feature => feature.properties.healthStatus === 'ACTIVE_FINDINGS').length;
   const mapLayer: MapLayer = mapTab === 'disease' || mapTab === 'production' ? mapTab === 'disease' ? 'health' : 'satellite' : mapTab;
   const mapLegend = mapLayer === 'health' ? healthMapBands : mapLayer === 'moisture' ? moistureMapBands

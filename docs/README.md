@@ -30,7 +30,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 
 | Área | Funciones pendientes |
 | --- | --- |
-| Plagas y enfermedades | Georreferenciar focos, registrar la cadena de custodia de muestras, tramitar avisos, asignar visitas vencidas y comparar la incidencia en el tiempo. |
+| Plagas y enfermedades | Para la guía agronómica v2 quedan los protocolos versionados, las métricas por unidad de observación y las fichas de síntomas por órgano. |
 | Prevención | Programación recurrente, asignaciones a partir de riesgos, verificación de eficacia y alertas de vencimiento. |
 | Cosecha | Planificar ventanas y cuadrillas, estimar producción, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |

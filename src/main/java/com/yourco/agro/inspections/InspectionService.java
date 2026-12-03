@@ -26,6 +26,7 @@ public class InspectionService {
   private final JpaSql queries;
   private final FarmAccess access;
   private final ApplicationEventPublisher events;
+  private final InspectionReviewRepository reviews;
   private final InventoryService inventory;
   private final FinanceService finance;
   private static final String TREATMENTS = """
@@ -43,12 +44,13 @@ public class InspectionService {
   private static final Function<JpaSql.Row, InspectionDtos.Inspection> MAPPER = result -> {
     var reviewedAt = result.instant("reviewed_at");
     var canceledAt = result.instant("canceled_at");
+    LocalDate scheduledVisit = result.date("scheduled_visit_date");
     int inspected = result.intValue("inspected_plants");
     int affected = result.intValue("affected_plants");
     return new InspectionDtos.Inspection(result.longValue("id"), result.longValue("farm_id"),
       result.longValue("block_id"), result.value("row_id", Long.class), result.text("problem_code"),
       result.text("problem_name"), result.instant("inspected_at"), inspected,
-      affected, result.value("affected_area_ha", Double.class), 100.0 * affected / inspected, result.text("symptoms"),
+      affected, result.value("affected_area_ha", Double.class), InspectionDtos.calculateIncidencePercent(inspected, affected), result.text("symptoms"),
       result.doubleValue("severity_percent"), result.text("severity_method"),
       InspectionDtos.AssessmentStatus.valueOf(result.text("assessment_status")),
       result.booleanValue("resolved"), result.date("next_visit"),
@@ -56,19 +58,23 @@ public class InspectionService {
       result.value("reviewed_by_user_id", Long.class), result.text("review_notes"),
       reviewedAt, result.longValue("version"),
       canceledAt, result.value("canceled_by_user_id", Long.class),
-      result.text("cancellation_reason"), result.value("parent_inspection_id", Long.class));
+      result.text("cancellation_reason"), result.value("parent_inspection_id", Long.class),
+      scheduledVisit == null ? result.date("next_visit") : scheduledVisit);
   };
 
   public InspectionService(JpaSql queries, FarmAccess access, ApplicationEventPublisher events,
-                           InventoryService inventory, FinanceService finance) {
+                           InventoryService inventory, FinanceService finance, InspectionReviewRepository reviews) {
     this.queries = queries;
     this.access = access;
     this.events = events;
     this.inventory = inventory;
+    this.reviews = reviews;
     this.finance = finance;
   }
 
   record Recorded(InspectionDtos.Inspection inspection) {}
+  record VisitChanged(long inspectionId) {}
+  record ProblemChanged(String code) {}
 
   public List<InspectionDtos.Problem> problems(Long farmId, boolean includeInactive) {
     if (farmId == null) throw badRequest("La finca es obligatoria");
@@ -103,6 +109,7 @@ public class InspectionService {
     }
     queries.execute("UPDATE phytosanitary_problem SET name = ?, category = ?, active = ? WHERE code = ?",
       request.name().trim(), category, request.active(), normalized);
+    events.publishEvent(new ProblemChanged(normalized));
     return problem(normalized);
   }
 
@@ -113,6 +120,7 @@ public class InspectionService {
     if (queries.execute("UPDATE phytosanitary_problem SET active = FALSE WHERE code = ?", normalized) == 0) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problema sanitario no encontrado");
     }
+    events.publishEvent(new ProblemChanged(normalized));
     return problem(normalized);
   }
 
@@ -191,30 +199,47 @@ public class InspectionService {
     var inspection = writable(id);
     access.requireAgronomic(inspection.farmId());
     if (inspection.affectedPlants() == 0 && request.assessmentStatus() == InspectionDtos.AssessmentStatus.CONFIRMED) throw badRequest("No se puede confirmar una afectación sin plantas afectadas");
-    int changed = queries.execute("""
-      UPDATE phytosanitary_inspection SET assessment_status = ?, resolved = ?, review_notes = ?,
-        reviewed_by_user_id = ?, reviewed_at = ?, version = version + 1 WHERE id = ? AND version = ?
-      """, request.assessmentStatus().name(), request.resolved(), request.reviewNotes(), access.userId(),
-      Instant.now(), id, request.version());
-    if (changed == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "La inspección cambió; actualiza antes de revisar");
+    if (!reviews.updateAssessment(id, request, access.userId(), Instant.now())) {
+      throw conflict("La inspección cambió; actualiza antes de revisar");
+    }
+    reviews.appendCurrentAssessment(id);
+    events.publishEvent(new VisitChanged(id));
     return get(id);
+  }
+
+  @Transactional(readOnly = true)
+  public List<InspectionDtos.Review> findReviewHistory(long inspectionId) {
+    get(inspectionId);
+    return reviews.findHistory(inspectionId);
   }
 
   public String healthStatus(Long blockId, LocalDate today) {
     var inspections = list(null, blockId, null, null, null);
-    var latestByTarget = new LinkedHashMap<String, InspectionDtos.Inspection>();
-    for (var inspection : inspections) {
-      if (inspection.canceledAt() == null) latestByTarget.putIfAbsent(inspection.problemCode() + ":" + inspection.rowId(), inspection);
+    var focusByInspection = new HashMap<Long, Long>();
+    var latestByFocus = new HashMap<Long, InspectionDtos.Inspection>();
+    // A follow-up is recorded at or after its parent. For equal instants the later insert has the higher ID.
+    for (int index = inspections.size() - 1; index >= 0; index--) {
+      var inspection = inspections.get(index);
+      Long focusId = focusByInspection.getOrDefault(inspection.parentInspectionId(), inspection.id());
+      focusByInspection.put(inspection.id(), focusId);
+      if (inspection.canceledAt() == null) {
+        latestByFocus.put(focusId, inspection);
+      }
     }
-    var recent = latestByTarget.values().stream()
-      .filter(inspection -> !inspection.inspectedAt().isBefore(today.minusDays(30).atStartOfDay(ZoneOffset.UTC).toInstant())
-        && !inspection.nextVisit().isBefore(today)).toList();
-    if (recent.isEmpty()) return "NO_RECENT_INSPECTION";
-    if (recent.stream().anyMatch(inspection -> !inspection.resolved() && inspection.affectedPlants() > 0
-      && inspection.assessmentStatus() != InspectionDtos.AssessmentStatus.DISCARDED)) return "ACTIVE_FINDINGS";
-    if (latestByTarget.values().stream().anyMatch(inspection -> !inspection.resolved() && inspection.affectedPlants() > 0
-      && inspection.assessmentStatus() != InspectionDtos.AssessmentStatus.DISCARDED && !recent.contains(inspection))) return "NO_RECENT_INSPECTION";
-    return "NO_ACTIVE_FINDINGS";
+    Instant cutoff = today.minusDays(30).atStartOfDay(ZoneOffset.UTC).toInstant();
+    boolean hasRecentInspection = false;
+    boolean hasStaleFinding = false;
+    for (var inspection : latestByFocus.values()) {
+      boolean isRecent = !inspection.inspectedAt().isBefore(cutoff) && !inspection.nextVisit().isBefore(today);
+      boolean hasFinding = !inspection.resolved() && inspection.affectedPlants() > 0
+        && inspection.assessmentStatus() != InspectionDtos.AssessmentStatus.DISCARDED;
+      if (isRecent && hasFinding) {
+        return "ACTIVE_FINDINGS";
+      }
+      hasRecentInspection |= isRecent;
+      hasStaleFinding |= !isRecent && hasFinding;
+    }
+    return hasRecentInspection && !hasStaleFinding ? "NO_ACTIVE_FINDINGS" : "NO_RECENT_INSPECTION";
   }
 
   private static ResponseStatusException badRequest(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
@@ -258,6 +283,7 @@ public class InspectionService {
       version = version + 1 WHERE id = ? AND version = ? AND canceled_at IS NULL
       """, Instant.now(), access.userId(), request.reason().trim(), id, request.version());
     if (changed == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "La inspección cambió; actualiza antes de anular");
+    events.publishEvent(new VisitChanged(id));
     return get(id);
   }
 

@@ -56,6 +56,10 @@ public class IrrigationDtos {
     @NotBlank @Size(max=1000) String instructions, @NotNull @Min(0) Long version) {}
   public record RecurringScheduleAction(@NotNull @Min(0) Long version, @Size(max=2000) String reason) {}
   public record Cancel(@NotNull @Min(0) Long version, @NotBlank @Size(max=2000) String reason) {}
+  public record ReschedulePlan(@NotNull LocalDate scheduledOn, @NotNull LocalTime scheduledTime,
+    @NotBlank @Size(max=2000) String reason, @NotNull @Min(0) Long version) {}
+  public record PlanReschedule(long id, long planId, LocalDate previousScheduledOn, LocalTime previousScheduledTime,
+    LocalDate scheduledOn, LocalTime scheduledTime, String reason, long changedBy, String changedByName, Instant changedAt) {}
   public record Execution(@NotNull @PastOrPresent Instant startedAt, @NotNull @PastOrPresent Instant endedAt,
     @NotNull @DecimalMin("0") @DecimalMax("43200") @Digits(integer=5,fraction=6) BigDecimal interruptionMinutes,
     @NotNull VolumeMode volumeMode, VolumeUnit meterUnit,

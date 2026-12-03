@@ -7,8 +7,11 @@ import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionLaboratoryController;
+import com.yourco.agro.inspections.InspectionFocusRepository;
+import com.yourco.agro.inspections.LaboratoryResultRepository;
 import com.yourco.agro.inspections.InspectionLaboratoryService;
 import com.yourco.agro.inspections.InspectionService;
+import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +22,13 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -35,12 +40,16 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({InspectionController.class, InspectionLaboratoryController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionLaboratoryService.class,
-  InventoryService.class, FinanceService.class, InspectionLaboratoryApiTest.DatabaseConfig.class})
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InspectionLaboratoryService.class,
+  InspectionFocusRepository.class, LaboratoryResultRepository.class, InventoryService.class, FinanceService.class,
+  InspectionLaboratoryApiTest.DatabaseConfig.class})
 class InspectionLaboratoryApiTest {
   private static final String INSPECTION = "/api/v1/inspections/30";
   private static final String RESULTS = INSPECTION + "/laboratory-results";
@@ -56,7 +65,9 @@ class InspectionLaboratoryApiTest {
         "db/migration/V6__phytosanitary_inspections.sql",
         "db/migration/V7__inspection_treatments_and_evidence.sql",
         "db/migration/V22__phytosanitary_catalog_and_inspection_area.sql",
-        "db/migration/V34__inspection_laboratory_results.sql");
+        "db/migration/V34__inspection_laboratory_results.sql",
+        "laboratory-sample-schema.sql",
+        "db/migration/V43__laboratory_sample_and_report.sql");
     }
   }
 
@@ -155,6 +166,54 @@ class InspectionLaboratoryApiTest {
     mvc.perform(get(RESULTS).with(authentication(user(1)))).andExpect(status().isOk())
       .andExpect(jsonPath("$.length()").value(1))
       .andExpect(jsonPath("$[0].outcome").value("CONFIRMED"));
+  }
+
+  @Test
+  void reportUploadPreservesOriginalBytesAndEnforcesFarmAndInspectionAccess() throws Exception {
+    var response = postAs(RESULTS, 2, result("CONFIRMED")).andExpect(status().isCreated()).andReturn();
+    long resultId = json.readTree(response.getResponse().getContentAsByteArray()).get("id").asLong();
+    String reportPath = RESULTS + "/" + resultId + "/report";
+    var bytes = pdfReport("Informe QA");
+    var report = new MockMultipartFile("file", "informe.pdf", "application/pdf", bytes);
+    mvc.perform(get(reportPath).with(authentication(user(2)))).andExpect(status().isNotFound());
+    mvc.perform(multipart(reportPath).file(report).with(authentication(user(2)))).andExpect(status().isForbidden());
+    mvc.perform(multipart(reportPath).file(report).with(csrf()).with(authentication(user(1)))).andExpect(status().isForbidden());
+    mvc.perform(multipart(reportPath).file(report).with(csrf()).with(authentication(user(3)))).andExpect(status().isForbidden());
+    var mislabeled = new MockMultipartFile("file", "informe.pdf", "application/pdf", "%PDF-1.7\nabc\n%%EOF".getBytes(StandardCharsets.US_ASCII));
+    mvc.perform(multipart(reportPath).file(mislabeled).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isUnsupportedMediaType());
+    var large = new MockMultipartFile("file", "informe.pdf", "application/pdf", new byte[10 * 1024 * 1024 + 1]);
+    mvc.perform(multipart(reportPath).file(large).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isPayloadTooLarge());
+    mvc.perform(multipart(reportPath).file(report).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isCreated()).andExpect(header().string("Location", reportPath))
+      .andExpect(jsonPath("$.report.sizeBytes").value(bytes.length)).andExpect(jsonPath("$.report.uploadedByName").value("Supervisora"));
+    mvc.perform(multipart(reportPath).file(report).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isCreated());
+    var altered = new MockMultipartFile("file", "informe.pdf", "application/pdf", pdfReport("Otro informe"));
+    mvc.perform(multipart(reportPath).file(altered).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isConflict());
+    mvc.perform(get(reportPath)).andExpect(status().isUnauthorized());
+    mvc.perform(get(reportPath).with(authentication(user(3)))).andExpect(status().isForbidden());
+    var other = postAs(RESULTS, 2, result("NOT_DETECTED")).andExpect(status().isCreated()).andReturn();
+    long otherId = json.readTree(other.getResponse().getContentAsByteArray()).get("id").asLong();
+    postAs(INSPECTION + "/cancel", 2, Map.of("version", 0, "reason", "Visita anulada")).andExpect(status().isOk());
+    mvc.perform(multipart(RESULTS + "/" + otherId + "/report").file(report).with(csrf()).with(authentication(user(2))))
+      .andExpect(status().isConflict());
+    mvc.perform(get(reportPath).with(authentication(user(1)))).andExpect(status().isOk())
+      .andExpect(content().contentType("application/pdf")).andExpect(header().string("Cache-Control", "no-store"))
+      .andExpect(content().bytes(bytes));
+  }
+
+  private byte[] pdfReport(String title) {
+    String header = "%PDF-1.4\n";
+    String catalog = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+    String pages = "2 0 obj\n<< /Type /Pages /Count 0 /Kids [] >>\nendobj\n";
+    String body = header + catalog + pages + "% " + title + "\n";
+    String table = "xref\n0 3\n0000000000 65535 f \n%010d 00000 n \n%010d 00000 n \n"
+      .formatted(header.length(), header.length() + catalog.length());
+    String footer = "trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n" + body.length() + "\n%%EOF\n";
+    return (body + table + footer).getBytes(StandardCharsets.US_ASCII);
   }
 
   private Map<String, Object> result(String outcome) {

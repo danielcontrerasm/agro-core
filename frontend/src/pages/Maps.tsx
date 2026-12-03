@@ -139,7 +139,7 @@ export default function Maps() {
   const belowRangeSectors = moistureSectors.filter(sector => sector.condition === 'BELOW_RANGE');
   const aboveRangeSectors = moistureSectors.filter(sector => sector.condition === 'ABOVE_RANGE');
   const moistureHistory = (demoIrrigation?.measurements ?? latestReadings)
-    .filter(reading => reading.unit === referenceMoistureUnit && moistureSectors.some(sector => sector.id === reading.sectorId))
+    .filter(reading => !reading.calibrationFailed && reading.unit === referenceMoistureUnit && moistureSectors.some(sector => sector.id === reading.sectorId))
     .map(reading => ({ date: localDate(new Date(reading.recordedAt)), value: reading.value }));
   const nutrientHistory = (demoFertilization?.analyses ?? analyticsFeatures.flatMap(feature => feature.properties.soilAnalysis ? [feature.properties.soilAnalysis] : []))
     .filter(sample => sample.sampleType === 'SOIL' && data.blocks.some(block => block.id === sample.blockId))

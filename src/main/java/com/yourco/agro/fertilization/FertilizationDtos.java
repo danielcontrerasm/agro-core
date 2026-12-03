@@ -41,11 +41,34 @@ public class FertilizationDtos {
   }
   public record Decision(@NotNull @Min(0) Long version, @NotBlank @Size(max=4000) String reason) {}
   public record TaskAssignment(@NotNull @Min(0) Long version, @NotNull @Positive Long assigneeId) {}
+  public enum OccurrenceAction { RESCHEDULE, CANCEL_BALANCE }
+  public record RescheduleOccurrence(@NotNull UUID operationId, @NotNull @Min(0) Long version,
+    @NotNull LocalDate scheduledOn, @NotBlank @Size(max = 4000) String reason) {}
+  public record CancelOccurrenceBalance(@NotNull UUID operationId, @NotNull @Min(0) Long version,
+    @NotBlank @Size(max = 4000) String reason) {}
+  public record OccurrenceChange(UUID operationId, OccurrenceAction action, String reason, long changedBy,
+    Instant changedAt, LocalDate previousOccurrenceOn, LocalDate occurrenceOn, BigDecimal appliedQuantity,
+    BigDecimal previousPendingQuantity, BigDecimal pendingQuantity, BigDecimal canceledQuantity) {}
+  public record Occurrence(long taskId, LocalDate occurrenceOn, LocalDate originalOccurrenceOn,
+    long version, String taskStatus, BigDecimal plannedQuantity, BigDecimal appliedQuantity,
+    BigDecimal canceledQuantity, BigDecimal pendingQuantity, boolean canReschedule, boolean canCancelBalance,
+    List<OccurrenceChange> history) {}
   public record Application(@NotNull Instant occurredAt,
     @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=10,fraction=6) BigDecimal quantity,
     @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=8,fraction=6) BigDecimal coverage,
     @NotBlank @Size(max=1000) String method, @NotNull @Positive Long inventoryLotId,
-    @Size(max=4000) String notes, @Positive Long taskId, @NotNull UUID operationId) {}
+    @Size(max=4000) String notes, @Positive Long taskId, @NotNull UUID operationId,
+    @Valid CoveragePolygon coverageGeometry) {
+    public Application(Instant occurredAt, BigDecimal quantity, BigDecimal coverage, String method,
+      Long inventoryLotId, String notes, Long taskId, UUID operationId) {
+      this(occurredAt, quantity, coverage, method, inventoryLotId, notes, taskId, operationId, null);
+    }
+  }
+  public record CoveragePolygon(@NotNull @Pattern(regexp = "Polygon") String type,
+    @NotNull @Size(min = 1, max = 16) List<List<List<BigDecimal>>> coordinates) {}
+  public record CoverageGeometry(String type, List<List<List<List<Double>>>> coordinates) {}
+  public record PlanCoverage(long planId, Long taskId, CoverageGeometry coveredGeometry, CoverageGeometry pendingGeometry,
+    BigDecimal coveredHectares, BigDecimal pendingHectares, BigDecimal blockHectares, long unmappedApplicationCount) {}
   public record Followup(Long analysisId, @NotBlank @Size(max=4000) String observations) {}
   public record Review(@NotNull ReviewDecision decision, @NotBlank @Size(max=4000) String notes) {}
   public record Range(@NotNull Nutrient nutrient, @NotNull Unit unit,

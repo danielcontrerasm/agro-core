@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { CalendarDays, Clock3, Droplet, Droplets, Gauge, Layers2, Leaf, Maximize2, Plus, Search } from 'lucide-react';
 import { localDate, number } from '../lib/domain';
+import { farmInputInstant } from '../lib/farm-business-date';
 import { moistureUnits } from '../lib/irrigation';
 import type { IrrigationExecution, IrrigationPlan, IrrigationSector, IrrigationInfrastructure, IrrigationMaintenance, MoistureCondition } from '../lib/irrigation';
 import type { FarmData } from '../lib/types';
@@ -51,7 +52,7 @@ export default function IrrigationOverview({ data, demo, date, sectors, plans, e
   const scheduled = plans.filter(plan => plan.status === 'SCHEDULED' && !['completed', 'review', 'canceled'].includes(plan.taskStatus ?? '')
     && plan.actualDurationMinutes < plan.durationMinutes && plan.actualVolumeM3 < plan.volumeM3)
     .sort((first, second) => scheduleDate(first).localeCompare(scheduleDate(second)));
-  const upcoming = scheduled.filter(plan => new Date(scheduleDate(plan)) >= now);
+  const upcoming = scheduled.filter(plan => new Date(farmInputInstant(scheduleDate(plan))) >= now);
   const nextBySector = new Map<number, IrrigationPlan>();
   for (const plan of upcoming) {
     if (!nextBySector.has(plan.sectorId)) nextBySector.set(plan.sectorId, plan);

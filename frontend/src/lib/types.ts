@@ -26,4 +26,8 @@ export interface DashboardAnalytics { blocks: number; fertilizer_quantity: numbe
 export interface FarmData { farms: Farm[]; fields: Field[]; blocks: Block[]; rows: Row[]; events: FieldEvent[] }
 export type TaskStatus = 'pending' | 'progress' | 'review' | 'completed' | 'blocked';
 export type Activity = 'fertilization' | 'irrigation' | 'scouting' | 'planting' | 'harvest';
-export interface Task { id: string; farmId?: number; fieldId?: number; title: string; activity: Activity; blockId?: number; assigneeId?: number; date: string; time: string; assignee: string; priority: 'Alta' | 'Media' | 'Baja'; status: TaskStatus; instructions: string; notes?: string; version?: number }
+export interface Task { id: string; farmId?: number; fieldId?: number; title: string; activity: Activity; blockId?: number; assigneeId?: number; date: string; time: string; assignee: string; priority: 'Alta' | 'Media' | 'Baja'; status: TaskStatus; instructions: string; notes?: string; version?: number; inspectionId?: number | null; followupInspectionId?: number | null; inspectionWorkActive?: boolean | null;
+  resowingCycleId?: number | null; resowingCheckId?: number | null;
+  resowingStatus?: 'SCHEDULED' | 'EXECUTED' | 'VERIFIED' | 'CANCELED' | null;
+  fertilizationCanceled?: boolean;
+}

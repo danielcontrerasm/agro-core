@@ -7,7 +7,7 @@ import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.irrigation.*;
 import com.yourco.agro.persistence.JpaSql;
-import com.yourco.agro.tasks.TaskService;
+import com.yourco.agro.tasks.FarmTaskTestConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +18,7 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.*;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(IrrigationController.class)
-@Import({SecurityConfig.class,FarmAccess.class,TaskService.class,IrrigationService.class,IrrigationApiTest.Database.class})
+@Import({SecurityConfig.class,FarmAccess.class,FarmTaskTestConfiguration.class,IrrigationService.class,IrrigationMoistureReadingRepository.class,IrrigationPlanRescheduleRepository.class,IrrigationApiTest.Database.class})
 class IrrigationApiTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
@@ -42,7 +43,8 @@ class IrrigationApiTest {
         "db/migration/V11__irrigation_workflow.sql",
         "db/migration/V13__irrigation_water_and_maintenance.sql",
         "db/migration/V17__irrigation_recurring_schedules.sql",
-        "db/migration/V23__irrigation_management_updates.sql"
+        "db/migration/V23__irrigation_management_updates.sql",
+        "db/migration/V50__irrigation_plan_reschedules.sql"
       );
     }
   }
@@ -67,6 +69,60 @@ class IrrigationApiTest {
     if (task) postAs("plans/"+id+"/task",Map.of(),2).andExpect(status().isOk()); return id;
   }
   private Map<String,Object> execution(String start,String end) { return new HashMap<>(Map.of("startedAt",start,"endedAt",end,"interruptionMinutes",0,"volumeMode","METER","meterUnit","L","meterStart",1000,"meterEnd",7000)); }
+
+  @Test void reschedulePersistsRainReasonAndLaterCreatesTheTaskAtTheNewTime() throws Exception {
+    long planId = scheduled(false);
+    String planPath = "plans/" + planId;
+    LocalDate nextDate = LocalDate.now().plusDays(2);
+    var request = Map.of("scheduledOn", nextDate.toString(), "scheduledTime", "15:30",
+      "reason", "Lluvia intensa en el sector norte", "version", 0);
+    var result = postAs(planPath + "/reschedule", request, 2).andExpect(status().isOk()).andReturn();
+    var change = json.readTree(result.getResponse().getContentAsString());
+    assertThat(change.required("planId").asLong()).isEqualTo(planId);
+    assertThat(change.required("previousScheduledOn").asText()).isEqualTo("2026-01-10");
+    assertThat(LocalTime.parse(change.required("previousScheduledTime").asText())).isEqualTo(LocalTime.of(8, 0));
+    assertThat(change.required("scheduledOn").asText()).isEqualTo(nextDate.toString());
+    assertThat(LocalTime.parse(change.required("scheduledTime").asText())).isEqualTo(LocalTime.of(15, 30));
+    assertThat(change.required("reason").asText()).isEqualTo(request.get("reason"));
+    assertThat(change.required("changedBy").asLong()).isEqualTo(2);
+    assertThat(change.required("changedAt").asText()).isNotBlank();
+    postAs(planPath + "/reschedule", request, 2).andExpect(status().isConflict());
+
+    postAs(planPath + "/task", Map.of(), 2).andExpect(status().isOk());
+    long taskId = queries.value("SELECT task_id FROM irrigation_plan WHERE id=?", Long.class, planId);
+    assertThat(queries.value("SELECT scheduled_date FROM farm_task WHERE id=?", LocalDate.class, taskId)).isEqualTo(nextDate);
+    assertThat(queries.value("SELECT scheduled_time FROM farm_task WHERE id=?", LocalTime.class, taskId)).isEqualTo(LocalTime.of(15, 30));
+    mvc.perform(get("/api/v1/irrigation/" + planPath + "/reschedules").with(authentication(login(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(1)))
+      .andExpect(jsonPath("$[0].reason").value(request.get("reason")));
+  }
+
+  @Test void rescheduleRejectsInvalidRequestsAndLeavesExecutedOrClosedTurnsUnchanged() throws Exception {
+    long planId = scheduled(true);
+    String path = "plans/" + planId + "/reschedule";
+    String nextDate = LocalDate.now().plusDays(1).toString();
+    var request = new HashMap<String,Object>(Map.of("scheduledOn", nextDate, "scheduledTime", "16:00",
+      "reason", "Lluvia en el sector", "version", 1));
+    postAs(path, request, 1).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/irrigation/plans/" + planId + "/reschedules").with(authentication(login(99))))
+      .andExpect(status().isForbidden());
+    request.put("reason", "   ");
+    postAs(path, request, 2).andExpect(status().isBadRequest());
+    request.put("reason", "Lluvia en el sector");
+    request.put("scheduledOn", "2026-01-01");
+    postAs(path, request, 2).andExpect(status().isBadRequest());
+    request.put("scheduledOn", nextDate);
+    long taskId = queries.value("SELECT task_id FROM irrigation_plan WHERE id=?", Long.class, planId);
+    queries.execute("UPDATE farm_task SET status='review' WHERE id=?", taskId);
+    postAs(path, request, 2).andExpect(status().isConflict());
+    queries.execute("UPDATE farm_task SET status='pending' WHERE id=?", taskId);
+    created("plans/" + planId + "/executions", execution("2026-01-10T13:00:00Z", "2026-01-10T13:30:00Z"), 1);
+    postAs(path, request, 2).andExpect(status().isConflict());
+    assertThat(queries.value("SELECT scheduled_date FROM farm_task WHERE id=?", LocalDate.class, taskId))
+      .isEqualTo(LocalDate.of(2026, 1, 10));
+    assertThat(queries.value("SELECT COUNT(*) FROM irrigation_plan_reschedule WHERE plan_id=?", Long.class, planId)).isZero();
+  }
+
   @Test void sectorsMeasurementsAndThresholdsRespectPermissionsAndUnits() throws Exception {
     postAs("sectors",sector(),1).andExpect(status().isForbidden());
     var foreign=sector(); foreign.put("blockId",22); postAs("sectors",foreign,2).andExpect(status().isForbidden());
@@ -93,6 +149,66 @@ class IrrigationApiTest {
     created("measurements",measurement(id,20),1);
     mvc.perform(get("/api/v1/irrigation?farmId=10").with(authentication(login(1)))).andExpect(status().isOk()).andExpect(jsonPath("$.sectors[0].condition").value("BELOW_RANGE")).andExpect(jsonPath("$.sectors[0].latest.source").value("MANUAL"));
   }
+
+  @Test void failedSensorReadingsStayInHistoryAndPlansUseTheLastReliableMeasurement() throws Exception {
+    var config = sector();
+    config.put("sensorDeviceId", 31);
+    config.put("lowerBound", 25);
+    config.put("upperBound", 35);
+    config.put("maxAgeHours", 720);
+    long sectorId = created("sectors", config, 2).get("id").asLong();
+    LocalDate failureDate = LocalDate.now(ZoneOffset.UTC).minusDays(5);
+    Instant failureStart = failureDate.atStartOfDay().toInstant(ZoneOffset.UTC);
+    queries.execute("UPDATE irrigation_sector SET created_at=? WHERE id=?", failureStart.minusSeconds(86400), sectorId);
+    recordSensorCheck(sectorId, failureDate, "FAILED");
+    recordSensorCheck(sectorId, failureDate.plusDays(1), "DUE");
+    Instant pendingCheck = failureStart.plusSeconds(86400);
+    queries.execute("INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture) VALUES(31,?,6)", pendingCheck);
+
+    listIrrigation().andExpect(jsonPath("$.sectors[0].condition").value("NO_DATA"))
+      .andExpect(jsonPath("$.sectors[0].sensorCondition").value("NO_DATA"))
+      .andExpect(jsonPath("$.measurements[0].calibrationFailed").value(true));
+
+    queries.execute("INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture) VALUES(31,?,32)", failureStart.minusSeconds(1));
+    // Enough failed samples to push the previous valid sample out of the displayed history.
+    queries.execute("""
+      INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture)
+      SELECT 31,?,6 FROM SYSTEM_RANGE(1,100)
+      """, failureStart);
+    listIrrigation().andExpect(jsonPath("$.sectors[0].latest.value").value(32))
+      .andExpect(jsonPath("$.sectors[0].sensorCondition").value("IN_RANGE"))
+      .andExpect(jsonPath("$.measurements", org.hamcrest.Matchers.hasSize(100)))
+      .andExpect(jsonPath("$.measurements[99].calibrationFailed").value(true));
+
+    var manual = measurement(sectorId, 21);
+    manual.put("recordedAt", failureStart.plusSeconds(3600).toString());
+    created("measurements", manual, 1);
+    var snapshot = created("plans", plan(sectorId), 2).get("sectorSnapshot");
+    assertThat(snapshot.get("latest").get("source").asText()).isEqualTo("MANUAL");
+    assertThat(snapshot.get("condition").asText()).isEqualTo("BELOW_RANGE");
+    assertThat(snapshot.get("sensorCondition").asText()).isEqualTo("IN_RANGE");
+
+    LocalDate recoveryDate = failureDate.plusDays(2);
+    recordSensorCheck(sectorId, recoveryDate, "FAILED");
+    recordSensorCheck(sectorId, recoveryDate, "VALID");
+    queries.execute("INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture) VALUES(31,?,34)",
+      recoveryDate.atStartOfDay().toInstant(ZoneOffset.UTC));
+    listIrrigation().andExpect(jsonPath("$.sectors[0].latest.value").value(34))
+      .andExpect(jsonPath("$.sectors[0].latest.source").value("SENSOR"))
+      .andExpect(jsonPath("$.sectors[0].sensorCondition").value("IN_RANGE"))
+      .andExpect(jsonPath("$.measurements[0].calibrationFailed").doesNotExist())
+      .andExpect(jsonPath("$.measurements[1].calibrationFailed").value(true));
+  }
+
+  private ResultActions listIrrigation() throws Exception {
+    return mvc.perform(get("/api/v1/irrigation?farmId=10").with(authentication(login(1)))).andExpect(status().isOk());
+  }
+
+  private void recordSensorCheck(long sectorId, LocalDate date, String status) throws Exception {
+    created("sensor-checks", Map.of("sectorId", sectorId, "sensorDeviceId", 31,
+      "checkedOn", date.toString(), "calibrationStatus", status), 2);
+  }
+
   @Test void tasksAreIdempotentAndExecutionsNormalizeLitersAndPreventOverlap() throws Exception {
     long id=scheduled(true); postAs("plans/"+id+"/task",Map.of(),2).andExpect(status().isOk());
     assertThat(queries.value("SELECT COUNT(*) FROM farm_task",Integer.class)).isEqualTo(1);
@@ -125,6 +241,56 @@ class IrrigationApiTest {
     postAs("plans/"+id+"/executions",request,1).andExpect(status().isBadRequest());
     assertThat(queries.value("SELECT COUNT(*) FROM field_event",Integer.class)).isEqualTo(0);
   }
+  @Test void waterBalanceDerivesDepthUsingTheSelectedSectorAreaOnCreateAndUpdate() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var balance = new HashMap<String,Object>(Map.of(
+      "sectorId", sectorId, "balanceDate", "2026-01-10", "rainfallMm", 0,
+      "requiredVolumeM3", 240, "appliedVolumeM3", 120));
+    long balanceId = created("water-balances", balance, 2).get("id").asLong();
+    assertThat(storedDeficitMm(balanceId)).isEqualByComparingTo("1.2");
+
+    var nextSector = sector();
+    nextSector.put("name", "Sector B");
+    nextSector.put("areaHa", 3);
+    long nextSectorId = created("sectors", nextSector, 2).get("id").asLong();
+    balance.put("sectorId", nextSectorId);
+    balance.put("version", 0);
+    balance.put("appliedVolumeM3", 241);
+    patchAs("water-balances/" + balanceId, balance, 2).andExpect(status().isOk());
+    assertThat(storedDeficitMm(balanceId)).isEqualByComparingTo("-0.033");
+  }
+
+  @Test void waterBalancePreservesExplicitZeroAndLeavesAnIncompleteBalanceWithoutADeficit() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var balance = new HashMap<String,Object>(Map.of(
+      "sectorId", sectorId, "balanceDate", "2026-01-10", "rainfallMm", 0,
+      "requiredVolumeM3", 240, "appliedVolumeM3", 0, "deficitMm", 0));
+    long balanceId = created("water-balances", balance, 2).get("id").asLong();
+    assertThat(storedDeficitMm(balanceId)).isEqualByComparingTo("0");
+
+    balance.put("version", 0);
+    balance.remove("appliedVolumeM3");
+    balance.remove("deficitMm");
+    patchAs("water-balances/" + balanceId, balance, 2).andExpect(status().isOk());
+    assertThat(queries.row("SELECT deficit_mm FROM irrigation_water_balance WHERE id=?", balanceId)
+      .get("deficit_mm")).isNull();
+  }
+
+  private BigDecimal storedDeficitMm(long balanceId) {
+    return queries.value("SELECT deficit_mm FROM irrigation_water_balance WHERE id=?", BigDecimal.class, balanceId);
+  }
+
+  @Test void waterBalanceRejectsADerivedDeficitOutsideTheStoredRange() throws Exception {
+    var smallSector = sector();
+    smallSector.put("areaHa", new BigDecimal("0.00001"));
+    long sectorId = created("sectors", smallSector, 2).get("id").asLong();
+    var balance = Map.of("sectorId", sectorId, "balanceDate", "2026-01-10",
+      "rainfallMm", 0, "requiredVolumeM3", 100000, "appliedVolumeM3", 0);
+
+    postAs("water-balances", balance, 2).andExpect(status().isBadRequest());
+    assertThat(queries.value("SELECT COUNT(*) FROM irrigation_water_balance", Long.class)).isZero();
+  }
+
   @Test void managementRecordsCanBeUpdatedWithVersionAndFarmIsolation() throws Exception {
     var source=created("water-sources",Map.of("farmId",10,"name","Reservorio","sourceType","RESERVOIR","capacityM3",1000,"notes","Inicial"),2);
     long sourceId=queries.value("SELECT MAX(id) FROM irrigation_water_source",Long.class);

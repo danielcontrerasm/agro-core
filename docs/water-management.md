@@ -17,11 +17,11 @@ agronomic prescription, open valves automatically, or replace technical review.
 | WM-01 | Define irrigation areas with their crop block, area, irrigation system, water source, reference flow, measurement unit, measurement depth, and optional sensor. | Implemented | Irrigation sectors are persisted and displayed with block, area, system, source, flow, moisture unit, depth, sensor, and technical configuration. | Richer hydraulic topology and map layers are still pending. |
 | WM-02 | Record soil-moisture measurements with date, value, unit, depth, instrument, rainfall, drainage, and notes. | Implemented | Manual measurements are stored per sector and retain the sector unit and depth. Sensor readings can also be associated with a sector. | Reliable production telemetry and broader data-quality workflows remain pending. |
 | WM-03 | Configure technically justified moisture thresholds and reading freshness. | Implemented | Each sector supports lower and upper limits, maximum reading age, technical basis, versioning, and revision history. | Threshold recommendations and farm/variety-specific agronomic profiles are not automated. |
-| WM-04 | Schedule irrigation for a sector with a date, time, planned duration, planned volume, responsible person, justification, and instructions. | Implemented for one-time and recurring plans | Managers can create one-time plans or daily/weekly recurring rules, preview upcoming occurrences, generate idempotent plans/tasks, edit future rules, pause, resume, and cancel them. | Approval workflow, calendar integration, and schedule optimization remain pending. |
+| WM-04 | Schedule irrigation for a sector with a date, time, planned duration, planned volume, responsible person, justification, and instructions. | Implemented for one-time and recurring plans | Managers can create one-time plans or daily/weekly recurring rules, preview upcoming occurrences, generate idempotent plans/tasks, edit future rules, pause, resume, and cancel them. A manager can reschedule an individual plan for rain with a recorded reason. | Approval workflow, calendar integration, and schedule optimization remain pending. |
 | WM-05 | Record actual irrigation and water consumption. | Implemented | Execution records capture actual start/end, interruptions, effective duration, volume measured by meter or estimated from flow, notes, and variance reasons. Reports compare planned and actual volume by sector and block, separate measured and estimated consumption, and relate it to rainfall, balance requirements, deficits, and soil-moisture readings. | Automated meter reconciliation and weather-service integration remain pending. |
-| WM-06 | Detect moisture and irrigation exceptions that need review. | Implemented for operational alerts | The UI flags below-range, above-range, stale, or missing moisture readings, overdue plans, plan deviations, and blocked maintenance. | Alert-to-irrigation automation, escalation, and external notification delivery remain pending. |
+| WM-06 | Detect moisture and irrigation exceptions that need review. | Implemented for operational alerts | The UI flags below-range, above-range, stale, or missing moisture readings, overdue plans, plan deviations, and blocked maintenance. An overdue plan awaiting execution still appears after a task is assigned. | Alert-to-irrigation automation, escalation, and external notification delivery remain pending. |
 | WM-07 | Manage water sources, quality, and hydraulic assets. | Implemented for records and edits | Sources support type, capacity, coordinates, notes, active status, and versioned edits. Quality records support pH, conductivity, salinity, suspended solids, laboratory reference, notes, and versioned edits. Assets support pumps, valves, pipes, filters, meters, drains, canals, reservoirs, status, block/source links, coordinates, and versioned edits. | Permits and a complete map of hydraulic connections remain pending. |
-| WM-08 | Track water balance, maintenance, and sensor calibration. | Implemented for records and edits | Balances store rainfall, ET0, crop coefficient, root depth, available water, required/applied volume, deficit, and versioned edits. Maintenance stores sector or asset, activity, date, status, pressure, flow, notes, completion date, and versioned edits. Sensor checks store calibration status, reference/observed values, technician, notes, and versioned edits. | Automated balance calculations, maintenance task integration, and calibration-driven data suppression remain pending. |
+| WM-08 | Track water balance, maintenance, and sensor calibration. | Implemented for records and edits | Balances store rainfall, ET0, crop coefficient, root depth, available water, required/applied volume, deficit, and versioned edits. Maintenance stores sector or asset, activity, date, status, pressure, flow, notes, completion date, and versioned edits. Sensor checks store calibration status, reference/observed values, technician, notes, and versioned edits. Failed calibration excludes affected sensor readings from irrigation moisture indicators. | Automated balance calculations and maintenance task integration remain pending. |
 
 ## Operational workflow
 
@@ -61,6 +61,20 @@ agronomic prescription, open valves automatically, or replace technical review.
     estimated origin, compares rainfall and balance deficits, and exports the
     visible sector report as CSV.
 
+### Reviewing an overdue irrigation plan
+
+Select **Revisar** on an overdue irrigation alert to open that plan. Its detail
+shows the sector, assigned task and scheduled time. From there an authorized
+user can generate the task or record its execution. A manager can select
+**Reprogramar por lluvia**, enter a reason, and move the plan to a different
+future date and time in `America/Bogota`. Rescheduling requires a scheduled
+plan with no recorded execution. If the plan has a task, it must be pending,
+in progress, or blocked.
+
+The existing task moves with the plan. For recurring irrigation, its original
+occurrence still counts as generated. The plan's history records each change
+with its previous and new dates and times, reason, author, and timestamp.
+
 ## Water-management records
 
 ### Soil moisture
@@ -73,6 +87,18 @@ the module does not treat the three units as interchangeable.
 Reading freshness is evaluated per sector using its configured maximum age. A stale
 or missing reading produces an operational warning rather than an automatic watering
 decision. Rainfall and drainage are retained as context for later technical review.
+
+A failed calibration check (`FAILED`) excludes readings from that sensor in that
+sector starting on the check's UTC date. A subsequent `VALID` check makes readings
+eligible from its UTC date onward. When both results occur on the same day, the
+one with the highest check ID applies for that day. A `DUE` check carries the prior
+result forward. Readings before the first decisive check and all manual measurements
+remain eligible under the calibration rule.
+
+The sector uses its latest eligible reading. It shows `STALE` if that reading
+exceeds the configured maximum age and `NO_DATA` if none qualifies. The history
+retains the original value and marks excluded sensor readings. The water-use
+report omits them from both the moisture average and the reading count.
 
 ### Irrigation execution and usage
 
@@ -102,6 +128,13 @@ Water balances are recorded by sector and date. The record can include rainfall,
 reference evapotranspiration, crop coefficient, root depth, available water,
 required volume, applied volume, and deficit. A sector may have only one balance for
 each date.
+
+When creating or editing a balance, an explicit `deficitMm` takes precedence,
+including zero. If it is omitted and both volumes are provided, the service
+computes `(requiredVolumeM3 - appliedVolumeM3) / (10 × sectorAreaHa)` in mm,
+rounded to three decimal places (half up). For example, a shortfall of 100 m³
+across 2 ha gives 5 mm. A negative result indicates a surplus. If either volume
+is missing and the deficit was omitted, the deficit is unknown.
 
 Maintenance can target either a sector or a hydraulic asset, but not both. Supported
 activities include filter washing, pump and valve checks, leak repair, meter
@@ -164,6 +197,8 @@ The irrigation controller is rooted at `/api/v1/irrigation`.
 | Record moisture measurement | `POST /api/v1/irrigation/measurements` |
 | Create irrigation plan | `POST /api/v1/irrigation/plans` |
 | Generate task | `POST /api/v1/irrigation/plans/{id}/task` |
+| Reschedule a plan for rain | `POST /api/v1/irrigation/plans/{id}/reschedule` |
+| Read plan rescheduling history | `GET /api/v1/irrigation/plans/{id}/reschedules` |
 | Cancel plan | `POST /api/v1/irrigation/plans/{id}/cancel` |
 | Record execution | `POST /api/v1/irrigation/plans/{id}/executions` |
 | Create recurring schedule | `POST /api/v1/irrigation/recurring-schedules` |
@@ -228,8 +263,7 @@ queries. [JPA persistence](../README.md#jpa-persistence)
 - Automated meter/telemetry reconciliation and weather-service integration.
 - Complete hydraulic map showing sources, pipes, valves, drains, and relationships.
 - Permission policies for water-source, infrastructure, and technical-threshold administration.
-- Water permits, automated water-balance calculations, maintenance work orders,
-  and calibration rules that exclude unreliable readings from analysis.
+- Water permits, automated water-balance calculations, and maintenance work orders.
 - Offline capture and synchronization for field operations.
 
 ## Verification

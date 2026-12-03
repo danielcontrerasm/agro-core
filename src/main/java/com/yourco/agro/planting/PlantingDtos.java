@@ -1,9 +1,11 @@
 package com.yourco.agro.planting;
 
 import jakarta.validation.constraints.*;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 
 public final class PlantingDtos {
   private PlantingDtos() {}
@@ -78,7 +80,17 @@ public final class PlantingDtos {
     @NotNull @Min(1) Integer plantsPlanted,
     @NotNull @Min(0) Integer plantsRejected,
     @Size(max = 2000) String locationDetails,
-    @Size(max = 4000) String operatorNotes) {}
+    @Size(max = 4000) String operatorNotes,
+    @Schema(description = "UUID estable de esta ejecución parcial. Reutilízalo al reenviar el mismo registro.")
+    UUID requestId) {}
+
+  public record ExecutionReceipt(long id, long planId, long eventId, LocalDate executedOn,
+                                 BigDecimal areaHa, int plantsPlanted) {}
+
+  public record CycleSummary(BigDecimal plannedAreaHa, BigDecimal executedAreaHa, BigDecimal remainingAreaHa,
+                             long targetPlants, long plantsPlanted, long plantsRejected, long remainingPlants,
+                             LocalDate firstExecutionOn, LocalDate lastExecutionOn, LocalDate lastCheckOn,
+                             Integer plantsChecked, Integer survivingPlants) {}
 
   public record EstablishmentCheckRequest(
     @NotNull @PastOrPresent LocalDate checkedOn,
@@ -88,7 +100,9 @@ public final class PlantingDtos {
     @NotNull @Min(0) Integer replacedPlants,
     @Size(max = 100) String uniformity,
     @Size(max = 2000) String causes,
-    @Size(max = 4000) String notes) {}
+    @Size(max = 4000) String notes,
+    @Min(1) @Schema(description = "Surco del bloque observado. Si se omite, se usa el surco del ciclo cuando lo tenga.")
+    Long rowId) {}
 
   public record StageRequest(
     @NotNull Stage stage,

@@ -8,9 +8,21 @@ export type MoistureUnit = keyof typeof moistureUnits;
 export type MoistureCondition = 'NO_DATA' | 'STALE' | 'UNCONFIGURED' | 'BELOW_RANGE' | 'IN_RANGE' | 'ABOVE_RANGE';
 export type RecurrenceUnit = 'DAILY' | 'WEEKLY';
 export const moistureLabels: Record<MoistureCondition, string> = { NO_DATA: 'Sin medición', STALE: 'Medición antigua', UNCONFIGURED: 'Sin límites técnicos', BELOW_RANGE: 'Por debajo del rango', IN_RANGE: 'Dentro del rango configurado', ABOVE_RANGE: 'Por encima del rango' };
-export interface IrrigationMeasurement { id: number | string; sectorId: number; recordedAt: string; value: number; unit: MoistureUnit; depthCm: number; source: 'MANUAL' | 'SENSOR'; instrument: string; rainMm?: number; drainage?: string; notes?: string; createdBy?: number }
+export interface IrrigationMeasurement { id: number | string; sectorId: number; recordedAt: string; value: number; unit: MoistureUnit; depthCm: number; source: 'MANUAL' | 'SENSOR'; instrument: string; calibrationFailed?: boolean; rainMm?: number; drainage?: string; notes?: string; createdBy?: number }
 export interface IrrigationSector { id: number; blockId: number; name: string; areaHa: number; system: string; waterSource: string; flowM3h?: number; unit: MoistureUnit; depthCm: number; sensorDeviceId?: number; lowerBound?: number; upperBound?: number; maxAgeHours: number; technicalBasis: string; version: number; createdBy: number; createdAt: string; latest?: IrrigationMeasurement | null; condition: MoistureCondition; sensorCondition?: MoistureCondition }
-export interface IrrigationPlan { id: number; sectorId: number; scheduledOn: string; scheduledTime: string; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; sectorSnapshot: IrrigationSector; status: 'SCHEDULED' | 'CANCELED'; taskId?: number; taskStatus?: string; recurringScheduleId?: number | null; occurrenceOn?: string | null; version: number; actualVolumeM3: number; actualDurationMinutes: number; createdBy: number; createdAt: string; cancelReason?: string; canceledBy?: number }
+export interface IrrigationReschedule {
+  id: number;
+  planId: number;
+  previousScheduledOn: string;
+  previousScheduledTime: string;
+  scheduledOn: string;
+  scheduledTime: string;
+  reason: string;
+  changedBy: number;
+  changedByName: string;
+  changedAt: string;
+}
+export interface IrrigationPlan { id: number; sectorId: number; scheduledOn: string; scheduledTime: string; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; sectorSnapshot: IrrigationSector; status: 'SCHEDULED' | 'CANCELED'; taskId?: number; taskStatus?: string; recurringScheduleId?: number | null; occurrenceOn?: string | null; version: number; actualVolumeM3: number; actualDurationMinutes: number; createdBy: number; createdAt: string; cancelReason?: string; canceledBy?: number; reschedules?: IrrigationReschedule[] }
 export interface IrrigationRecurringOccurrence { date: string; generated: boolean; planId?: number | null; taskId?: number | null; status?: string | null }
 export interface IrrigationRecurringSchedule { id: number; sectorId: number; startDate: string; endDate: string; scheduledTime: string; recurrenceUnit: RecurrenceUnit; recurrenceInterval: number; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; status: 'ACTIVE' | 'PAUSED' | 'CANCELED'; version: number; createdBy: number; createdAt: string; cancelReason?: string | null; canceledAt?: string | null; nextOccurrence?: string | null; upcoming?: IrrigationRecurringOccurrence[]; generatedCount?: number; taskCount?: number; historyCount?: number }
 export interface IrrigationExecution { id: number; planId: number; eventId: number; startedAt: string; endedAt: string; interruptionMinutes: number; volumeMode: 'METER' | 'FLOW'; meterUnit?: 'L' | 'M3'; meterStart?: number; meterEnd?: number; flowM3h?: number; varianceReason?: string; notes?: string; durationMinutes: number; volumeM3: number; createdBy: number; createdAt: string }
@@ -29,9 +41,22 @@ export function moistureCondition(sector: Pick<IrrigationSector, 'maxAgeHours' |
   return latest.value < sector.lowerBound ? 'BELOW_RANGE' : latest.value > sector.upperBound ? 'ABOVE_RANGE' : 'IN_RANGE';
 }
 export function refreshIrrigation(data: IrrigationData, now = Date.now()): IrrigationData {
-  return { ...data, sectors: data.sectors.map(sector => {
-    const latest = data.measurements.filter(reading => reading.sectorId === sector.id && Date.parse(reading.recordedAt) <= now).sort((first, second) => Date.parse(second.recordedAt) - Date.parse(first.recordedAt) || String(second.id).localeCompare(String(first.id)))[0];
-    const sensorLatest = data.measurements.filter(reading => reading.sectorId === sector.id && reading.source === 'SENSOR' && Date.parse(reading.recordedAt) <= now).sort((first, second) => Date.parse(second.recordedAt) - Date.parse(first.recordedAt))[0];
+  const sectorDevices = new Map(data.sectors.map(sector => [sector.id, sector.sensorDeviceId]));
+  const decisions = (data.sensorChecks ?? [])
+    .filter(check => check.calibrationStatus === 'FAILED' || check.calibrationStatus === 'VALID')
+    .sort((first, second) => second.checkedOn.localeCompare(first.checkedOn) || second.id - first.id);
+  const measurements = data.measurements.map(reading => {
+    if (reading.source !== 'SENSOR') return reading;
+    const utcDay = new Date(reading.recordedAt).toISOString().slice(0, 10);
+    const check = decisions.find(item => item.sectorId === reading.sectorId
+      && item.sensorDeviceId === sectorDevices.get(reading.sectorId) && item.checkedOn <= utcDay);
+    return { ...reading, calibrationFailed: check?.calibrationStatus === 'FAILED' };
+  });
+  const eligible = measurements.filter(reading => !reading.calibrationFailed && Date.parse(reading.recordedAt) <= now)
+    .sort((first, second) => Date.parse(second.recordedAt) - Date.parse(first.recordedAt) || String(second.id).localeCompare(String(first.id)));
+  return { ...data, measurements, sectors: data.sectors.map(sector => {
+    const latest = eligible.find(reading => reading.sectorId === sector.id);
+    const sensorLatest = eligible.find(reading => reading.sectorId === sector.id && reading.source === 'SENSOR');
     return { ...sector, latest, condition: moistureCondition(sector, latest, now), sensorCondition: sector.sensorDeviceId ? moistureCondition(sector, sensorLatest, now) : undefined };
   }) };
 }

@@ -1,4 +1,250 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { demoProfile, demoTasks } from '../src/lib/demo';
+import { farmDateTimeInput } from '../src/lib/farm-business-date';
+import { demoIrrigation, type IrrigationData, type IrrigationPlan } from '../src/lib/irrigation';
+import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+
+test('overdue irrigation stays visible after assignment until execution or task review', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-24T12:00:00-05:00'));
+  const records = demoIrrigation();
+  const plan = { ...records.plans[0], scheduledOn: '2026-11-24', scheduledTime: '08:00:00' };
+  const assigned = { ...plan, taskId: 100, taskStatus: 'pending' };
+  records.plans = [
+    { ...plan, id: 1 },
+    { ...assigned, id: 2, recurringScheduleId: 9 },
+    { ...assigned, id: 3, taskId: 101, taskStatus: 'progress' },
+    { ...assigned, id: 4, taskId: 102, taskStatus: 'blocked' },
+    { ...assigned, id: 5, taskId: 103, taskStatus: 'progress', actualDurationMinutes: 15, actualVolumeM3: 3 },
+    { ...assigned, id: 6, taskId: 104, taskStatus: 'review' },
+    { ...assigned, id: 7, taskId: 105 },
+    { ...plan, id: 8, status: 'CANCELED' },
+    { ...assigned, id: 9, taskId: 106, scheduledTime: '12:00' },
+    { ...assigned, id: 10, taskId: 107, scheduledTime: '13:00' },
+  ];
+  const completedTask = { ...demoTasks[0], id: '105', activity: 'irrigation', status: 'completed' };
+  await page.addInitScript(({ records, completedTask }) => {
+    localStorage.setItem('agrovision.irrigation.v1', JSON.stringify(records));
+    localStorage.setItem('agrovision.tasks.v1', JSON.stringify([completedTask]));
+  }, { records, completedTask });
+  await page.goto('/#irrigation');
+  await page.getByRole('button', { name: 'Ver todas', exact: true }).click();
+  const alerts = page.locator('.irrigation-alert-center').getByText(/^Programación #\d+ pendiente$/);
+  await expect(alerts).toHaveText([
+    'Programación #1 pendiente', 'Programación #2 pendiente', 'Programación #3 pendiente', 'Programación #4 pendiente',
+  ]);
+});
+
+async function openTwoOverdueIrrigationPlans(page: Page) {
+  await page.clock.setFixedTime(new Date('2026-11-24T12:00:00-05:00'));
+  const records = demoIrrigation();
+  records.sectors = [records.sectors[0]];
+  records.measurements = [{ ...records.measurements[0], recordedAt: '2026-11-24T10:00:00-05:00', value: 30 }];
+  const basePlan = { ...records.plans[0], scheduledOn: '2026-11-24', taskStatus: 'pending' };
+  records.plans = [
+    { ...basePlan, id: 41, taskId: 741, scheduledTime: '07:00' },
+    { ...basePlan, id: 42, taskId: 742, scheduledTime: '08:30' },
+  ];
+  const tasks = records.plans.map(plan => ({
+    ...demoTasks[2], id: String(plan.taskId), title: `Regar el turno #${plan.id}`,
+    date: plan.scheduledOn, time: plan.scheduledTime, assigneeId: plan.assigneeId,
+  }));
+  await page.addInitScript(({ records, tasks }) => {
+    if (!localStorage.getItem('agrovision.irrigation.v1')) {
+      localStorage.setItem('agrovision.irrigation.v1', JSON.stringify(records));
+      localStorage.setItem('agrovision.tasks.v1', JSON.stringify(tasks));
+    }
+  }, { records, tasks });
+  await page.goto('/#irrigation');
+}
+
+test('reviewing the second overdue alert records execution against that plan', async ({ page }) => {
+  await openTwoOverdueIrrigationPlans(page);
+  const alerts = page.locator('.irrigation-dashboard-alert');
+  await alerts.filter({ hasText: 'Programación #42 pendiente' }).getByRole('button', { name: 'Revisar' }).click();
+  const plan = page.getByRole('dialog', { name: 'Programación #42', exact: true });
+  await expect(plan).toContainText('#742');
+  await plan.getByRole('button', { name: 'Registrar ejecución' }).click();
+
+  const execution = page.getByRole('dialog');
+  await execution.getByLabel('Inicio real', { exact: true }).fill('2026-11-24T08:30');
+  await execution.getByLabel('Fin real', { exact: true }).fill('2026-11-24T09:00');
+  await execution.getByLabel('Lectura inicial del contador', { exact: true }).fill('100');
+  await execution.getByLabel('Lectura final del contador', { exact: true }).fill('106');
+  await execution.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(execution).toContainText('Programación #42');
+  await expect(execution).toContainText('6 m³ · Medido por contador · 30 min efectivos');
+  await page.reload();
+  await expect(alerts.filter({ hasText: 'Programación #41 pendiente' })).toBeVisible();
+  await expect(alerts.filter({ hasText: 'Programación #42 pendiente' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ejecuciones', exact: true }).click();
+  await page.getByRole('button', { name: /^Ver ejecución/ }).click();
+  await expect(execution).toContainText('Programación #42');
+});
+
+test('a rain reschedule persists the reason and moves only the selected irrigation task', async ({ page }) => {
+  await openTwoOverdueIrrigationPlans(page);
+  await page.getByRole('button', { name: 'Ver todas', exact: true }).click();
+  const alerts = page.locator('.irrigation-alert');
+  await alerts.filter({ hasText: 'Programación #42 pendiente' }).getByRole('button', { name: 'Revisar' }).click();
+  const plan = page.getByRole('dialog', { name: 'Programación #42', exact: true });
+  await plan.getByRole('button', { name: 'Reprogramar por lluvia', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Reprogramar por lluvia', exact: true });
+  await form.getByLabel('Nueva fecha', { exact: true }).fill('2026-11-25');
+  await form.getByLabel('Nueva hora', { exact: true }).fill('10:45');
+  const reason = 'Lluvia en el sector durante el turno de la mañana.';
+  await form.getByLabel('Motivo', { exact: true }).fill(reason);
+  await form.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(plan).toContainText(reason);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Ver todas', exact: true }).click();
+  await expect(alerts.filter({ hasText: 'Programación #41 pendiente' })).toBeVisible();
+  await expect(alerts.filter({ hasText: 'Programación #42 pendiente' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Programación', exact: true }).click();
+  await page.getByRole('button', { name: 'Ver programación 42', exact: true }).click();
+  await expect(plan).toContainText('Historial de reprogramaciones');
+  const change = plan.getByRole('listitem').filter({ hasText: reason });
+  await expect(change).toContainText('2026-11-24 08:30 → 2026-11-25 10:45');
+  await expect(change).toContainText(demoProfile.user.name);
+
+  await page.goto('/#tasks');
+  const workDate = page.locator('input[aria-label^="Fecha de trabajo"]:visible');
+  await workDate.fill('2026-11-24');
+  await expect(page.getByRole('button', { name: /Regar el turno #41/ })).toContainText('07:00');
+  await expect(page.getByRole('button', { name: /Regar el turno #42/ })).toHaveCount(0);
+  await workDate.fill('2026-11-25');
+  await page.getByRole('button', { name: /Regar el turno #42/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('2026-11-25 · 10:45');
+});
+
+test('connected rain rescheduling preserves the selected plan history and updates its original task', async ({ page }) => {
+  test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requiere la API con PostgreSQL/PostGIS de QA.');
+  test.setTimeout(90_000);
+  await signInAsNewQaUser(page);
+  await createQaFarm(page, 'Finca QA de turnos de riego');
+  const farmId = Number(await page.getByLabel('Seleccionar finca').inputValue());
+  const profile = await page.request.get('/api/v1/auth/me');
+  await expect(profile).toBeOK();
+  const { user } = await profile.json() as { user: { id: number; name: string } };
+  const csrf = await page.request.get('/api/v1/auth/csrf');
+  await expect(csrf).toBeOK();
+  const { headerName, token } = await csrf.json();
+  async function post<T = { id: number }>(path: string, data?: object): Promise<T> {
+    const result = await page.request.post(`/api/v1/${path}`, { data, headers: { [headerName]: token } });
+    await expect(result, path).toBeOK();
+    return await result.json() as T;
+  }
+
+  const polygon = { coordinates: [[[-74.12, 10.49], [-74.10, 10.49], [-74.10, 10.51], [-74.12, 10.49]]] };
+  const field = await post('fields', { farmId, name: 'Campo de riego', polygon, areaHa: 4 });
+  const block = await post('blocks', { fieldId: field.id, code: 'RIE-QA', polygon, areaHa: 2 });
+  const sector = await post('irrigation/sectors', { blockId: block.id, name: 'Sector de la bomba', areaHa: 2,
+    system: 'Goteo', waterSource: 'Reservorio', unit: 'VWC_PERCENT', depthCm: 20, maxAgeHours: 24,
+    technicalBasis: 'Mediciones a profundidad fija.' });
+  const previousDate = farmDateTimeInput(new Date(Date.now() - 86_400_000)).slice(0, 10);
+  const newDate = farmDateTimeInput(new Date(Date.now() + 2 * 86_400_000)).slice(0, 10);
+  const assignedPlan = async (scheduledTime: string) => {
+    const plan = await post('irrigation/plans', { sectorId: sector.id, scheduledOn: previousDate, scheduledTime,
+      durationMinutes: 60, volumeM3: 12, assigneeId: user.id, justification: 'Programación por sector.',
+      instructions: 'Registrar la lectura del contador.' });
+    return post<IrrigationPlan>(`irrigation/plans/${plan.id}/task`);
+  };
+  const first = await assignedPlan('07:00');
+  const second = await assignedPlan('08:30');
+  await page.goto('/#irrigation');
+  await page.reload();
+  await page.getByRole('button', { name: 'Ver todas', exact: true }).click();
+  const alertFor = (id: number) => page.locator('.irrigation-alert').filter({
+    has: page.getByText(`Programación #${id} pendiente`, { exact: true }),
+  });
+  await expect(alertFor(first.id)).toBeVisible();
+  await alertFor(second.id).getByRole('button', { name: 'Revisar' }).click();
+  const detail = page.getByRole('dialog', { name: `Programación #${second.id}`, exact: true });
+  await detail.getByRole('button', { name: 'Reprogramar por lluvia' }).click();
+  const form = page.getByRole('dialog', { name: 'Reprogramar por lluvia', exact: true });
+  const reason = 'La lluvia de la mañana dejó saturado el sector de la bomba.';
+  await form.getByLabel('Nueva fecha', { exact: true }).fill(newDate);
+  await form.getByLabel('Nueva hora', { exact: true }).fill('10:45');
+  await form.getByLabel('Motivo', { exact: true }).fill(reason);
+  await form.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(detail).toContainText(reason);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Programación', exact: true }).click();
+  await page.getByRole('button', { name: `Ver programación ${second.id}`, exact: true }).click();
+  const change = detail.getByRole('listitem').filter({ hasText: reason });
+  await expect(change).toContainText(`${previousDate} 08:30 → ${newDate} 10:45`);
+  await expect(change).toContainText(user.name);
+  const irrigation = await page.request.get(`/api/v1/irrigation?farmId=${farmId}`);
+  await expect(irrigation).toBeOK();
+  const { plans } = await irrigation.json() as IrrigationData;
+  expect(plans).toHaveLength(2);
+  expect(plans.find(plan => plan.id === first.id)).toEqual(first);
+  expect(plans.find(plan => plan.id === second.id)).toMatchObject({ taskId: second.taskId, scheduledOn: newDate });
+  const tasks = await page.request.get(`/api/v1/tasks?farmId=${farmId}`);
+  await expect(tasks).toBeOK();
+  const savedTasks = await tasks.json();
+  expect(savedTasks).toHaveLength(2);
+  expect(savedTasks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: String(first.taskId), date: previousDate, time: expect.stringMatching(/^07:00(:00)?$/) }),
+    expect.objectContaining({ id: String(second.taskId), date: newDate, time: expect.stringMatching(/^10:45(:00)?$/) }),
+  ]));
+});
+
+test('failed sensor readings remain in history while the sector and map use eligible moisture', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-24T15:00:00Z'));
+  const records = demoIrrigation();
+  const sector = { ...records.sectors[0], name: 'Sector del pozo', sensorDeviceId: 9 };
+  const manual = { ...records.measurements[0], id: 1, value: 28, recordedAt: '2026-11-23T18:00:00Z' };
+  const sensor = { ...manual, source: 'SENSOR' as const, instrument: 'Sonda del pozo' };
+  records.sectors = [sector];
+  records.measurements = [
+    manual,
+    { ...sensor, id: 2, value: 32, recordedAt: '2026-11-22T12:00:00Z' },
+    { ...sensor, id: 3, value: 98, recordedAt: '2026-11-23T00:05:00Z' },
+    { ...sensor, id: 4, value: 91, recordedAt: '2026-11-24T01:00:00Z' },
+  ];
+  const check = { sectorId: sector.id, sensorDeviceId: 9, checkedOn: '2026-11-23' };
+  records.sensorChecks = [
+    { ...check, id: 1, calibrationStatus: 'VALID' },
+    { ...check, id: 2, calibrationStatus: 'FAILED' },
+    { ...check, id: 3, checkedOn: '2026-11-24', calibrationStatus: 'DUE' },
+  ];
+  await page.addInitScript(data => {
+    if (!localStorage.getItem('agrovision.irrigation.v1')) localStorage.setItem('agrovision.irrigation.v1', JSON.stringify(data));
+  }, records);
+  await page.goto('/#irrigation');
+  await page.getByRole('button', { name: 'Sectores', exact: true }).click();
+  const sectorRow = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Ver sector Sector del pozo' }) });
+  await expect(sectorRow).toContainText('28 % volumétrico');
+  const excluded = 'Excluida por calibración fallida';
+  const sensorRows = page.getByRole('row').filter({ hasText: 'Sonda del pozo' });
+  await expect(sensorRows).toHaveCount(3);
+  await expect(sensorRows.filter({ hasText: '98 %' })).toContainText(excluded);
+  await expect(sensorRows.filter({ hasText: '91 %' })).toContainText(excluded);
+  await expect(sensorRows.filter({ hasText: '32 %' })).not.toContainText(excluded);
+
+  await page.goto('/#maps');
+  await page.getByRole('button', { name: 'Humedad del suelo', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: sector.name })).toContainText('28 % volumétrico');
+
+  await page.goto('/#reports');
+  const report = page.locator('.water-analytics-panel');
+  await expect(report).toContainText('2 lecturas de humedad');
+  await expect(report.getByRole('row').filter({ hasText: sector.name })).toContainText('30 VWC_PERCENT');
+
+  await page.goto('/#irrigation');
+  await page.getByRole('button', { name: 'Infraestructura', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: 'Por verificar' }).getByRole('button', { name: 'Editar' }).click();
+  const verification = page.getByRole('dialog');
+  await verification.getByRole('combobox', { name: 'Estado de calibración', exact: true }).selectOption('VALID');
+  await verification.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(verification).not.toBeVisible();
+  await page.getByRole('button', { name: 'Sectores', exact: true }).click();
+  await expect(sectorRow).toContainText('91 % volumétrico');
+  await expect(sensorRows.filter({ hasText: '98 %' })).toContainText(excluded);
+  await expect(sensorRows.filter({ hasText: '91 %' })).not.toContainText(excluded);
+});
 
 test('sector, manual reading, programming, measured partial execution, photos and followup persist', async ({ page }) => {
   await page.goto('/#irrigation');
@@ -85,6 +331,27 @@ test('estimated executions subtract interruptions and require explanation for ov
   await expect(execution).toContainText('18 m³');
   await expect(execution).toContainText('90 min');
   await expect(page.getByRole('row').filter({ hasText: 'Medido por contador' })).toHaveCount(0);
+});
+
+test('water balance derives millimetres from the sector area when the deficit is left blank', async ({ page }) => {
+  await page.goto('/#irrigation');
+  await page.getByRole('button', { name: 'Infraestructura', exact: true }).click();
+  await page.getByRole('button', { name: 'Nuevo balance', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Sector', { exact: true }).selectOption('1');
+  await dialog.getByLabel('Fecha', { exact: true }).fill('2025-05-10');
+  await dialog.getByLabel('Lluvia (mm)', { exact: true }).fill('0');
+  await dialog.getByLabel('Volumen requerido (m³, opcional)').fill('560');
+  await dialog.getByLabel('Volumen aplicado (m³, opcional)').fill('280');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  const row = page.getByRole('row').filter({ hasText: '2025-05-10' });
+  await expect(row.getByRole('cell', { name: '1 mm', exact: true })).toBeVisible();
+
+  await row.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dialog.getByLabel('Volumen aplicado (m³, opcional)').fill('700');
+  await dialog.getByLabel('Déficit (mm, opcional)').fill('');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(row.getByRole('cell', { name: '-0.5 mm', exact: true })).toBeVisible();
 });
 
 test('water management records can be edited from each management table', async ({ page }) => {

@@ -18,6 +18,10 @@ import SettingsPage from './pages/Settings';
 import FarmAdministration from './pages/FarmAdministration';
 import { ResourceForm } from './components/Forms';
 import { demoInspections, inspectionDemoKey, saveSanitaryProblemsDemo, sanitaryProblems } from './lib/inspections';
+import { inspectionSamplesDemoKey } from './lib/inspection-samples';
+import { inspectionNoticesDemoKey } from './lib/inspection-notices';
+import { demoVisitTasks, syncDemoVisitWork, updateDemoVisitTask, visitWorkDemoKey } from './lib/inspection-visit-work';
+import VisitReminderInbox, { useVisitReminders } from './components/VisitReminderInbox';
 import { monitoringPlansDemoKey } from './lib/inspection-monitoring';
 import { demoFertilization, fertilizationKey, readFertilizationDemo } from './lib/fertilization';
 import { demoIrrigation, irrigationKey, readIrrigationDemo } from './lib/irrigation';
@@ -25,6 +29,7 @@ import { plantingKey, demoPlanting } from './lib/planting';
 import { productionKey, demoProduction } from './lib/production';
 import { catalogKey, demoCatalog, readCatalogDemo, saveCatalogDemo } from './lib/catalog';
 import { calendarKey, demoCalendars, readCalendarsDemo, saveCalendarsDemo } from './lib/calendar';
+import { clearDemoReports } from './lib/laboratory-report-files';
 import { clearDemoPhotos, deleteDemoEventPhotos } from './lib/photos';
 
 const navigation: { id: Page; label: string; icon: LucideIcon; group?: string }[] = [
@@ -48,7 +53,7 @@ const navigation: { id: Page; label: string; icon: LucideIcon; group?: string }[
 const cropManagementPages: Page[] = ['tasks', 'plants', 'planting', 'irrigation', 'fertilization', 'disease', 'harvest', 'workers', 'inventory', 'costs', 'reports', 'insights', 'settings'];
 const empty: FarmData = { farms: [], fields: [], blocks: [], rows: [], events: [] };
 const emptyProfile: Profile = { user: { id: 0, name: '', email: '' }, memberships: [] };
-const pageFromHash = () => { const page = window.location.hash.slice(1) as Page; return navigation.some(item => item.id === page) ? page : 'dashboard'; };
+const pageFromHash = () => { const page = window.location.hash.slice(1).split('?')[0] as Page; return navigation.some(item => item.id === page) ? page : 'dashboard'; };
 const topbarDateFormatter = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', year: 'numeric' });
 const formatTopbarDate = (value: string) => topbarDateFormatter.format(new Date(`${value}T12:00:00`));
 
@@ -72,18 +77,55 @@ export default function App() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null);
   const [notifications, setNotifications] = useState(false);
+  const [visitWorkRevision, setVisitWorkRevision] = useState(0);
+  const [inspectionLink, setInspectionLink] = useState<{ id: number; farmId: number; mode: Mode }>();
+  const clearInspectionTarget = useCallback(() => setInspectionLink(undefined), []);
+  const inspectionTarget = inspectionLink?.farmId === farmId && inspectionLink.mode === mode ? inspectionLink.id : null;
+  const reminders = useVisitReminders(mode, authOpen ? 0 : farmId, profile.user.id, notifications, visitWorkRevision);
   const [demoRole, setDemoRole] = useState<Role>('ADMIN');
   const liveRequest = useRef(0);
 
   const notify = useCallback((message: string, isError = false) => setToast({ message, error: isError }), []);
+  const refreshVisitWork = useCallback(() => {
+    if (mode === 'live') { setVisitWorkRevision(value => value + 1); return; }
+    void syncDemoVisitWork(farmId).then(() => setVisitWorkRevision(value => value + 1))
+      .catch(failure => notify(failure instanceof Error ? failure.message : 'No se pudo actualizar la vigilancia.', true));
+  }, [farmId, mode, notify]);
   const [settingsTab, setSettingsTab] = useState<'profile' | 'calendar'>('profile');
   const navigate = useCallback((next: Page, initialSettingsTab?: 'calendar') => {
+    setInspectionLink(undefined);
     setSettingsTab(initialSettingsTab ?? 'profile');
     window.location.hash = next;
     setPage(next);
     setMenuOpen(false);
     setSearch('');
   }, []);
+  function openInspection(id: number) {
+    navigate('disease');
+    setInspectionLink({ id, farmId, mode });
+    setNotifications(false);
+  }
+  useEffect(() => {
+    if (!farmId || mode !== 'live' || (!visitWorkRevision && page !== 'tasks')) return;
+    let generation = 0;
+    function reload() {
+      const attempt = ++generation;
+      api.tasks().then(saved => { if (attempt === generation) setLiveTasks(saved); })
+        .catch(() => { if (attempt === generation) notify('No se pudieron actualizar las tareas. Pulsa Actualizar para consultarlas.', true); });
+    }
+    reload();
+    if (page === 'tasks') window.addEventListener('focus', reload);
+    return () => { generation++; window.removeEventListener('focus', reload); };
+  }, [visitWorkRevision, page, mode, farmId, notify]);
+  useEffect(() => {
+    if (mode !== 'demo') return;
+    function changed(event: StorageEvent) {
+      if (event.key === `agrovision.${visitWorkDemoKey}.v1`) setVisitWorkRevision(value => value + 1);
+      if (event.key === `agrovision.${inspectionDemoKey}.v1`) refreshVisitWork();
+    }
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [mode, refreshVisitWork]);
   const data = useMemo(() => scopeFarm(allData, farmId), [allData, farmId]);
   useEffect(() => { setMapFieldId(0); setMapBlockId(0); }, [farmId]);
   const farmRole = mode === 'demo' ? demoRole : profile.memberships.find(membership => membership.farmId === farmId)?.role;
@@ -205,8 +247,13 @@ export default function App() {
   }
 
   async function resetDemo() {
+    try { await clearDemoReports(); } catch { notify('No se pudieron restablecer los informes de laboratorio.', true); return; }
     try { await clearDemoPhotos(); } catch (failure) { notify(failure instanceof Error ? failure.message : 'No se pudieron restablecer las fotos.', true); return; }
     if (!saveDemo(inspectionDemoKey, demoInspections())) { notify('No se pudieron restablecer las inspecciones.', true); return; }
+    if (!saveDemo(inspectionSamplesDemoKey, [])) { notify('No se pudieron restablecer las muestras.', true); return; }
+    if (!saveDemo(inspectionNoticesDemoKey, [])) { notify('No se pudieron restablecer los avisos fitosanitarios.', true); return; }
+    if (!saveDemo(visitWorkDemoKey, [])) { notify('No se pudieron restablecer las asignaciones de vigilancia.', true); return; }
+    refreshVisitWork();
     if (!saveDemo(monitoringPlansDemoKey, [])) { notify('No se pudieron restablecer los planes de monitoreo.', true); return; }
     if (!saveSanitaryProblemsDemo(sanitaryProblems)) { notify('No se pudo restablecer el catálogo fitosanitario.', true); return; }
     if (!saveDemo(fertilizationKey, demoFertilization())) { notify('No se pudo restablecer la fertilización.', true); return; }
@@ -263,13 +310,19 @@ export default function App() {
   }
 
   async function updateTask(task: Task, status: Task['status'], notes: string) {
+    if (mode === 'demo' && task.inspectionId != null) {
+      const saved = await updateDemoVisitTask(task, status, notes, role, profile.user.id);
+      refreshVisitWork();
+      return saved;
+    }
     const saved = mode === 'live' ? await api.updateTask(task, status, notes) : transitionTask(task, status, notes);
     const update = (previous: Task[]) => previous.map(item => item.id === saved.id ? saved : item);
     if (mode === 'live') setLiveTasks(update); else setTasks(update);
     return saved;
   }
 
-  const visibleTasks = mode === 'live' ? liveTasks.filter(task => task.farmId === farmId) : tasks;
+  const visitTasks = useMemo(() => mode === 'demo' ? demoVisitTasks(farmId) : [], [mode, farmId, visitWorkRevision]);
+  const visibleTasks = mode === 'live' ? liveTasks.filter(task => task.farmId === farmId) : [...tasks, ...visitTasks];
   const farmTasks = mode === 'live' ? visibleTasks : visibleTasks.filter(task => task.farmId === farmId || (!task.farmId && data.blocks.some(block => block.id === task.blockId)));
   const workdayTasks = todayTasks(farmTasks, date, mode === 'demo' && role === 'WORKER' ? profile.user.name : undefined);
   const pendingTaskCount = workdayTasks.filter(task => task.status !== 'completed' && task.status !== 'review').length;
@@ -282,7 +335,7 @@ export default function App() {
   const replaceEvent = (event: FarmData['events'][number]) => setAllData(previous => ({
     ...previous, events: previous.events.map(current => current.id === event.id ? event : current),
   }));
-  const context = { mode, profile, data, allData, farmId, role, tasks: visibleTasks, date, search, loading, fieldContextId, mapFieldId, mapBlockId, setMapBlockId: selectMapBlock, setDate, setFarmId, setFieldContextId, navigate, notify, setTasks, createTask, updateTask, create, replaceEvent, remove, refresh: async (quiet = false) => { if (mode === 'live') await loadLive(undefined, quiet); }, connect: () => setAuthOpen(true), setDemoRole, resetDemo };
+  const context = { mode, profile, data, allData, farmId, role, tasks: visibleTasks, date, search, loading, fieldContextId, mapFieldId, mapBlockId, setMapBlockId: selectMapBlock, setDate, setFarmId, setFieldContextId, navigate, notify, openInspection, inspectionTarget, clearInspectionTarget, visitWorkRevision, refreshVisitWork, setTasks, createTask, updateTask, create, replaceEvent, remove, refresh: async (quiet = false) => { if (mode === 'live') await loadLive(undefined, quiet); }, connect: () => setAuthOpen(true), setDemoRole, resetDemo };
   const currentFarm = allData.farms.find(farm => farm.id === farmId);
   const isFarmAdministration = page === 'workers' || page === 'inventory' || page === 'costs';
   const pageLabel = navigation.find(item => item.id === page)?.label;
@@ -299,11 +352,12 @@ export default function App() {
           const fieldId = Number(event.target.value);
           setMapFieldId(fieldId);
           setMapBlockId(data.blocks.find(block => block.field.id === fieldId)?.id ?? 0);
-        }}><option value={0}>Todos los campos</option>{data.fields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}</select><ChevronDown size={14} /></div><div className="map-context-picker map-block-picker"><select aria-label="Seleccionar bloque" value={mapBlockId} onChange={event => setMapBlockId(Number(event.target.value))}>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select><ChevronDown size={14} /></div></>}{page === 'fields' && <div className="map-context-picker fields-context-picker"><select aria-label="Filtrar campos" value={fieldContextId} onChange={event => setFieldContextId(Number(event.target.value))}><option value={0}>Todos los campos</option>{data.fields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}</select><ChevronDown size={14} /></div>}<label className="date-picker"><CalendarDays size={16} /><span className="date-picker-value">{formatTopbarDate(date)}</span><ChevronDown size={14} /><input type="date" aria-label="Fecha de trabajo" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="topbar-end">{mode === 'demo' && <div className="topbar-weather"><CloudSun size={31} strokeWidth={1.7} /><div><strong>24°C</strong><small>Parcialmente nublado</small></div></div>}<button className="notification-button icon-button" aria-label="Ver notificaciones" aria-expanded={notifications} onClick={() => setNotifications(value => !value)}><Bell size={21} />{!loading && !error && blockedTaskCount > 0 && <i aria-hidden="true" />}</button>{profile.user.name && <button className="avatar profile-button" onClick={() => navigate('settings')} aria-label="Abrir configuración de perfil">{initials}</button>}</div></header>
+        }}><option value={0}>Todos los campos</option>{data.fields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}</select><ChevronDown size={14} /></div><div className="map-context-picker map-block-picker"><select aria-label="Seleccionar bloque" value={mapBlockId} onChange={event => setMapBlockId(Number(event.target.value))}>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select><ChevronDown size={14} /></div></>}{page === 'fields' && <div className="map-context-picker fields-context-picker"><select aria-label="Filtrar campos" value={fieldContextId} onChange={event => setFieldContextId(Number(event.target.value))}><option value={0}>Todos los campos</option>{data.fields.map(field => <option key={field.id} value={field.id}>{field.name}</option>)}</select><ChevronDown size={14} /></div>}<label className="date-picker"><CalendarDays size={16} /><span className="date-picker-value">{formatTopbarDate(date)}</span><ChevronDown size={14} /><input type="date" aria-label="Fecha de trabajo" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="topbar-end">{mode === 'demo' && <div className="topbar-weather"><CloudSun size={31} strokeWidth={1.7} /><div><strong>24°C</strong><small>Parcialmente nublado</small></div></div>}<button className="notification-button icon-button" aria-label="Ver notificaciones" aria-expanded={notifications} onClick={() => setNotifications(value => !value)}><Bell size={21} />{!loading && !error && (blockedTaskCount > 0 || reminders.rows?.some(item => item.active && !item.readAt)) && <i aria-hidden="true" />}</button>{profile.user.name && <button className="avatar profile-button" onClick={() => navigate('settings')} aria-label="Abrir configuración de perfil">{initials}</button>}</div></header>
       {notifications && <div className="notification-popover"><div><strong>Notificaciones</strong><button className="icon-button" aria-label="Cerrar notificaciones" onClick={() => setNotifications(false)}><X size={16} /></button></div>
-        {loading ? <p>Cargando tareas…</p> : error ? <p>No se pudieron consultar las tareas.</p> : <><p>{blockedTaskCount === 0 ? 'No hay tareas bloqueadas para esta fecha.' : blockedTaskCount === 1 ? 'Hay 1 tarea bloqueada pendiente de seguimiento.' : `Hay ${blockedTaskCount} tareas bloqueadas pendientes de seguimiento.`}</p>{blockedTaskCount > 0 && <button className="text-button" onClick={() => { navigate('tasks'); setNotifications(false); }}>Ver mi trabajo <ArrowRight size={14} /></button>}</>}</div>}
+        {loading ? <p>Cargando tareas…</p> : error ? <p>No se pudieron consultar las tareas.</p> : <><p>{blockedTaskCount === 0 ? 'No hay tareas bloqueadas para esta fecha.' : blockedTaskCount === 1 ? 'Hay 1 tarea bloqueada pendiente de seguimiento.' : `Hay ${blockedTaskCount} tareas bloqueadas pendientes de seguimiento.`}</p>{blockedTaskCount > 0 && <button className="text-button" onClick={() => { navigate('tasks'); setNotifications(false); }}>Ver mi trabajo <ArrowRight size={14} /></button>}</>}
+        <VisitReminderInbox key={`${mode}-${farmId}-${profile.user.id}`} inbox={reminders} close={() => setNotifications(false)} /></div>}
       <div className={`environment-bar ${mode === 'live' ? 'live' : ''}`}><span><i />{mode === 'demo' ? 'Espacio de demostración' : 'Conectado a tu finca'}<span className="environment-description">{mode === 'demo' ? 'Explora AgroVision con datos de ejemplo. Los cambios son locales.' : 'Los registros agrícolas se guardan en el servidor.'}</span></span>{mode === 'demo' ? <button onClick={() => setAuthOpen(true)}>Conectar mi finca<ArrowUpRight size={13} /></button> : <button onClick={() => void loadLive().catch(() => {})} disabled={loading}><RefreshCw size={13} />Actualizar</button>}</div>
-      <main id="main-content" className={page === 'dashboard' ? 'dashboard-main' : page === 'maps' ? 'maps-main' : ''}><div className="mobile-context"><label><Leaf size={14} /><select aria-label="Finca en móvil" value={farmId} onChange={event => setFarmId(Number(event.target.value))}>{!allData.farms.length && <option value="0">Sin finca</option>}{allData.farms.map(farm => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select></label><label><CalendarDays size={14} /><input type="date" aria-label="Fecha de trabajo en móvil" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="breadcrumbs"><span>{currentFarm?.name ?? 'AgroVision'}</span><span>/</span><strong>{pageLabel}</strong></div>
+      <main id="main-content" className={page === 'dashboard' ? 'dashboard-main' : page === 'maps' ? 'maps-main' : ''}><div className={page === 'tasks' ? 'mobile-context workday-filters' : 'mobile-context'}><label><Leaf size={14} /><select aria-label="Finca en móvil" value={farmId} onChange={event => setFarmId(Number(event.target.value))}>{!allData.farms.length && <option value="0">Sin finca</option>}{allData.farms.map(farm => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select></label><label><CalendarDays size={14} /><input type="date" aria-label="Fecha de trabajo en móvil" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="breadcrumbs"><span>{currentFarm?.name ?? 'AgroVision'}</span><span>/</span><strong>{pageLabel}</strong></div>
         {error && <div className="error-banner" role="alert"><AlertCircle size={19} /><div><strong>No se pudieron cargar todos los datos</strong><p>{error}</p></div><button className="button secondary" onClick={() => void loadLive().catch(() => {})}>Reintentar</button></div>}
         {loading ? <Loading /> : mode === 'live' && error ? <Panel><Empty title="Reconectemos con tu finca" description="No podemos confirmar tus datos en este momento. Reintenta la carga o inicia sesión de nuevo para continuar." action={<button className="button secondary" onClick={() => setAuthOpen(true)}>Iniciar sesión de nuevo<ArrowRight size={16} /></button>} /></Panel> : mode === 'live' && !allData.farms.length ? <div className="onboarding panel"><Sprout size={44} /><span className="eyebrow">BIENVENIDO A AGROVISION</span><h1>Tu próxima cosecha empieza aquí.</h1><p>Crea tu primera finca o pide a su administrador que te asigne acceso con tu correo: <strong>{profile.user.email}</strong>.</p><button className="button" onClick={() => setNewFarm(true)}>Crear mi primera finca<ArrowRight size={17} /></button></div> : <Fragment key={`${mode}-${farmId}`}>{page === 'dashboard' && <Dashboard />}{page === 'maps' && <Maps />}{page === 'tasks' && <Tasks />}{(page === 'fields' || page === 'plants') && <Records page={page} />}{page === 'planting' && <Planting />}{['irrigation', 'fertilization', 'disease', 'harvest', 'reports', 'insights'].includes(page) && <Operations page={page} />}{isFarmAdministration && <FarmAdministration page={page} />}{page === 'settings' && <SettingsPage key={settingsTab} initialTab={settingsTab} />}</Fragment>}
         <footer className="footer"><span><Sprout size={13} />AgroVision <span>·</span> Cultivos con futuro</span><span>{mode === 'demo' ? 'Datos ilustrativos, decisiones con propósito.' : 'Tu finca, conectada.'}</span></footer>

@@ -6,9 +6,9 @@ import { api, request } from '../lib/api';
 import { saveDemo } from '../lib/demo';
 import { localDate, csvCell, number, statusLabels } from '../lib/domain';
 import { farmBusinessTimeZone, farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
-import { nutrientNames, units, doseUnits, quantityUnit, coverageUnit, totalQuantity, planLabels, recurrenceLabels, fertilizationKey, readFertilizationDemo, interpretAnalysis, nutrientStatusTones } from '../lib/fertilization';
-import type { Analysis, FertilizerProduct, FertilizationPlan, FertilizationApplication, FertilizationData, SoilResult, Nutrient, NutrientInterpretation, NutrientReferenceProfile } from '../lib/fertilization';
-import type { Member, Task } from '../lib/types';
+import { nutrientNames, units, doseUnits, quantityUnit, coverageUnit, pendingFertilizerQuantity, totalQuantity, planLabels, recurrenceLabels, fertilizationKey, readFertilizationDemo, interpretAnalysis, nutrientStatusTones } from '../lib/fertilization';
+import type { Analysis, FertilizerProduct, FertilizationPlan, FertilizationApplication, FertilizationData, FertilizationTask, SoilResult, Nutrient, NutrientInterpretation, NutrientReferenceProfile } from '../lib/fertilization';
+import type { Member, PolygonGeometry, Task } from '../lib/types';
 import { demoInspections, inspectionDemoKey } from '../lib/inspections';
 import { readDemo } from '../lib/demo';
 import { Badge, Modal, Notice, Panel } from '../components/ui';
@@ -17,10 +17,13 @@ import FertilizationContext from '../components/FertilizationContext';
 import FertilizationOverview from '../components/FertilizationOverview';
 import ApplicationLotSelect, { ApplicationProductSelect, useApplicationLots } from '../components/ApplicationLotSelect';
 import FertilizationPlanCoverage, { FertilizationFarmCoverage } from '../components/FertilizationPlanCoverage';
+import FertilizationOccurrenceForm, { type OccurrenceAction } from '../components/FertilizationOccurrenceForm';
+import FertilizationApplicationCoverage, { FertilizationApplicationCoverageMap } from '../components/FertilizationApplicationCoverage';
 import SampleLocationFields, { SampleLocationMap } from '../components/SampleLocationFields';
 import '../fertilization.css';
 
 type Editor = { kind: 'analysis' } | { kind: 'profile' } | { kind: 'product' } | { kind: 'review'; analysis: Analysis } | { kind: 'plan'; sample?: Analysis } | { kind: 'application' | 'approve' | 'cancel' | 'followup'; plan: FertilizationPlan };
+type OccurrenceEditor = { planId: number; taskId: number; action: OccurrenceAction; version: number; operationId: string };
 const empty: FertilizationData = { analyses: [], plans: [], applications: [] };
 const fertilizationTabs = [
   { id: 'overview', label: 'Resumen', icon: LayoutDashboard },
@@ -68,6 +71,7 @@ function PlanProgress({ plan }: { plan: FertilizationPlan }) {
   return <div className="fertilization-progress">
     <strong>{plan.totalQuantity} / {plan.appliedQuantity} {quantityUnit(plan.doseUnit)}</strong>
     <progress max={100} value={progress} aria-label="Porcentaje de la cantidad aplicada" />
+    {Boolean(plan.canceledQuantity) && <small>{number(pendingFertilizerQuantity(plan), 6)} {quantityUnit(plan.doseUnit)} pendientes · {number(plan.canceledQuantity ?? 0, 6)} {quantityUnit(plan.doseUnit)} cancelados</small>}
   </div>;
 }
 
@@ -116,6 +120,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [blockFilter, setBlockFilter] = useState('');
   const [choosingApplication, setChoosingApplication] = useState(false);
   const [editor, setEditor] = useState<Editor>();
+  const [occurrenceEditor, setOccurrenceEditor] = useState<OccurrenceEditor>();
   const [detail, setDetail] = useState<Analysis | FertilizationPlan | FertilizationApplication>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,7 +128,9 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [loadError, setLoadError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   const [sampleBlockId, setSampleBlockId] = useState<number>();
-  const [applicationInput, setApplicationInput] = useState<{ occurredAt: string; lotId?: number; taskId?: number; operationId: string }>({ occurredAt: '', operationId: '' });
+  const [applicationInput, setApplicationInput] = useState<{
+    occurredAt: string; lotId?: number; taskId?: number; operationId: string; coverageGeometry?: PolygonGeometry | null;
+  }>({ occurredAt: '', operationId: '' });
   const planToApply = editor?.kind === 'application' ? editor.plan : undefined;
   const applicationLots = useApplicationLots(!demo && (planToApply || editor?.kind === 'plan') ? farmId : undefined, {
     productId: planToApply?.inventoryProductId,
@@ -133,7 +140,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   });
   const selectedLot = applicationLots.lots.find(lot => lot.id === applicationInput.lotId);
   useEffect(() => {
-    let active = true; setLoading(true); setError(''); setLoadError(''); setRecords(empty); setDetail(undefined); setEditor(undefined); setChoosingApplication(false);
+    let active = true; setLoading(true); setError(''); setLoadError(''); setRecords(empty); setDetail(undefined); setEditor(undefined); setOccurrenceEditor(undefined); setChoosingApplication(false);
     const inspections = demo ? Promise.resolve(readDemo(inspectionDemoKey, demoInspections())) : api.inspections(farmId);
     const people = demo ? Promise.resolve([{ userId: 1, name: profile.user.name, email: profile.user.email, role: 'ADMIN' as const }, { userId: 2, name: 'María González', email: 'maria@demo.local', role: 'WORKER' as const }]) : manager ? api.members(farmId) : Promise.resolve([]);
     Promise.all([demo ? Promise.resolve(readFertilizationDemo()) : api.fertilization(farmId), people, inspections, demo ? Promise.resolve([] as NutrientReferenceProfile[]) : api.nutrientProfiles(farmId), demo ? Promise.resolve([] as FertilizerProduct[]) : api.fertilizerProducts(farmId)]).then(([result, users, inspections, profiles, products]) => {
@@ -161,14 +168,17 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const applications = records.applications.filter(application => plans.some(plan => plan.id === application.planId));
 
   function remainingForTask(plan: FertilizationPlan, taskId?: number) {
+    if (taskId == null) return pendingFertilizerQuantity(plan);
+    const saved = plan.tasks?.find(task => task.taskId === taskId)?.pendingQuantity;
+    if (saved != null) return saved;
     const occurrences = plan.tasks?.length ?? 0;
-    const total = plan.recurrence && plan.recurrence !== 'NONE' && taskId != null && occurrences
+    const total = plan.recurrence && plan.recurrence !== 'NONE' && occurrences
       ? plan.totalQuantity / occurrences - applications.filter(item => item.planId === plan.id && item.taskId === taskId).reduce((sum, item) => sum + item.quantity, 0)
-      : plan.totalQuantity - plan.appliedQuantity;
+      : pendingFertilizerQuantity(plan);
     return Math.max(0, Number(total.toFixed(6)));
   }
   function taskCanApply(taskId: number) {
-    return app.tasks.some(task => task.id === String(taskId)
+    return app.tasks.some(task => task.id === String(taskId) && !task.fertilizationCanceled
       && (manager || task.assigneeId === profile.user.id) && ['pending', 'progress'].includes(task.status));
   }
   function availableOccurrences(plan: FertilizationPlan) {
@@ -234,6 +244,44 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
         ? { ...item, assigneeId, assignee: memberName(assigneeId), version: (item.version ?? 0) + 1 }
         : item));
     });
+  }
+  function editOccurrence(planId: number, task: FertilizationTask, action: OccurrenceAction) {
+    if (task.version == null) return;
+    setOccurrenceEditor({ planId, taskId: task.taskId, action, version: task.version, operationId: crypto.randomUUID() });
+  }
+  async function saveOccurrence(change: OccurrenceEditor, reason: string, scheduledOn?: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api.fertilizerAction<FertilizationTask>(
+        `plans/${change.planId}/occurrences/${change.taskId}/${change.action}`,
+        { operationId: change.operationId, version: change.version, reason, scheduledOn },
+      );
+      const updatePlan = (plan: FertilizationPlan) => {
+        if (plan.id !== change.planId) return plan;
+        const previous = plan.tasks?.find(task => task.taskId === saved.taskId);
+        const canceledQuantity = Number(((plan.canceledQuantity ?? 0) + (saved.canceledQuantity ?? 0) - (previous?.canceledQuantity ?? 0)).toFixed(6));
+        return {
+          ...plan,
+          tasks: plan.tasks?.map(task => task.taskId === saved.taskId ? saved : task),
+          canceledQuantity,
+          pendingQuantity: pendingFertilizerQuantity({ ...plan, canceledQuantity, pendingQuantity: undefined }),
+        };
+      };
+      setRecords(current => ({ ...current, plans: current.plans.map(updatePlan) }));
+      setDetail(current => current && 'product' in current ? updatePlan(current) : current);
+      setOccurrenceEditor(undefined);
+      notify(change.action === 'reschedule' ? 'Ocurrencia reprogramada.' : 'Saldo pendiente cancelado.');
+      const [records, tasks] = await Promise.allSettled([api.fertilization(farmId), app.refresh(true)]);
+      if (records.status === 'fulfilled') {
+        const updated = records.value.plans.find(plan => plan.id === change.planId);
+        setRecords(records.value);
+        setDetail(current => updated && current && 'product' in current && current.id === updated.id ? updated : current);
+      }
+      if (records.status === 'rejected' || tasks.status === 'rejected') setError('El cambio se guardó. Recarga la vista para actualizar el plan y las tareas.');
+    } finally {
+      setBusy(false);
+    }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!editor || busy) return;
@@ -332,8 +380,9 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
           } else {
             if (!selectedLot || selectedLot.id !== numeric('inventoryLotId')) throw new Error('Selecciona un lote compatible del inventario.');
             if (payload.quantity > selectedLot.balance + 1e-7) throw new Error('La cantidad supera las existencias del lote.');
+            if (applicationInput.coverageGeometry === null) throw new Error('Cierra el perímetro o cancela el dibujo antes de guardar.');
             application = await api.fertilizerAction<FertilizationApplication>(`plans/${plan.id}/applications`, {
-              ...payload, inventoryLotId: selectedLot.id, operationId: applicationInput.operationId,
+              ...payload, inventoryLotId: selectedLot.id, operationId: applicationInput.operationId, coverageGeometry: applicationInput.coverageGeometry,
             });
             await app.refresh(true).catch(() => setError('La aplicación se guardó. Actualiza la finca para consultar la tarea y el evento.'));
           }
@@ -442,7 +491,13 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     if (readyToApply.length === 1) open({ kind: 'application', plan: readyToApply[0] });
     else setChoosingApplication(true);
   };
-  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setDetail(record); };
+  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setOccurrenceEditor(undefined); setDetail(record); };
+  const currentOccurrence = occurrenceEditor && detail && 'product' in detail && detail.id === occurrenceEditor.planId
+    ? detail.tasks?.find(task => task.taskId === occurrenceEditor.taskId) : undefined;
+  const hasRescheduledOccurrences = detail && 'product' in detail && detail.tasks?.some(task =>
+    task.originalOccurrenceOn && task.originalOccurrenceOn !== task.occurrenceOn);
+  const occurrenceHistory = detail && 'product' in detail ? (detail.tasks ?? []).flatMap(task =>
+    (task.history ?? []).map(change => ({ ...change, taskId: task.taskId }))).sort((first, second) => Date.parse(second.changedAt) - Date.parse(first.changedAt)) : [];
 
   return <>
     <section className="fertilization-workspace" aria-label="Proceso de fertilización">
@@ -584,7 +639,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     {choosingApplication && <Modal className="farm-work-modal fertilization-modal" title="Seleccionar plan de aplicación" onClose={() => setChoosingApplication(false)}>
       {readyToApply.length ? <div className="fertilization-plan-picker">
         {readyToApply.map(plan => <button className="button secondary" type="button" key={plan.id} onClick={() => { setChoosingApplication(false); open({ kind: 'application', plan }); }}>
-          <Sprout size={18} /><span><strong>{plan.product}</strong><small>{blockLabel(plan.blockId)} · {number(plan.totalQuantity - plan.appliedQuantity, 6)} {quantityUnit(plan.doseUnit)} pendientes</small></span><ArrowRight size={15} />
+          <Sprout size={18} /><span><strong>{plan.product}</strong><small>{blockLabel(plan.blockId)} · {number(pendingFertilizerQuantity(plan), 6)} {quantityUnit(plan.doseUnit)} pendientes</small></span><ArrowRight size={15} />
         </button>)}
       </div> : <div className="fertilization-plan-picker">
         <p>Los planes aprobados con tarea y cantidad pendiente están disponibles para registrar aplicaciones.</p>
@@ -677,6 +732,9 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
                 onChange={lot => setApplicationInput({ ...applicationInput, lotId: lot?.id })} />}
               {input(`Cantidad aplicada (${quantityUnit(editor.plan.doseUnit)})`, 'quantity', { type: 'number', min: '0.000001', max: Math.min(remaining, selectedLot?.balance ?? Infinity), step: '0.000001' })}
               {input(`Cobertura real (${coverageUnit(editor.plan.doseUnit)})`, 'coverage', { type: 'number', min: '0.000001', max: editor.plan.coverage, step: 'any' })}
+              {!demo && <FertilizationApplicationCoverage block={data.blocks.find(block => block.id === editor.plan.blockId)}
+                value={applicationInput.coverageGeometry} disabled={busy}
+                onChange={coverageGeometry => setApplicationInput(current => ({ ...current, coverageGeometry }))} />}
               {input('Método real', 'method', { value: editor.plan.method, fullWidth: true })}
               <label className="full-span">Observaciones de campo<textarea name="notes" maxLength={4000} /></label>
               <Notice>{demo ? 'Las fotos se adjuntan después de guardar.' : 'Al guardar se descuenta la cantidad del lote. Puedes adjuntar las fotos después.'}</Notice>
@@ -692,13 +750,13 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
           </FormSection>}
           <div className="form-actions">
             <button type="button" className="button secondary" onClick={() => setEditor(undefined)}>Cancelar</button>
-            <button className="button" type="submit" disabled={editor.kind === 'application' && !demo && !selectedLot}>{busy ? 'Guardando…' : editor.kind === 'profile' ? 'Guardar perfil' : editor.kind === 'product' ? 'Guardar producto' : editor.kind === 'review' ? 'Guardar revisión' : 'Guardar'}</button>
+            <button className="button" type="submit" disabled={editor.kind === 'application' && !demo && (!selectedLot || applicationInput.coverageGeometry === null)}>{busy ? 'Guardando…' : editor.kind === 'profile' ? 'Guardar perfil' : editor.kind === 'product' ? 'Guardar producto' : editor.kind === 'review' ? 'Guardar revisión' : 'Guardar'}</button>
             {editor.kind === 'analysis' && <button type="submit" value="sample-photos" className="button secondary">Guardar y adjuntar fotos</button>}
           </div>
         </fieldset>
       </form>
     </Modal>}
-    {detail && !editor && <Modal className="farm-work-modal fertilization-modal" title={'results' in detail ? `Análisis #${detail.id}` : 'product' in detail ? `Plan #${detail.id}` : `Aplicación #${detail.id}`} onClose={() => { if (!photoBusy && !busy) setDetail(undefined); }} wide>
+    {detail && !editor && <Modal className="farm-work-modal fertilization-modal" title={'results' in detail ? `Análisis #${detail.id}` : 'product' in detail ? `Plan #${detail.id}` : `Aplicación #${detail.id}`} onClose={() => { if (!photoBusy && !busy) { setDetail(undefined); setOccurrenceEditor(undefined); } }} wide>
       <div className="fertilization-record-detail">
         {error && <p className="form-error" role="alert">{error}</p>}
         {'results' in detail ? <>
@@ -750,6 +808,8 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
               ['Cobertura prevista', `${detail.coverage} ${coverageUnit(detail.doseUnit)}`],
               ['Cantidad programada', `${detail.totalQuantity} ${quantityUnit(detail.doseUnit)}`],
               ['Cantidad aplicada', `${detail.appliedQuantity} ${quantityUnit(detail.doseUnit)}`],
+              ...(detail.status === 'APPROVED' ? [['Cantidad pendiente', `${number(pendingFertilizerQuantity(detail), 6)} ${quantityUnit(detail.doseUnit)}`] as [string, string]] : []),
+              ...(detail.canceledQuantity ? [['Cantidad cancelada', `${number(detail.canceledQuantity, 6)} ${quantityUnit(detail.doseUnit)}`] as [string, string]] : []),
               ['Plantas estimadas del bloque', number(data.rows.filter(row => row.block.id === detail.blockId).reduce((sum, row) => sum + (row.plantsEstimated ?? 0), 0))],
             ]} />
             <RecordNotes title="Composición">{detail.composition}</RecordNotes>
@@ -764,27 +824,52 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
               <p>Cada tarea tiene el bloque del plan, una fecha y un responsable. Las tareas pendientes pueden repartirse entre integrantes de la finca.</p>
               <div className="table-wrap">
                 <table className="farm-record-table" role="table" aria-label="Tareas de fertilización del plan">
-                  <thead role="rowgroup"><tr role="row"><th scope="col">Tarea y fecha</th><th scope="col">Responsable</th><th scope="col">Estado</th><th scope="col">Aplicado / pendiente</th>{manager && <th scope="col">Asignación</th>}</tr></thead>
+                  <thead role="rowgroup"><tr role="row"><th scope="col">Tarea y fecha</th><th scope="col">Responsable</th><th scope="col">Estado</th><th scope="col">Aplicado / pendiente</th>{manager && <th scope="col">Acciones</th>}</tr></thead>
                   <tbody role="rowgroup">{(detail.tasks?.length ? detail.tasks : detail.taskId ? [{ taskId: detail.taskId, occurrenceOn: detail.scheduledOn }] : []).map(occurrence => {
                     const task = app.tasks.find(item => item.id === String(occurrence.taskId) && item.farmId === farmId);
-                    const applied = applications.filter(item => item.planId === detail.id && (item.taskId === occurrence.taskId || (!item.taskId && detail.taskId === occurrence.taskId))).reduce((sum, item) => sum + item.quantity, 0);
+                    const applied = occurrence.appliedQuantity ?? applications.filter(item => item.planId === detail.id && (item.taskId === occurrence.taskId || (!item.taskId && detail.taskId === occurrence.taskId))).reduce((sum, item) => sum + item.quantity, 0);
+                    const canceled = occurrence.canceledQuantity ?? 0;
+                    const status = occurrence.taskStatus ?? task?.status;
                     const unit = quantityUnit(detail.doseUnit);
                     return <tr role="row" key={occurrence.taskId}>
-                      <td role="cell"><strong>#{occurrence.taskId}</strong><small>{shortDate(occurrence.occurrenceOn)} · {task?.time ?? detail.scheduledTime}</small></td>
+                      <td role="cell"><strong>#{occurrence.taskId}</strong><small><time dateTime={occurrence.occurrenceOn}>{shortDate(occurrence.occurrenceOn)}</time> · {task?.time ?? detail.scheduledTime}</small></td>
                       <td role="cell" data-label="Responsable">{task?.assignee ?? 'Sin acceso al responsable'}</td>
-                      <td role="cell" data-label="Estado">{task ? statusLabels[task.status] : 'Sin detalle disponible'}</td>
-                      <td role="cell" data-label="Aplicado / pendiente">{number(applied, 6)} / {number(remainingForTask(detail, occurrence.taskId), 6)} {unit}</td>
-                      {manager && <td role="cell" data-label="Asignación">{task?.status === 'pending' && members.length > 1 && <form key={task.version} className="farm-record-actions" onSubmit={event => void assignOccurrence(event, detail, task)}>
+                      <td role="cell" data-label="Estado">{canceled > 0 && applied === 0 ? 'Cancelada' : status ? statusLabels[status] : 'Sin detalle disponible'}</td>
+                      <td role="cell" data-label="Aplicado / pendiente">{number(applied, 6)} / {number(remainingForTask(detail, occurrence.taskId), 6)} {unit}
+                        {canceled > 0 && <small>{number(canceled, 6)} {unit} cancelados</small>}
+                      </td>
+                      {manager && <td role="cell" data-label="Acciones">{status === 'pending' && task && members.length > 1 && <form key={task.version} className="farm-record-actions" onSubmit={event => void assignOccurrence(event, detail, task)}>
                         <label>Reasignar tarea #{task.id}<select name="assignee" defaultValue={task.assigneeId}>{members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label>
                         <button className="button secondary small" disabled={busy}>Guardar responsable</button>
-                      </form>}</td>}
+                      </form>}
+                      {!demo && (occurrence.canReschedule || occurrence.canCancelBalance) && <div className="farm-record-actions">
+                        {occurrence.canReschedule && <button type="button" className="text-button" disabled={busy} onClick={() => editOccurrence(detail.id, occurrence, 'reschedule')}>Reprogramar</button>}
+                        {occurrence.canCancelBalance && <button type="button" className="text-button" disabled={busy} onClick={() => editOccurrence(detail.id, occurrence, 'cancel-balance')}>Cancelar saldo pendiente</button>}
+                      </div>}</td>}
                     </tr>;
                   })}</tbody>
                 </table>
               </div>
+              {currentOccurrence && occurrenceEditor && <FertilizationOccurrenceForm key={occurrenceEditor.operationId}
+                action={occurrenceEditor.action} occurrence={currentOccurrence} unit={quantityUnit(detail.doseUnit)} busy={busy}
+                onClose={() => setOccurrenceEditor(undefined)} onSave={(reason, scheduledOn) => saveOccurrence(occurrenceEditor, reason, scheduledOn)} />}
               <button type="button" className="text-button" onClick={() => app.navigate('tasks')}>Ver en Mi trabajo de hoy</button>
             </>}
           </Panel>
+          {occurrenceHistory.length > 0 && <Panel title="Historial de ocurrencias">
+            <ul aria-label="Historial de ocurrencias" className="fertilization-occurrence-history">{occurrenceHistory.map(change => {
+              const unit = quantityUnit(detail.doseUnit);
+              return <li key={`${change.taskId}:${change.operationId}`}>
+                <RecordNotes title={`${change.action === 'RESCHEDULE' ? 'Reprogramación' : 'Cancelación de saldo'} · Tarea #${change.taskId}`}>
+                  {change.reason}
+                  <small>{memberName(change.changedBy)} · <time dateTime={change.changedAt}>{shortDate(change.changedAt, farmBusinessTimeZone)} · {timeLabel(change.changedAt, farmBusinessTimeZone)}</time></small>
+                  {change.action === 'RESCHEDULE' && <small>Fecha anterior {shortDate(change.previousOccurrenceOn)} · Nueva fecha {shortDate(change.occurrenceOn)}</small>}
+                  <small>Aplicado {number(change.appliedQuantity, 6)} {unit} · Saldo anterior {number(change.previousPendingQuantity, 6)} {unit} · Saldo actual {number(change.pendingQuantity, 6)} {unit}
+                    {change.canceledQuantity > 0 && ` · Saldo cancelado ${number(change.canceledQuantity, 6)} ${unit}`}</small>
+                </RecordNotes>
+              </li>;
+            })}</ul>
+          </Panel>}
           <Panel title="Aplicaciones y fotos del plan">
             {applications.filter(item => item.planId === detail.id).length ? <ul>
               {applications.filter(item => item.planId === detail.id).map(item => <li key={item.id}>
@@ -794,12 +879,12 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
           </Panel>
           <Panel title="Programación y seguimiento">
             <RecordDetails entries={[
-              ['Fecha y hora programadas', `${shortDate(detail.scheduledOn)} · ${detail.scheduledTime}`],
+              [hasRescheduledOccurrences ? 'Fecha y hora originales del plan' : 'Fecha y hora programadas', `${shortDate(detail.scheduledOn)} · ${detail.scheduledTime}`],
               ['Responsable', memberName(detail.assigneeId)],
               ['Fecha de seguimiento', shortDate(detail.followUpOn)],
               ['Tarea vinculada', detail.taskId ? `#${detail.taskId}` : 'Sin generar'],
               ...(detail.recurrence && detail.recurrence !== 'NONE'
-                ? [['Frecuencia', `${recurrenceLabels[detail.recurrence]} · ${detail.tasks?.length ?? 0} ocurrencias hasta ${detail.recurrenceUntil ?? '—'}`] as [string, string]] : []),
+                ? [[hasRescheduledOccurrences ? 'Frecuencia original' : 'Frecuencia', `${recurrenceLabels[detail.recurrence]} · ${detail.tasks?.length ?? 0} ocurrencias hasta ${detail.recurrenceUntil ?? '—'}`] as [string, string]] : []),
             ]} />
             {detail.followups.map(followup => <RecordNotes key={followup.id} title={`Revisión del ${shortDate(followup.reviewedAt)} · ${memberName(followup.reviewedBy)}`}>
               {followup.observations}
@@ -826,7 +911,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
           </RecordContext>
           <Panel title="Datos de la aplicación">
             <RecordDetails entries={[
-              ['Operador', memberName(detail.createdBy)], ['Cobertura', `${number(detail.coverage, 6)} ${applicationPlan ? coverageUnit(applicationPlan.doseUnit) : ''}`],
+              ['Operador', memberName(detail.createdBy)], ['Cobertura declarada', `${number(detail.coverage, 6)} ${applicationPlan ? coverageUnit(applicationPlan.doseUnit) : ''}`],
               ['Lote del producto', detail.lot], ['Método', detail.method],
               ['Plan de fertilización', `#${detail.planId}`],
               ...(detail.inventoryMovementId != null ? [['Salida de inventario', `#${detail.inventoryMovementId}`] as [string, string]] : []),
@@ -835,6 +920,10 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
             ]} />
             {detail.notes && <RecordNotes title="Observaciones de campo">{detail.notes}</RecordNotes>}
           </Panel>
+          {detail.coverageGeometry && <Panel title="Zona registrada en esta aplicación">
+            <FertilizationApplicationCoverageMap block={data.blocks.find(block => block.id === applicationPlan?.blockId)}
+              geometry={detail.coverageGeometry} />
+          </Panel>}
           <PhotoGallery target={{ eventId: detail.eventId }} onBusyChange={setPhotoBusy} />
         </>}
       </div>

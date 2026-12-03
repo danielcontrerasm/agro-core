@@ -12,7 +12,15 @@ import static com.yourco.agro.fertilization.FertilizationDtos.*;
 @RequestMapping("/api/v1/fertilization")
 public class FertilizationController {
   private final FertilizationService service;
-  public FertilizationController(FertilizationService service) { this.service=service; }
+  private final FertilizationCoverageService coverage;
+  private final FertilizationOccurrenceService occurrences;
+
+  public FertilizationController(FertilizationService service, FertilizationCoverageService coverage,
+      FertilizationOccurrenceService occurrences) {
+    this.service = service;
+    this.coverage = coverage;
+    this.occurrences = occurrences;
+  }
   @GetMapping public Map<String,Object> list(@RequestParam long farmId) { return service.list(farmId); }
   @GetMapping("/profiles") public java.util.List<Map<String,Object>> profiles(@RequestParam long farmId) { return service.profiles(farmId); }
   @PostMapping("/profiles") @ResponseStatus(HttpStatus.CREATED)
@@ -32,8 +40,22 @@ public class FertilizationController {
   public void assignTask(@PathVariable long id, @PathVariable long taskId, @Valid @RequestBody TaskAssignment request) {
     service.assignTask(id, taskId, request);
   }
+  @PostMapping("/plans/{planId}/occurrences/{taskId}/reschedule")
+  public Occurrence rescheduleOccurrence(@PathVariable long planId, @PathVariable long taskId,
+      @Valid @RequestBody RescheduleOccurrence request) {
+    return occurrences.reschedule(planId, taskId, request);
+  }
+  @PostMapping("/plans/{planId}/occurrences/{taskId}/cancel-balance")
+  public Occurrence cancelOccurrenceBalance(@PathVariable long planId, @PathVariable long taskId,
+      @Valid @RequestBody CancelOccurrenceBalance request) {
+    return occurrences.cancelBalance(planId, taskId, request);
+  }
   @PostMapping("/plans/{id}/applications") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> apply(@PathVariable long id,@Valid @RequestBody Application request) { return service.apply(id,request); }
+  @GetMapping("/plans/{id}/coverage")
+  public PlanCoverage getPlanCoverage(@PathVariable long id, @RequestParam(required = false) Long taskId) {
+    return coverage.getPlanCoverage(id, taskId);
+  }
   @PostMapping("/plans/{id}/followups") @ResponseStatus(HttpStatus.NO_CONTENT)
   public void followup(@PathVariable long id,@Valid @RequestBody Followup request) { service.followup(id,request); }
   @PostMapping(value="/analyses/{id}/report",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @ResponseStatus(HttpStatus.NO_CONTENT)

@@ -1,0 +1,158 @@
+package com.yourco.agro.planting;
+
+import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.tasks.TaskDtos;
+import com.yourco.agro.tasks.TaskService;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalTime;
+import java.util.Set;
+
+import static com.yourco.agro.planting.ResowingDtos.*;
+
+@Service
+public class ResowingService {
+  private final ResowingRepository resowings;
+  private final PlantingExecutionRepository planting;
+  private final FarmAccess access;
+  private final TaskService tasks;
+
+  ResowingService(ResowingRepository resowings, PlantingExecutionRepository planting, FarmAccess access, TaskService tasks) {
+    this.resowings = resowings;
+    this.planting = planting;
+    this.access = access;
+    this.tasks = tasks;
+  }
+
+  @Transactional
+  public Resowing schedule(long checkId, ScheduleRequest request) {
+    var check = requireCheck(checkId);
+    access.requireAgronomic(check.farmId());
+    String cycleStatus = resowings.lockCycleStatus(check.cycleId());
+    var existing = resowings.findByCheck(checkId);
+    if (existing.isPresent()) {
+      var previous = existing.get();
+      if (previous.materialLotId() != request.materialLotId() || previous.plannedPlants() != request.plannedPlants()
+        || previous.responsibleId() != request.responsibleId() || !previous.scheduledOn().equals(request.scheduledOn())) {
+        throw conflict("El control ya tiene una tarea de resiembra con otros datos");
+      }
+      return previous;
+    }
+    requireOpenCycle(cycleStatus);
+    if (check.rowId() == null) {
+      throw bad("El control de mortalidad debe identificar un surco");
+    }
+    if (request.scheduledOn().isBefore(check.checkedOn())) {
+      throw bad("La fecha prevista de resiembra debe ser igual o posterior al control");
+    }
+    if (request.plannedPlants() > check.deadPlants() - check.replacedPlants()) {
+      throw bad("La cantidad prevista supera las plantas muertas pendientes de reposición en el control");
+    }
+    if (!resowings.lockCompatibleMaterialLot(request.materialLotId(), check.farmId(), check.cycleId())) {
+      throw bad("El lote de material debe estar aceptado, pertenecer a la finca y corresponder al cultivo y variedad del ciclo");
+    }
+    var balance = planting.getMaterialBalance(request.materialLotId());
+    if (balance.available().compareTo(BigDecimal.valueOf(request.plannedPlants())) < 0) {
+      throw conflict("El saldo libre del lote es insuficiente para programar la resiembra");
+    }
+    String rowLabel = check.rowCode().length() <= 120 ? check.rowCode() : "#" + check.rowId();
+    var task = tasks.create(new TaskDtos.CreateRequest(check.farmId(), null, check.blockId(), request.responsibleId(),
+      "Resiembra · surco " + rowLabel, TaskDtos.Activity.planting, request.scheduledOn(), LocalTime.of(7, 0),
+      TaskDtos.Priority.Media, "Reponer " + request.plannedPlants() + " plantas en el surco " + rowLabel
+      + " con el lote de material #" + request.materialLotId() + ". Control de mortalidad #" + checkId + "."));
+    long id = resowings.create(checkId, Long.parseLong(task.id()), request, access.userId());
+    return resowings.get(id);
+  }
+
+  @Transactional
+  public Resowing execute(long id, ExecutionRequest request) {
+    var check = requireResowingCheck(id);
+    access.require(check.farmId(), false);
+    String cycleStatus = resowings.lockCycleStatus(check.cycleId());
+    var resowing = resowings.get(id);
+    if (resowing.responsibleId() != access.userId()) {
+      access.requireAgronomic(check.farmId());
+    }
+    if (resowing.executedOn() != null) {
+      if (!resowing.executedOn().equals(request.executedOn()) || !resowing.replantedPlants().equals(request.replantedPlants())) {
+        throw conflict("La resiembra ya se ejecutó con otra fecha o cantidad");
+      }
+      return resowing;
+    }
+    requireOpenCycle(cycleStatus);
+    String taskStatus = resowings.lockTaskStatus(resowing.taskId());
+    if (resowing.status() != Status.SCHEDULED || !Set.of("pending", "progress").contains(taskStatus)) {
+      throw conflict("La tarea de resiembra debe estar pendiente o en progreso");
+    }
+    if (request.executedOn().isBefore(check.checkedOn())) {
+      throw bad("La fecha de ejecución debe ser igual o posterior al control de mortalidad");
+    }
+    if (request.replantedPlants() > resowing.plannedPlants()) {
+      throw bad("Las plantas resembradas no pueden superar la cantidad reservada");
+    }
+    planting.lockMaterialLot(resowing.materialLotId());
+    resowings.recordExecution(resowing, request, access.userId());
+    return resowings.get(id);
+  }
+
+  @Transactional(readOnly = true)
+  public Resowing get(long id) {
+    var check = requireResowingCheck(id);
+    access.require(check.farmId(), false);
+    return resowings.get(id);
+  }
+
+  @Transactional
+  public Resowing verify(long id, VerificationRequest request) {
+    var check = requireResowingCheck(id);
+    access.requireAgronomic(check.farmId());
+    resowings.lockCycleStatus(check.cycleId());
+    var resowing = resowings.get(id);
+    if (resowing.status() == Status.VERIFIED) {
+      if (!resowing.verifiedOn().equals(request.verifiedOn()) || !resowing.establishedPlants().equals(request.establishedPlants())) {
+        throw conflict("La resiembra ya se verificó con otra fecha o cantidad");
+      }
+      return resowing;
+    }
+    if (resowing.status() != Status.EXECUTED) {
+      throw conflict("Registra la ejecución de la resiembra antes de verificar el prendimiento");
+    }
+    if (request.verifiedOn().isBefore(resowing.executedOn())) {
+      throw bad("La fecha de verificación debe ser igual o posterior a la resiembra");
+    }
+    if (request.establishedPlants() > resowing.replantedPlants()) {
+      throw bad("Las plantas que prendieron no pueden superar las plantas resembradas");
+    }
+    resowings.recordVerification(resowing, request, access.userId());
+    return resowings.get(id);
+  }
+
+  private ResowingRepository.MortalityCheck requireCheck(long checkId) {
+    return resowings.findMortalityCheck(checkId)
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Control de mortalidad no encontrado"));
+  }
+
+  private ResowingRepository.MortalityCheck requireResowingCheck(long resowingId) {
+    long checkId = resowings.findCheckId(resowingId)
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Resiembra no encontrada"));
+    return requireCheck(checkId);
+  }
+
+  private void requireOpenCycle(String cycleStatus) {
+    if (Set.of("CLOSED", "CANCELED").contains(cycleStatus)) {
+      throw conflict("El ciclo de siembra está cerrado o cancelado");
+    }
+  }
+
+  private ResponseStatusException bad(String message) {
+    return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+  }
+
+  private ResponseStatusException conflict(String message) {
+    return new ResponseStatusException(HttpStatus.CONFLICT, message);
+  }
+}

@@ -821,17 +821,19 @@ catalog data, permissions, and auditability remain incomplete.
   data. Planting plans store planned area and density. Execution records store
   actual area and plant counts.
 - Site/lote assessment with approval and rejection actions.
-- Planting-material lot registration with accept/reject decisions.
-- Planting-plan creation, approval, task creation, and field execution records.
-- Establishment checks for survival, mortality, and replacement, with dated
-  follow-up notes.
+- Planting-material lot registration and acceptance, reservations on plan approval,
+  and consumption of planted and discarded material by partial field execution.
+- Task creation from approved plans, retryable field executions, and a cycle
+  balance showing approved, executed and remaining hectares and plants.
+- Establishment checks by row, with mortality counts, assigned resowing tasks,
+  reserved and consumed material, and a dated verification of the plants that took root.
 - Phenological stage observations and cycle stage history.
 - Regional annual/perennial planting rules, suggestions, and cycle-window validation.
 
 ### In progress
 
 - Crop and variety catalog lifecycle, including richer agronomic attributes and edit/archive behavior.
-- Automatic cycle-stage progression, replant links, and planned-versus-actual cycle reconciliation.
+- Automatic cycle-stage progression, replant links, and spatial reconciliation of planted subareas.
 - Reusable calendar templates and stronger preparation, planting, and replanting workflows.
 - Agronomist role access and approvals; the current model is still role-wide.
 
@@ -910,19 +912,23 @@ evaluación técnica correspondiente; este módulo no verifica resultados del IC
 | `POST /api/v1/inspections` | Crear inspección como miembro de la finca |
 | `GET /api/v1/inspections` | Historial con filtros `farmId`, `blockId`, `problemCode`, `from`, `to` |
 | `GET /api/v1/inspections/{id}` | Consultar detalle autorizado |
+| `GET /api/v1/inspections/{id}/focus/evolution` | Consultar en orden cronológico las visitas, mediciones, muestras y tratamientos del foco |
 | `PATCH /api/v1/inspections/{id}` | Revisar: `assessmentStatus`, `resolved`, `reviewNotes`, `version` |
 
 Migraciones V6 y V22: catálogo, área afectada e inspecciones. El modo demo usa registros locales
 separados del servidor y permite probar captura, revisión y persistencia.
 
-La capa de salud usa la última inspección por problema y destino (bloque/surco).
-Una evaluación se considera reciente hasta la próxima visita y como máximo por
+La capa de salud usa la última inspección válida de cada foco. La visita de
+origen y sus seguimientos identifican el foco, incluso si dos focos comparten
+problema y surco. Al anular una visita se toma la última válida de ese foco.
+Una evaluación se considera reciente hasta la próxima visita indicada durante
+la inspección y como máximo por
 30 días desde la inspección, con fechas de referencia UTC. Este límite operativo
 no es una frecuencia agronómica recomendada. Rojo significa hallazgos activos;
 verde, muestra reciente sin hallazgos activos; gris, falta de evaluación reciente.
 Las evaluaciones antiguas o resueltas no mantienen el bloque rojo. Un hallazgo
 activo vencido conserva el estado desconocido aunque exista una evaluación
-reciente de otro problema. El resumen no certifica sanidad de todo el bloque.
+reciente de otro foco. El resumen no certifica sanidad de todo el bloque.
 Los eventos antiguos se conservan como historial y no colorean esta capa.
 
 Pruebas aisladas sin PostgreSQL: `./gradlew test --tests com.yourco.agro.InspectionApiTest`.

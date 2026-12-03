@@ -90,11 +90,11 @@ function matches(plan: MonitoringPlanSettings, inspection: Inspection) {
     && plan.problemCode === inspection.problemCode && monitoringDate(new Date(inspection.inspectedAt)) >= plan.startDate;
 }
 
-export function summarizeDemoPlan(plan: MonitoringPlanSettings, records: Inspection[], today = monitoringDate()): MonitoringPlan {
+export function summarizeDemoPlan(plan: MonitoringPlanSettings, records: Inspection[], problemActive: boolean, today = monitoringDate()): MonitoringPlan {
   const latest = records.filter(record => !record.canceledAt && matches(plan, record))
     .sort((first, second) => Date.parse(second.inspectedAt) - Date.parse(first.inspectedAt) || second.id - first.id)[0];
   const lastInspectionDate = latest ? monitoringDate(new Date(latest.inspectedAt)) : null;
-  const nextDueDate = !plan.active ? null
+  const nextDueDate = !plan.active || !problemActive ? null
     : lastInspectionDate ? followingMonitoringWindow(plan, lastInspectionDate) : plan.startDate;
   return { ...plan, lastInspectionId: latest?.id ?? null, lastInspectionDate, nextDueDate, overdue: nextDueDate != null && nextDueDate < today };
 }

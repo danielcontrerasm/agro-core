@@ -1,6 +1,7 @@
 package com.yourco.agro.tasks;
 
 import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
@@ -14,6 +15,12 @@ public class TaskController {
 
   @GetMapping
   public List<TaskDtos.Task> list(@RequestParam(required = false) Long farmId) { return tasks.list(farmId); }
+
+  @GetMapping("/assignees")
+  @Operation(summary = "Listar los identificadores y nombres de posibles responsables en la finca")
+  public List<TaskDtos.Assignee> listAssignees(@RequestParam long farmId) {
+    return tasks.listAssignees(farmId);
+  }
 
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)

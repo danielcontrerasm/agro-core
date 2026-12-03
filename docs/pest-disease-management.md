@@ -8,21 +8,38 @@ El módulo **Plagas y enfermedades** reúne la vigilancia fitosanitaria por bloq
 
 | ID | Requerimiento | Estado y funcionalidad disponible |
 | --- | --- | --- |
-| SAN-01 | Consultar y administrar el catálogo de problemas fitosanitarios. | Implementado. Desde Configuración se crean problemas por código y se gestionan nombre, categoría y estado. El catálogo de la API es compartido entre fincas. La desactivación conserva el historial. |
+| SAN-01 | Consultar y administrar el catálogo de problemas fitosanitarios. | Implementado. Desde Configuración se crean problemas por código y se gestionan nombre, categoría y estado. El catálogo de la API es compartido entre fincas. El filtro del historial y la exportación incluyen los códigos inactivos. |
 | SAN-02 | Registrar una inspección con trazabilidad de la observación. | Implementado. Se guarda el problema sospechado, fecha, responsable, bloque, surco opcional, muestra inspeccionada, plantas afectadas, área, síntomas, severidad, método y próxima visita. |
 | SAN-03 | Validar los conteos y mostrar por separado incidencia, severidad y área. | Implementado. La incidencia se calcula como `afectadas / inspeccionadas × 100`. Se valida la relación de conteos, el área en hectáreas y la coherencia del surco con el bloque. |
-| SAN-04 | Revisar el diagnóstico y registrar el estado del hallazgo. | Implementado. La inspección comienza sospechada. Una persona autorizada puede confirmar, descartar o resolver el hallazgo, con justificación, fecha, autor y control de versión. |
-| SAN-05 | Programar una próxima visita y conservar el vínculo entre inspecciones. | Implementado. El historial señala visitas vencidas. El seguimiento conserva el problema y la ubicación y permite navegar entre inspección original y posteriores. |
+| SAN-04 | Revisar el diagnóstico y registrar el estado del hallazgo. | Implementado. La inspección comienza sospechada. Una persona autorizada puede confirmar, descartar o resolver el hallazgo, con justificación, fecha, autor y control de versión. El detalle conserva los dictámenes sucesivos. |
+| SAN-05 | Programar una próxima visita y conservar el vínculo entre inspecciones. | Implementado. El historial señala visitas vencidas hasta registrar un seguimiento válido. Anular el último seguimiento vuelve a dejar pendiente la visita de origen cuando corresponde. El seguimiento conserva el problema y la ubicación y permite navegar entre inspección original y posteriores. |
 | SAN-06 | Registrar tratamientos y conservar su evidencia. | Implementado. Se registra fecha, descripción, autor, producto y cantidad/unidad opcionales. Se pueden relacionar referencias de imagen, documento o video, y cargar fotos JPEG/PNG con vista previa y descarga autenticada. |
 | SAN-07 | Consultar, filtrar y exportar inspecciones y tratamientos. | Implementado. Hay filtros de bloque, problema y fechas, CSV del historial filtrado y CSV de tratamientos con sus referencias. También están disponibles las observaciones y los tratamientos del historial anterior. |
 | SAN-08 | Anular una inspección con motivo y preservar su trazabilidad. | Implementado. La anulación requiere permiso, motivo y versión vigente. Se conservan el registro, los tratamientos y la evidencia y se bloquea la incorporación de nuevos adjuntos. |
-| SAN-09 | Visualizar el estado sanitario por bloque. | Parcial. El mapa muestra hallazgos activos, ausencia de hallazgos activos o ausencia de evaluación reciente. Falta ubicar el foco exacto y mostrar su evolución territorial. |
-| SAN-11 | Registrar el resultado de laboratorio asociado a una inspección. | Implementado para el registro de referencia de muestra, laboratorio, fechas, resultado, notas y referencia del informe. La cadena de custodia y la carga del documento quedan pendientes. |
+| SAN-09 | Visualizar el estado sanitario por bloque. | El mapa calcula el estado del bloque a partir de la última visita válida de cada foco independiente y muestra su última delimitación fechada. Desde el detalle se consulta su geometría en cada revisión. |
+| SAN-10 | Georreferenciar el foco de un hallazgo. | Implementado en fincas conectadas. Se registra un punto o polígono validado con PostGIS y se conserva su historial a través de las visitas de seguimiento. |
+| SAN-11 | Seguir la custodia de las muestras de un foco y conservar su resultado e informe de laboratorio. | Implementado. Cada muestra tiene una referencia propia, visita de origen, matriz y cadena de entregas, envío y recepción. Los resultados y sus informes PDF se consultan desde las visitas del foco. |
+| SAN-12 | Tramitar la notificación formal de un foco sospechoso. | El detalle del foco conserva la evaluación, la autorización, el registro del envío y el radicado. La visita inicial y los seguimientos comparten el historial del trámite. |
+| SAN-13 | Asignar responsables y enviar recordatorios para las visitas vencidas de un foco. | Cada visita pendiente puede tener una tarea de vigilancia, con responsable, fecha, hora e historial de cambios. Los recordatorios se entregan en la campana del destinatario y enlazan la inspección de origen. |
+| SAN-14 | Comparar la evolución de un foco y las intervenciones realizadas. | Desde cualquier visita se consultan las mediciones, muestras y tratamientos de todo el foco por fecha. La gráfica de severidad distingue los métodos de evaluación. |
 | SAN-15 | Programar el monitoreo periódico y registrar umbrales de revisión. | Implementado. **Monitoreo** permite crear un plan por bloque y problema, editar el calendario y el umbral, pausar y reanudar. Las visitas actualizan el calendario. Las alertas conservan la incidencia, el umbral aplicado, la inspección de origen y la decisión técnica. |
 | SAN-16 | Aprobar, registrar y verificar una intervención. | Implementado. En el detalle de la inspección se registran los estados **Autorizado**, **Pendiente de verificación** y **Verificado**, los responsables y las fechas. Si se autorizó un producto, la ejecución exige su lote. La verificación conserva resultado y observaciones. |
 | SAN-17 | Corregir observaciones históricas con trazabilidad. | Implementado. El historial conserva autor original, ubicación, fecha, adjuntos y referencia anterior. Cada corrección guarda motivo, editor, fecha, versión y valores previos y posteriores. |
 
 [Pantalla de inspecciones](../frontend/src/pages/Inspections.tsx) · [Acciones del detalle](../frontend/src/components/InspectionActions.tsx) · [API y reglas de inspección](../src/main/java/com/yourco/agro/inspections/InspectionService.java) · [Criterios de las guías agronómicas](guias-agronomicas-aplicadas.md#inspecciones-plagas-y-enfermedades)
+
+## Focos georreferenciados y dictámenes
+
+Desde **Inspecciones → Ver detalle → Ubicación del foco**, el personal de la finca puede marcar un punto o dibujar un polígono sobre el plano del bloque. También puede introducir coordenadas WGS84. Cada delimitación conserva el método de captura, la precisión opcional en metros, la visita, el autor y la fecha de registro. En una inspección de surco, el punto debe caer sobre su línea y el polígono debe intersectarla. En ambos casos la geometría completa debe quedar dentro del bloque, incluido su borde.
+
+El foco se identifica por la inspección de origen. Las visitas de seguimiento comparten su historial. El mapa sanitario muestra la delimitación más reciente y el detalle permite seleccionar cualquiera de las versiones anteriores. Las inspecciones antiguas muestran **Sin georreferenciar** hasta registrar una delimitación. El mapa ilustrativo del modo demostración carece de coordenadas de campo.
+
+- `GET /api/v1/inspection-focuses?farmId={farmId}` devuelve la última delimitación de cada foco de la finca.
+- `GET /api/v1/inspections/{id}/focus` devuelve el identificador del foco y sus revisiones en orden descendente.
+- `POST /api/v1/inspections/{id}/focus/revisions` recibe `geometry` en GeoJSON, `captureMethod`, `accuracyMeters` opcional, `version` (cero al comenzar) y `requestId` UUID. El alta devuelve 201 con la URL de la revisión. Un reintento idéntico recupera esa revisión. Una versión desactualizada devuelve 409.
+- `GET /api/v1/inspections/{id}/reviews` devuelve los dictámenes de campo con su versión, estado, justificación, autor y fecha. La migración V40 recupera el último dictamen que estaba guardado en cada inspección. Tras anular se puede seguir consultando el historial de dictámenes y delimitaciones.
+
+[Servicio de focos](../src/main/java/com/yourco/agro/inspections/InspectionFocusService.java) · [Pruebas PostGIS](../src/test/java/com/yourco/agro/InspectionFocusPostgresTest.java) · [Recorrido en navegador](../frontend/tests/inspection-focus.spec.ts)
 
 ## Monitoreo periódico y alertas
 
@@ -36,7 +53,7 @@ La fecha inicial queda pendiente hasta registrar una visita. Después se
 muestra el siguiente intervalo calculado desde el inicio del plan, tomando la
 última inspección no anulada del bloque y problema. También cuentan las
 inspecciones que especifican un surco de ese bloque. Las fechas del plan
-usan UTC. Pausar suspende el vencimiento visible y la emisión de nuevas alertas.
+usan UTC. Pausar suspende el vencimiento visible y la emisión de nuevas alertas. Desactivar el problema suspende su agenda. Al reactivar el problema, recuperan el calendario los planes que estaban activos.
 
 Al guardar una inspección cuya incidencia **iguala o supera** el umbral de
 un plan vigente, se abre una alerta interna con los valores de esa medición.
@@ -89,18 +106,70 @@ su evidencia y su vínculo con el movimiento y el gasto.
 
 ## Resultados de laboratorio
 
-En **Inspecciones → Ver detalle → Resultados de laboratorio** un
-administrador, supervisor o agrónomo registra la referencia de muestra,
-laboratorio, fecha de toma, fecha de resultado y el resultado **Confirmado**,
-**No detectado** o **No concluyente**. Puede añadir notas y una referencia al
-informe. Se conserva el autor y la fecha de registro de cada resultado.
+Desde **Plagas y enfermedades → Inspecciones → Ver detalle → Muestras del foco**, cualquier integrante de la finca puede registrar la toma. Cada muestra lleva una referencia única dentro del foco, matriz (por ejemplo, suelo o raíz), lugar de origen, fecha, hora y responsable. La inspección inicial y sus seguimientos comparten las mismas muestras, incluso antes de delimitar el foco en el mapa.
 
-Los resultados se consultan desde la inspección original. Quedan disponibles
-después de anularla y el sistema deja de aceptar nuevos resultados en esa
-inspección. La evaluación de campo se gestiona desde su propio formulario.
+1. Selecciona la muestra y registra sus entregas. Cada movimiento conserva quién entrega, quién recibe, cuándo ocurrió, desde qué inspección se registró y qué usuario lo anotó. Las fechas deben seguir el orden de la cadena.
+2. Registra el **Envío al laboratorio** y después la **Recepción en laboratorio**. En la recepción puedes anotar incidencias. Este paso cierra la cadena física y habilita el registro del resultado.
+3. En **Resultados de la muestra**, un administrador, supervisor o agrónomo registra el laboratorio, fecha, dictamen y notas. La fecha de resultado puede ir desde el día de recepción hasta el día actual de Colombia. La evaluación de campo conserva su propio historial.
+4. En el resultado, selecciona el informe y pulsa **Adjuntar informe**. Se acepta un PDF de hasta 10 MiB por resultado. El sistema conserva el archivo original, el usuario y la fecha de carga. Si se vuelve a enviar el mismo archivo, se conserva la primera carga. Los integrantes de la finca pueden **Descargar informe** incluso después de anular la inspección.
 
-[API de resultados](../src/main/java/com/yourco/agro/inspections/InspectionLaboratoryController.java) ·
-[Migración V34](../src/main/resources/db/migration/V34__inspection_laboratory_results.sql)
+**Resultados de laboratorio** conserva los registros anteriores de la visita y sus referencias. Para vincular uno, abre esa visita y selecciona una muestra recibida del mismo foco. Aparece **Vincular resultado de esta visita** cuando coinciden la referencia y el día de toma, y la fecha del resultado es igual o posterior al día de recepción. El resultado conserva su identificador, autor, observaciones y PDF. Registrar un vínculo requiere que la visita admita escrituras.
+
+**Contrato de la API**
+
+| Operación | Recurso dentro de `/api/v1/inspections/{id}` |
+| --- | --- |
+| Crear o consultar las muestras del foco de la visita | `POST` o `GET /focus/samples` |
+| Registrar un traspaso, envío o recepción | `POST /focus/samples/{sampleId}/custody-events` |
+| Consultar o registrar resultados de una muestra | `GET` o `POST /focus/samples/{sampleId}/laboratory-results` |
+| Vincular un resultado existente a una muestra recibida | `PUT /laboratory-results/{resultId}/sample` con `sampleId` |
+| Cargar o descargar el informe del resultado | `POST` multipart con campo `file` o `GET /laboratory-results/{resultId}/report`, usando la inspección propietaria del resultado |
+
+Las tomas y movimientos aceptan un UUID de solicitud para reintentos. Cada movimiento usa la versión vigente de la muestra. Ante un conflicto de versión, se puede consultar la cadena antes de volver a registrar la entrega. Las inspecciones anuladas conservan la consulta de las muestras y sus evidencias.
+
+[API de custodia](../src/main/java/com/yourco/agro/inspections/InspectionSampleController.java) · [API de resultados e informes](../src/main/java/com/yourco/agro/inspections/InspectionLaboratoryController.java) · [Migración de custodia](../src/main/resources/db/migration/V42__inspection_sample_custody.sql) · [Migración de informes](../src/main/resources/db/migration/V43__laboratory_sample_and_report.sql)
+
+## Notificación formal de un foco sospechoso
+
+En **Plagas y enfermedades → Inspecciones → Ver detalle → Notificación formal del foco** se consulta el mismo expediente desde la visita inicial y sus seguimientos. El trámite tiene un historial propio y conserva el dictamen de campo.
+
+1. En una visita con sospecha vigente, cualquier integrante puede **Preparar aviso**. Registra el motivo, la autoridad destinataria, el protocolo y su versión. Selecciona las evidencias del foco que respaldan el aviso. El borrador queda asociado a la visita y su ubicación.
+2. Un agrónomo, supervisor o administrador evalúa el borrador y registra su motivo. Puede **Recomendar notificación** o **Descartar aviso**. La evaluación queda disponible para consulta en ambos casos.
+3. Un supervisor o administrador puede **Autorizar aviso** tras la recomendación. Una vez realizado el envío por el canal de la autoridad, usa **Registrar envío** para dejar constancia del canal y de cuándo se envió. La aplicación registra el trámite realizado por la persona responsable.
+4. Si la autoridad entrega el número de radicado al enviar, regístralo en ese paso. Si lo entrega después, el aviso queda **pendiente de radicado** hasta que un supervisor o administrador use **Registrar radicado**. El historial conserva el envío y el acuse.
+
+Cada actuación identifica a la persona que la registró, la visita y la fecha. Para envíos y acuses se distingue cuándo ocurrieron y cuándo se registraron. Un supervisor o administrador puede cancelar un expediente antes del envío indicando el motivo. Una inspección anulada conserva el historial en modo de consulta.
+
+| Operación | Ruta bajo `/api/v1/inspections/{id}/focus/notices` |
+| --- | --- |
+| Consultar los avisos del foco o preparar un borrador | `GET` o `POST` sobre la colección |
+| Consultar las fotos, referencias de evidencia y resultados de laboratorio que se pueden seleccionar | `GET /evidence-options` |
+| Consultar un expediente y su historial | `GET /{noticeId}` |
+| Registrar una actuación con UUID de solicitud y versión vigente | `POST /{noticeId}/events` |
+
+El 30 de noviembre de 2026 pasaron las seis pruebas de integración del expediente dentro de una suite de 97 pruebas de backend. Verificaron el radicado inmediato y posterior, la preservación de evidencias, los permisos por finca y rol y el rechazo de una actuación con versión obsoleta. En Chrome de escritorio y móvil se comprobó el expediente compartido entre visitas y el descarte motivado de un borrador preparado por un trabajador. [Pruebas del expediente y sus permisos](../src/test/java/com/yourco/agro/InspectionNoticePostgresTest.java) · [Recorridos de navegador](../frontend/tests/inspection-notification.spec.ts)
+
+## Responsables y recordatorios de visitas vencidas
+
+En **Plagas y enfermedades → Inspecciones → Ver detalle → Visitas de vigilancia del foco**, el estado se calcula para la visita seleccionada. Vence cuando pasa su fecha programada en Colombia y sigue pendiente. La agenda, la tabla y el contador usan la fecha vigente de la tarea o, si todavía no hay asignación, la próxima visita registrada en la inspección.
+
+- **Asignar visita** permite a un administrador, supervisor o agrónomo elegir un integrante de la finca, fecha y hora. El responsable encuentra la tarea en **Mi trabajo de hoy** y puede abrir la visita desde allí. **Reprogramar visita** permite cambiar la fecha, la hora o el responsable. El historial conserva la programación anterior, el motivo y el autor del cambio.
+- **Enviar recordatorio** entrega un mensaje interno a la persona elegida mientras la visita esté vencida. Puede abrir la visita desde **Ver notificaciones** o marcar el recordatorio como leído. Cada destinatario tiene como máximo un recordatorio pendiente de lectura por visita. Al asignar, reprogramar o atender la visita, se archivan los recordatorios pendientes y se conserva el historial.
+- Al registrar un seguimiento válido, la tarea pasa a **revisión** y queda vinculada a esa inspección. Si se anula el último seguimiento válido, la visita de origen puede volver a quedar pendiente con la misma tarea. Una visita resuelta, descartada, anulada o de un problema inactivo queda fuera de los vencimientos.
+
+Siete pruebas con PostGIS verifican los permisos, los reintentos y la relación entre tarea, visita y seguimiento. El recorrido de navegador usa dos cuentas de la misma finca para comprobar la entrega del recordatorio y el acceso a la tarea reasignada en escritorio y móvil. [API de visitas y recordatorios](../src/main/java/com/yourco/agro/inspections/InspectionVisitWorkController.java) · [Pruebas de permisos y persistencia](../src/test/java/com/yourco/agro/InspectionVisitReminderPostgresTest.java) · [Recorrido de dos usuarios](../frontend/tests/inspection-visit-work.spec.ts)
+
+## Comparación de la evolución del foco
+
+En **Plagas y enfermedades → Inspecciones → Ver detalle → Comparar evolución del foco**, la tabla reúne la visita de origen y sus seguimientos, incluidas las ramas paralelas. Cada fila muestra la fecha de la visita, las plantas afectadas e inspeccionadas, la incidencia, la severidad con su método, el área en hectáreas y las muestras y tratamientos con sus fechas.
+
+El selector de la gráfica permite comparar la incidencia por plantas, el área afectada o la severidad medida con un método concreto. Un área desconocida aparece como **Sin dato** y el cero conserva su valor. Las visitas anuladas se identifican en la tabla y quedan fuera de la gráfica.
+
+Los focos del mismo problema en un mismo bloque o surco mantienen historiales independientes. El estado sanitario del bloque considera la última visita válida de cada foco. En el CSV de inspecciones, **Próxima visita** coincide con la fecha vigente de la agenda después de reprogramar.
+
+`GET /api/v1/inspections/{id}/focus/evolution` devuelve las visitas del foco en orden de fecha e identificador, con las muestras y tratamientos de cada visita. Los integrantes de la finca pueden consultarlas desde la visita de origen o un seguimiento. [API del foco](../src/main/java/com/yourco/agro/inspections/InspectionFocusController.java) · [Pruebas de persistencia](../src/test/java/com/yourco/agro/InspectionFocusPostgresTest.java) · [Recorridos en navegador](../frontend/tests/inspection-evolution.spec.ts)
+
+La verificación del 2 de diciembre de 2026 comprobó en escritorio y móvil que descartar un segundo foco conserva el primero activo en el mapa, que el CSV descarga la fecha reprogramada y que la comparación distingue visitas anuladas, métodos de severidad y áreas sin dato. En una finca de QA se comprobó que cada muestra y tratamiento aparece en la visita donde se registró.
 
 ## Corrección de observaciones históricas
 
@@ -123,6 +192,14 @@ los campos que quieres modificar. Los campos omitidos conservan su valor y
 [Migración V35](../src/main/resources/db/migration/V35__legacy_observation_revisions.sql)
 
 ## Funcionalidades verificadas
+
+En la verificación de georreferenciación del 29 de noviembre de 2026 pasaron las 86 pruebas de backend con H2 y PostGIS desechable, las 13 pruebas de dominio del frontend y 15 casos de sanidad por perfil en Chrome de escritorio y móvil. En fincas conectadas se verificaron el rechazo de coordenadas externas, el punto sobre un surco, la delimitación posterior desde un seguimiento y la recuperación de versiones después de recargar. Una edición simultánea devolvió 409 y conservó el dibujo hasta que el usuario confirmó la nueva versión.
+
+### Custodia de muestras e informes
+
+El 29 de noviembre de 2026 pasaron las 91 pruebas del backend con H2 y PostGIS desechable y las 15 pruebas de dominio del frontend. En Chrome se verificaron por separado dos muestras de un mismo foco, el orden de las entregas y la recepción desde una visita de seguimiento. Los recorridos de laboratorio comprobaron la vinculación de resultados previos, la recuperación del informe tras una carga simultánea y la descarga de los bytes originales después de anular una visita.
+
+[Custodia en PostgreSQL](../src/test/java/com/yourco/agro/InspectionSamplePostgresTest.java) · [Contrato de laboratorio](../src/test/java/com/yourco/agro/InspectionLaboratoryApiTest.java) · [Persistencia de informes](../src/test/java/com/yourco/agro/InspectionLaboratoryPostgresTest.java) · [Custodia entre visitas en Chrome](../frontend/tests/inspection-sample-custody.spec.ts) · [Vinculación de resultados anteriores en Chrome](../frontend/tests/inspection-laboratory-results.spec.ts)
 
 ### Laboratorio y observaciones históricas
 
@@ -163,13 +240,3 @@ los campos que quieres modificar. Los campos omitidos conservan su valor y
 
 La regresión del 26 de noviembre volvió a ejecutar los casos de inspección y
 fotos con ambos perfiles de navegador. [Resultados](test-results.md#regresión-de-sanidad-del-26-de-noviembre-de-2026)
-
-## Funcionalidades pendientes
-
-| ID | Requerimiento pendiente | Criterio de aceptación propuesto |
-| --- | --- | --- |
-| SAN-10 | Georreferenciar el foco de cada hallazgo. | Registrar un punto o polígono dentro de la ubicación seleccionada y mostrar focos fechados junto con su historial de visitas. |
-| SAN-11 | Completar la trazabilidad de la muestra de laboratorio. | Registrar la cadena de custodia y adjuntar el archivo del informe al resultado. |
-| SAN-12 | Escalar sospechas que requieran notificación formal. | Registrar quién evalúa, autoriza y envía el aviso, cuándo lo hace y el número o referencia del trámite recibido. |
-| SAN-13 | Asignar tareas o enviar recordatorios de visitas vencidas. | La agenda muestra el vencimiento. Falta crear la asignación o el recordatorio, indicar responsable y conservar su vínculo con la visita. |
-| SAN-14 | Comparar la evolución de un foco y las intervenciones realizadas. | Mostrar por visita la muestra, incidencia, severidad, área y tratamientos, con fechas y métodos de evaluación visibles. |

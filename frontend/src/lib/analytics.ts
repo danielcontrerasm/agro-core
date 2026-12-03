@@ -92,7 +92,8 @@ export function demoWaterUsageReport(data: IrrigationData, blocks: Block[], from
     data.waterBalances?.filter(balance => balance.sectorId === sector.id && inRange(balance.balanceDate, from, until)).forEach(balance => {
       value.rainfallMm += balance.rainfallMm ?? 0; value.requiredVolumeM3 += balance.requiredVolumeM3 ?? 0; value.balanceAppliedVolumeM3 += balance.appliedVolumeM3 ?? 0; value.deficitMm += balance.deficitMm ?? 0;
     });
-    const readings = data.measurements.filter(reading => reading.sectorId === sector.id && inRange(reading.recordedAt, from, until));
+    const readings = data.measurements.filter(reading =>
+      reading.sectorId === sector.id && !reading.calibrationFailed && inRange(reading.recordedAt, from, until));
     if (readings.length) { value.moistureAverage = readings.reduce((sum, reading) => sum + reading.value, 0) / readings.length; value.moistureReadingCount = readings.length; }
     value.varianceM3 = value.actualVolumeM3 - value.plannedVolumeM3; value.coveragePercent = percent(value.actualVolumeM3, value.plannedVolumeM3); value.balanceCoveragePercent = percent(value.balanceAppliedVolumeM3, value.requiredVolumeM3);
     return value;

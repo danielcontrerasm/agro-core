@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.inventory.InventoryController;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.persistence.JpaSql;
@@ -21,7 +22,6 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.io.IOException;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -69,8 +69,9 @@ class InventoryApiTest {
   @Test
   void computesAvailableAndPhysicalBalancesFromFarmLotsAndEnforcesAccess() throws Exception {
     long productId = createProduct();
-    long expiredLotId = createLot(productId, "old", LocalDate.now(ZoneOffset.UTC).minusDays(1));
-    long availableLotId = createLot(productId, "fresh", LocalDate.now(ZoneOffset.UTC).plusDays(10));
+    LocalDate today = FarmBusinessDate.today();
+    long expiredLotId = createLot(productId, "old", today.minusDays(1));
+    long availableLotId = createLot(productId, "fresh", today.plusDays(10));
     UUID retryId = UUID.randomUUID();
     long entryId = id(write("/movements", 1, movement(10, availableLotId, retryId, "IN", "2.250"))
       .andExpect(status().isCreated()).andExpect(jsonPath("$.balanceAfter").value(2.25)));

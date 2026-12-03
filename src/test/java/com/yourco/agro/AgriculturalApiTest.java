@@ -61,6 +61,14 @@ class AgriculturalApiTest {
       .andExpect(status().isOk()).andExpect(jsonPath("features.length()").value(1))
       .andExpect(jsonPath("features[0].properties.maxSeverity").value(3))
       .andExpect(jsonPath("features[0].geometry.type").value("LineString"));
+    mvc.perform(patch("/api/v1/events/" + observation.get("id").asLong() + "/legacy-observation")
+        .with(authentication(login)).with(csrf()).contentType("application/json")
+        .content("""
+          {"version":0,"reason":"Se retiró la valoración sin escala","severity":null}
+          """)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/map/rows/disease").param("farmId", farm.get("id").asText()).with(authentication(login)))
+      .andExpect(status().isOk()).andExpect(jsonPath("features[0].properties.countObservations").value(1))
+      .andExpect(jsonPath("features[0].properties.maxSeverity").value(org.hamcrest.Matchers.nullValue()));
     create("media", Map.of("eventId", observation.get("id").asLong(), "kind", "IMAGE", "s3Key", "events/test.jpg", "metaJson", "{\"source\":\"frontend\"}"), login);
     mvc.perform(get("/api/v1/media").param("eventId", observation.get("id").asText()).with(authentication(login)))
       .andExpect(status().isOk()).andExpect(jsonPath("$[0].s3Key").value("events/test.jpg"));

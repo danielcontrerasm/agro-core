@@ -141,3 +141,53 @@
   .crop-app-shell .planting-reference-screen .planting-info-cell-icon { display: none !important; }
   .crop-app-shell .planting-reference-screen .planting-date-meta-icon { display: none !important; }
 }
+
+.planting-balance-table {
+  margin: 14px 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.planting-balance-table th, .planting-balance-table td {
+  padding: 7px 4px;
+  border-bottom: 1px solid #dee8df;
+  text-align: right;
+}
+.planting-balance-table th:first-child { text-align: left; }
+.planting-lot-balances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+.planting-lot-balances dt { color: var(--planting-muted); font-size: 13px; }
+.planting-lot-balances dd { margin: 0; font-weight: 650; }
+
+.planting-resowing-history {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #dce8de;
+}
+.planting-resowing-history dl {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  border-left: 2px solid #c8dfd1;
+  padding-left: 10px;
+}
+.planting-resowing-history dt { color: var(--planting-muted); font-size: 13px; }
+.planting-resowing-history dd { margin: 2px 0; font-weight: 650; }
+.planting-record-item:focus-visible { outline: 2px solid #287c50; outline-offset: 3px; }
+
+@media (max-width: 800px) {
+  #main-content .planting-balance-table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+  #main-content .planting-balance-table :is(th, td) {
+    padding: 7px 3px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

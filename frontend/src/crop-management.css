@@ -974,3 +974,7 @@
 @media (max-width: 1040px) {
   .crop-app-shell .planting-summary-grid { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 800px) {
+  .crop-app-shell main .mobile-context.workday-filters { display: flex; }
+}

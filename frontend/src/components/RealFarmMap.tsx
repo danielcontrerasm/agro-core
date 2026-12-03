@@ -211,7 +211,7 @@ function createBaseLayer(mode: BaseLayer) {
 
 const irrigationPointIcon = L.divIcon({ className: 'irrigation-map-point', iconSize: [19, 19], iconAnchor: [9, 9] });
 
-export default function RealFarmMap({ blocks, farm, fields = [], rows = [], layer = 'satellite', comparisonLayer, nutrient = 'Nitrógeno (N)', large = false, selected, onSelect, onSelectField, blockPresentation, fitWholeGeometry = false, infrastructurePoints, legend, toolsOpen = false, onToolsChange, expandSignal, disease, analytics, baseLayer = 'map' }: FarmMapProps) {
+export default function RealFarmMap({ blocks, farm, fields = [], rows = [], layer = 'satellite', comparisonLayer, nutrient = 'Nitrógeno (N)', large = false, selected, onSelect, onSelectField, blockPresentation, areas, fitWholeGeometry = false, infrastructurePoints, legend, toolsOpen = false, onToolsChange, expandSignal, disease, analytics, baseLayer = 'map' }: FarmMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseRef = useRef<L.Layer | null>(null);
@@ -354,8 +354,9 @@ export default function RealFarmMap({ blocks, farm, fields = [], rows = [], laye
     });
 
     if (showRows) visibleDisease?.forEach(feature => {
-      const severity = feature.properties.maxSeverity ?? 0;
-      const line = L.polyline(lineCoordinates(feature.geometry), { color: severity >= 3 ? '#e34f45' : '#e7ae42', opacity: .95, weight: 4.5 });
+      const severity = feature.properties.maxSeverity;
+      const color = severity == null ? '#8897a1' : severity >= 3 ? '#e34f45' : '#e7ae42';
+      const line = L.polyline(lineCoordinates(feature.geometry), { color, opacity: .95, weight: 4.5 });
       line.bindTooltip(`${escapeHtml(feature.properties.rowCode)} · ${feature.properties.countObservations} observaciones`, { sticky: true, className: 'real-map-tooltip' });
       line.addTo(diseaseLayer);
     });
@@ -365,6 +366,24 @@ export default function RealFarmMap({ blocks, farm, fields = [], rows = [], laye
     if (showBlocks) blockLayer.addTo(overlays);
     if (showRows) rowLayer.addTo(overlays);
     if (showRows) diseaseLayer.addTo(overlays);
+    areas?.forEach(({ geometry, color, label, onOpen }) => {
+      const style = { color, fillColor: color, fillOpacity: .55, weight: 2 };
+      const area = L.geoJSON(geometry, { style, pointToLayer: (_, position) => L.circleMarker(position, { ...style, radius: 7 }) });
+      if (onOpen) area.on('click', onOpen);
+      area.bindTooltip(escapeHtml(label), { sticky: true, className: 'real-map-tooltip' }).addTo(overlays);
+      area.eachLayer(layer => {
+        if (!(layer instanceof L.Path)) return;
+        const path = layer.getElement();
+        path?.setAttribute('role', onOpen ? 'button' : 'img');
+        path?.setAttribute('aria-label', label);
+        if (path && onOpen) {
+          path.setAttribute('tabindex', '0');
+          path.addEventListener('keydown', event => {
+            if (event instanceof KeyboardEvent && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); }
+          });
+        }
+      });
+    });
     if (showPlants) {
       const points = plantPoints(visibleRows, selectedPlant);
       if (points.length) overlays.addLayer(new PlantPointsLayer(points));
@@ -376,7 +395,7 @@ export default function RealFarmMap({ blocks, farm, fields = [], rows = [], laye
       }).bindPopup(escapeHtml(point.label)).addTo(overlays);
       marker.getElement()?.setAttribute('aria-label', point.label);
     });
-  }, [analyticsByBlock, blocks, blockFilter, blockPresentation, disease, divisionFilter, farm, fields, infrastructurePoints, layer, nutrient, nutrientRange, onSelect, onSelectField, plantFilter, rowFilter, rows, selected, selectedPlant, showBlocks, showFarmBoundary, showFields, showPlants, showRows, visibleBlocks, visibleDisease, visibleFields, visibleRows]);
+  }, [analyticsByBlock, areas, blocks, blockFilter, blockPresentation, disease, divisionFilter, farm, fields, infrastructurePoints, layer, nutrient, nutrientRange, onSelect, onSelectField, plantFilter, rowFilter, rows, selected, selectedPlant, showBlocks, showFarmBoundary, showFields, showPlants, showRows, visibleBlocks, visibleDisease, visibleFields, visibleRows]);
 
   const resetView = () => {
     const map = mapRef.current;

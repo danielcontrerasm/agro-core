@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -25,20 +25,24 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { readCatalogForFarm, type CropCatalog } from '../lib/catalog';
 import { demoSuggestions, readCalendarsForFarm, type CalendarSuggestion } from '../lib/calendar';
 import {
   plantingKey,
   readPlantingDemo,
+  refreshDemoPlanting,
+  summarizePlanting,
+  matchesCycleMaterial,
   type Cycle,
   type MaterialLot,
   type PlantingData,
+  type PlantingAssignee,
   type PlantingExecution,
   type PlantingPlan,
 } from '../lib/planting';
 import { csvCell, localDate } from '../lib/domain';
-import type { Member } from '../lib/types';
+import PlantingFollowup from '../components/PlantingFollowup';
 import FarmMap from '../components/FarmMap';
 import PhotoGallery from '../components/PhotoGallery';
 import { Badge, Empty, Loading, Modal, Notice } from '../components/ui';
@@ -92,6 +96,16 @@ const dateLabel = (value?: string | null) => {
 const numberLabel = (value: number | undefined, digits = 0) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: digits }).format(Number(value ?? 0));
 const emptyPlanting: PlantingData = { cycles: [], materialLots: [], plans: [], executions: [] };
 
+type ExecutionSubmission = {
+  requestId: string;
+  executedOn: string;
+  areaHa: number;
+  plantsPlanted: number;
+  plantsRejected: number;
+  locationDetails: string | null;
+  operatorNotes: string | null;
+};
+
 type ModalName = 'cycle' | 'assessment' | 'material' | 'materialDecision' | 'plan' | 'planDecision' | 'execution' | 'establishment' | 'stage' | null;
 type DetailTab = 'summary' | 'material' | 'plan' | 'execution' | 'followup' | 'files';
 type DemoUpdate = (current: PlantingData) => PlantingData;
@@ -105,22 +119,38 @@ const tabs: { id: DetailTab; label: string; icon: LucideIcon }[] = [
   { id: 'files', label: 'Archivos', icon: FileText },
 ];
 
+function readLinkedCheck() {
+  const [page, query] = window.location.hash.slice(1).split('?');
+  if (page !== 'planting' || !query) return null;
+  const params = new URLSearchParams(query);
+  const cycleId = Number(params.get('cycle'));
+  const checkId = Number(params.get('check'));
+  return Number.isSafeInteger(cycleId) && cycleId > 0 && Number.isSafeInteger(checkId) && checkId > 0
+    ? { cycleId, checkId } : null;
+}
+
 export default function Planting() {
   const app = useApp();
   const { mode, farmId, data, profile, role, notify } = app;
   const canManage = role !== 'WORKER';
   const [planting, setPlanting] = useState<PlantingData>(() => mode === 'demo' ? readPlantingDemo() : emptyPlanting);
   const [catalog, setCatalog] = useState<CropCatalog[]>(() => mode === 'demo' ? readCatalogForFarm(farmId) : []);
-  const [members, setMembers] = useState<Member[]>([]);
+  const [members, setMembers] = useState<PlantingAssignee[]>([]);
   const [loading, setLoading] = useState(mode === 'live');
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionMenu, setActionMenu] = useState(false);
   const [modal, setModal] = useState<ModalName>(null);
   const [activePlan, setActivePlan] = useState<PlantingPlan | null>(null);
+  const executionRequestId = useRef('');
+  const executionInFlight = useRef(false);
+  const unconfirmedExecutions = useRef(new Map<string, ExecutionSubmission>());
+  const [pendingExecution, setPendingExecution] = useState<ExecutionSubmission | null>(null);
   const [activeMaterial, setActiveMaterial] = useState<MaterialLot | null>(null);
   const [selectedCycleId, setSelectedCycleId] = useState<number | undefined>();
   const [detailTab, setDetailTab] = useState<DetailTab>('summary');
+  const [linkedCheck, setLinkedCheck] = useState(readLinkedCheck);
+  const [focusCheckId, setFocusCheckId] = useState<number | null>(null);
   const [cycleFilter, setCycleFilter] = useState('all');
   const [cycleCropId, setCycleCropId] = useState('');
   const [cycleVarietyId, setCycleVarietyId] = useState('');
@@ -137,36 +167,75 @@ export default function Planting() {
   const selectedBlock = blocks.find(block => block.id === selectedCycle?.blockId);
   const selectedField = selectedBlock?.field;
   const selectedPlans = planting.plans.filter(plan => Number(plan.cycleId) === selectedCycle?.id);
-  const cycleMaterials = planting.materialLots.filter(material => Number(material.cycleId) === selectedCycle?.id);
+  const cycleResowings = (planting.resowings ?? []).filter(record => record.cycleId === selectedCycle?.id);
+  const cyclePlanLotIds = new Set([...selectedPlans, ...cycleResowings].map(record => record.materialLotId));
+  const linkedCycle = linkedCheck && planting.cycles.find(cycle => cycle.id === linkedCheck.cycleId
+    && blocks.some(block => block.id === cycle.blockId)
+    && cycle.establishmentChecks?.some(check => check.id === linkedCheck.checkId));
+  const cycleRows = data.rows.filter(row => row.block.id === selectedCycle?.blockId && (!selectedCycle?.rowId || row.id === selectedCycle.rowId));
+  const cycleMaterials = planting.materialLots.filter(material => material.farmId === farmId &&
+    (material.cycleId === selectedCycle?.id || cyclePlanLotIds.has(material.id)));
+  const eligibleLots = planting.materialLots.filter(material => material.farmId === farmId
+    && material.status === 'ACCEPTED' && (material.cycleId == null || material.cycleId === selectedCycle?.id));
+  const planMaterialOptions = selectedCycle ? eligibleLots.filter(lot => matchesCycleMaterial(lot, selectedCycle)) : [];
+  const resowingMaterialOptions = selectedCycle ? eligibleLots.filter(lot =>
+    matchesCycleMaterial(lot, selectedCycle, { allowUnspecifiedVariety: true })) : [];
   const acceptedMaterials = cycleMaterials.filter(material => material.status === 'ACCEPTED');
   const selectedExecutions = planting.executions.filter(execution => selectedPlans.some(plan => plan.id === Number(execution.planId)));
-  const completion = selectedCycle?.establishmentChecks?.[0];
-  const approvedPlan = selectedPlans.find(plan => plan.status === 'APPROVED') ?? selectedPlans[0];
-  const plannedPlants = selectedPlans.reduce((total, plan) => total + Number(plan.targetPlants || 0), 0);
-  const plantedPlants = selectedExecutions.reduce((total, execution) => total + Number(execution.plantsPlanted || 0), 0);
-  const plannedArea = planting.plans.reduce((total, plan) => total + Number(plan.plannedAreaHa || 0), 0);
+  const summary = selectedCycle?.summary ?? summarizePlanting(selectedPlans, selectedExecutions, selectedCycle?.establishmentChecks);
+  const approvedPlan = selectedPlans.find(plan => plan.status === 'APPROVED');
+  const plannedArea = planting.plans.reduce((total, plan) => plan.status === 'APPROVED' ? total + Number(plan.plannedAreaHa) : total, 0);
+  const activeMaterialLot = planting.materialLots.find(lot => lot.id === activePlan?.materialLotId);
+  const activePlanSummary = activePlan && summarizePlanting([activePlan], selectedExecutions.filter(execution => execution.planId === activePlan.id));
   const totalArea = blocks.reduce((total, block) => total + Number(block.areaHa || 0), 0);
   const progressFlags = [
     selectedCycle?.siteAssessment?.status === 'APPROVED',
     acceptedMaterials.length > 0,
-    Boolean(approvedPlan && approvedPlan.status === 'APPROVED'),
-    selectedExecutions.length > 0,
-    Boolean(completion),
+    Boolean(approvedPlan),
+    selectedExecutions.length > 0 && summary.remainingAreaHa <= 0 && summary.remainingPlants <= 0,
+    selectedCycle?.status === 'CLOSED',
   ];
   const progress = Math.round(progressFlags.filter(Boolean).length / progressFlags.length * 100);
-  const nextStep = !selectedCycle?.siteAssessment
+  const nextStep = selectedCycle?.status === 'CLOSED' ? 'Ciclo cerrado' : !selectedCycle?.siteAssessment
     ? 'Evaluar el lote'
     : selectedCycle.siteAssessment.status !== 'APPROVED'
       ? 'Aprobar la evaluación'
-      : !acceptedMaterials.length
+      : !planMaterialOptions.length
         ? 'Aceptar material vegetal'
         : !selectedPlans.length
           ? 'Crear el plan de siembra'
           : !selectedExecutions.length
             ? 'Generar tarea y ejecutar'
-            : !completion
+            : summary.remainingPlants > 0 && summary.remainingAreaHa > 0 && approvedPlan
+              ? 'Continuar las jornadas de siembra'
+            : !summary.lastCheckOn
               ? 'Registrar seguimiento'
               : 'Mantener el seguimiento';
+
+  useEffect(() => {
+    const onHashChange = () => setLinkedCheck(readLinkedCheck());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (loading || !linkedCheck || !linkedCycle) return;
+    setCycleFilter('all');
+    setSelectedCycleId(linkedCycle.id);
+    setDetailTab('followup');
+    setFocusCheckId(linkedCheck.checkId);
+    setLinkedCheck(null);
+  }, [linkedCheck, linkedCycle, loading]);
+
+  useEffect(() => {
+    if (focusCheckId == null || detailTab !== 'followup') return;
+    const control = document.getElementById('establishment-check-' + focusCheckId);
+    if (control) {
+      control.focus({ preventScroll: true });
+      control.scrollIntoView({ block: 'center' });
+      setFocusCheckId(null);
+    }
+  }, [focusCheckId, detailTab, loading]);
 
   async function reload(isActive = () => true) {
     setLoading(true);
@@ -174,8 +243,8 @@ export default function Planting() {
     try {
       if (mode === 'live') {
         const people = canManage
-          ? api.members(farmId)
-          : Promise.resolve([{ userId: profile.user.id, name: profile.user.name, email: profile.user.email, role }]);
+          ? api.plantingAssignees(farmId)
+          : Promise.resolve([{ userId: profile.user.id, name: profile.user.name }]);
         const [savedPlanting, savedCatalog, savedMembers] = await Promise.all([api.planting(farmId), api.cropCatalog(farmId), people]);
         if (!isActive()) return;
         setPlanting(savedPlanting);
@@ -187,8 +256,8 @@ export default function Planting() {
         setPlanting(saved);
         setCatalog(readCatalogForFarm(farmId));
         setMembers([
-          { userId: profile.user.id, name: profile.user.name, email: profile.user.email, role },
-          { userId: 2, name: 'María González', email: 'maria@agrovision.demo', role: 'WORKER' },
+          { userId: profile.user.id, name: profile.user.name },
+          { userId: 2, name: 'María González' },
         ]);
         setSelectedCycleId(current => saved.cycles.some(cycle => cycle.id === current) ? current : saved.cycles[0]?.id);
       }
@@ -201,6 +270,8 @@ export default function Planting() {
 
   useEffect(() => {
     let active = true;
+    setModal(null);
+    setPendingExecution(null);
     if (mode === 'live') {
       setPlanting(emptyPlanting);
       setCatalog([]);
@@ -254,7 +325,7 @@ export default function Planting() {
   }, [modal, farmId, mode, cycleCropId, cycleVarietyId]);
 
   function applyDemo(update: DemoUpdate) {
-    setPlanting(current => update(current));
+    setPlanting(current => refreshDemoPlanting(update(current)));
   }
 
   async function post(path: string, payload: unknown, demoUpdate: DemoUpdate | undefined, message: string, close = true) {
@@ -549,12 +620,20 @@ export default function Planting() {
     const status = formText(form, 'status');
     const reason = formText(form, 'reason');
     const approve = status === 'APPROVED';
+    if (approve && selectedCycle && ['CLOSED', 'CANCELED'].includes(selectedCycle.status)) {
+      notify('El ciclo está cerrado o cancelado.', true);
+      return;
+    }
+    if (mode === 'demo' && approve && activePlan.targetPlants > (activeMaterialLot?.quantityAvailable ?? 0)) {
+      notify('El saldo disponible del lote es insuficiente para reservar las plantas objetivo.', true);
+      return;
+    }
     await post(
       'plans/' + activePlan.id + '/' + (approve ? 'approve' : 'cancel'),
       { version: activePlan.version, reason },
       current => ({
         ...current,
-        plans: current.plans.map(plan => plan.id === activePlan.id ? { ...plan, status, version: plan.version + 1 } : plan),
+        plans: current.plans.map(plan => plan.id === activePlan.id ? { ...plan, status, quantityReserved: approve ? plan.targetPlants : 0, version: plan.version + 1 } : plan),
         cycles: approve ? current.cycles.map(cycle => cycle.id === activePlan.cycleId && cycle.status === 'DRAFT' ? { ...cycle, status: 'PLANNED', version: cycle.version + 1 } : cycle) : current.cycles,
       }),
       approve ? 'Plan aprobado.' : 'Plan cancelado.',
@@ -589,16 +668,44 @@ export default function Planting() {
     notify('Tarea generada para Mi trabajo de hoy.');
   }
 
+  function executionStorageKey(planId: number) {
+    return `agrovision.planting.pending.${profile.user.id}.${farmId}.${planId}`;
+  }
+
+  function rememberExecution(key: string, submission: ExecutionSubmission | null) {
+    if (submission) unconfirmedExecutions.current.set(key, submission);
+    else unconfirmedExecutions.current.delete(key);
+    try {
+      if (submission) sessionStorage.setItem(key, JSON.stringify(submission));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // The in-memory copy also supports retrying when session storage is unavailable.
+    }
+  }
+
   function openExecution(plan: PlantingPlan) {
+    const key = executionStorageKey(plan.id);
+    let pending = mode === 'live' ? unconfirmedExecutions.current.get(key) ?? null : null;
+    if (mode === 'live' && !pending) {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+        if (stored?.requestId && stored?.executedOn) pending = stored;
+      } catch {
+        pending = null;
+      }
+    }
+    executionRequestId.current = pending?.requestId ?? crypto.randomUUID();
+    setPendingExecution(pending);
     setActivePlan(plan);
     setModal('execution');
   }
 
   async function createExecution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedCycle || !activePlan) return;
+    if (!selectedCycle || !activePlan || !activePlanSummary || executionInFlight.current) return;
     const form = new FormData(event.currentTarget);
-    const payload = {
+    const payload = pendingExecution ?? {
+      requestId: executionRequestId.current,
       executedOn: formText(form, 'executedOn'),
       areaHa: Number(formText(form, 'areaHa')),
       plantsPlanted: Number(formText(form, 'plantsPlanted')),
@@ -610,10 +717,27 @@ export default function Planting() {
       notify('Completa la fecha, el área y el conteo de plantas.', true);
       return;
     }
+    if (!pendingExecution && ['CLOSED', 'CANCELED'].includes(selectedCycle.status)) {
+      notify('El ciclo está cerrado o cancelado.', true);
+      return;
+    }
+    if (mode === 'demo' && (payload.areaHa > activePlanSummary.remainingAreaHa || payload.plantsPlanted > activePlanSummary.remainingPlants)) {
+      notify('La jornada supera el área o las plantas pendientes del plan.', true);
+      return;
+    }
+    if (mode === 'demo' && payload.plantsPlanted + payload.plantsRejected > (activePlan.quantityReserved ?? 0) + (activeMaterialLot?.quantityAvailable ?? 0)) {
+      notify('El material reservado y el disponible del lote son insuficientes para esta jornada.', true);
+      return;
+    }
+    const storageKey = executionStorageKey(activePlan.id);
+    executionInFlight.current = true;
     setBusy(true);
     try {
       if (mode === 'live') {
+        rememberExecution(storageKey, payload);
         await api.plantingAction('plans/' + activePlan.id + '/executions', payload);
+        rememberExecution(storageKey, null);
+        setPendingExecution(null);
         await reload();
       } else {
         const eventId = await app.create('events', {
@@ -626,15 +750,34 @@ export default function Planting() {
         applyDemo(current => ({
           ...current,
           executions: [execution, ...current.executions],
-          cycles: current.cycles.map(cycle => cycle.id === selectedCycle.id ? { ...cycle, status: 'ESTABLISHING', currentStage: 'ESTABLISHMENT', plantedOn: cycle.plantedOn ?? payload.executedOn, version: cycle.version + 1 } : cycle),
+          plans: current.plans.map(plan => plan.id === activePlan.id ? {
+            ...plan, quantityReserved: Math.max(0, (plan.quantityReserved ?? 0) - payload.plantsPlanted - payload.plantsRejected),
+          } : plan),
+          cycles: current.cycles.map(cycle => cycle.id === selectedCycle.id ? {
+            ...cycle,
+            status: ['DRAFT', 'PLANNED'].includes(cycle.status) ? 'ESTABLISHING' : cycle.status,
+            currentStage: cycle.currentStage === 'PLANNED' ? 'ESTABLISHMENT' : cycle.currentStage,
+            plantedOn: cycle.plantedOn && cycle.plantedOn < payload.executedOn ? cycle.plantedOn : payload.executedOn,
+            version: cycle.version + 1,
+          } : cycle),
         }));
         app.setTasks(previous => previous.map(task => task.id === String(activePlan.taskId) && task.status === 'pending' ? { ...task, status: 'progress', version: (task.version ?? 0) + 1 } : task));
       }
       setModal(null);
       notify('Ejecución de siembra registrada.');
     } catch (failure) {
-      notify(failure instanceof Error ? failure.message : 'No se pudo registrar la ejecución.', true);
+      const isUnconfirmed = mode === 'live' && (!(failure instanceof ApiError) || failure.status === 0
+        || failure.status === 401 || failure.status === 408 || failure.status >= 500);
+      if (isUnconfirmed) {
+        setPendingExecution(payload);
+        notify('No se pudo confirmar la jornada. Reintenta con los mismos datos.', true);
+      } else {
+        if (mode === 'live') rememberExecution(storageKey, null);
+        setPendingExecution(null);
+        notify(failure instanceof Error ? failure.message : 'No se pudo registrar la ejecución.', true);
+      }
     } finally {
+      executionInFlight.current = false;
       setBusy(false);
     }
   }
@@ -644,6 +787,7 @@ export default function Planting() {
     if (!selectedCycle) return;
     const form = new FormData(event.currentTarget);
     const payload = {
+      rowId: selectedCycle.rowId ?? (Number(formText(form, 'rowId')) || null),
       checkedOn: formText(form, 'checkedOn'),
       plantsChecked: Number(formText(form, 'plantsChecked')),
       survivingPlants: Number(formText(form, 'survivingPlants')),
@@ -653,13 +797,17 @@ export default function Planting() {
       causes: formText(form, 'causes') || null,
       notes: formText(form, 'notes') || null,
     };
+    if (payload.survivingPlants + payload.deadPlants > payload.plantsChecked) {
+      notify('La suma de plantas vivas y muertas supera el conteo revisado.', true);
+      return;
+    }
     await post(
       'cycles/' + selectedCycle.id + '/establishment-checks',
       payload,
       current => ({
         ...current,
         cycles: current.cycles.map(cycle => cycle.id === selectedCycle.id
-          ? { ...cycle, establishmentChecks: [{ id: nextId(cycle.establishmentChecks ?? []), ...payload, uniformity: payload.uniformity ?? undefined, causes: payload.causes ?? undefined, notes: payload.notes ?? undefined }, ...(cycle.establishmentChecks ?? [])] }
+          ? { ...cycle, establishmentChecks: [{ id: nextId(current.cycles.flatMap(item => item.establishmentChecks ?? [])), ...payload, uniformity: payload.uniformity ?? undefined, causes: payload.causes ?? undefined, notes: payload.notes ?? undefined }, ...(cycle.establishmentChecks ?? [])] }
           : cycle),
       }),
       'Seguimiento de establecimiento registrado.',
@@ -671,23 +819,37 @@ export default function Planting() {
     if (!selectedCycle) return;
     const form = new FormData(event.currentTarget);
     const payload = { stage: formText(form, 'stage'), observedOn: formText(form, 'observedOn'), notes: formText(form, 'notes') || null };
+    const closesBeforeLastExecution = payload.stage === 'CLOSED' && summary.lastExecutionOn != null
+      && payload.observedOn < summary.lastExecutionOn;
+    const isHistorical = closesBeforeLastExecution
+      || (selectedCycle.plantedOn != null && selectedCycle.plantedOn > payload.observedOn)
+      || selectedCycle.stageHistory?.some(stage => (stage.observedOn ?? stage.observed_on ?? '') > payload.observedOn);
     await post(
       'cycles/' + selectedCycle.id + '/stages',
       payload,
       current => ({
         ...current,
-        cycles: current.cycles.map(cycle => cycle.id === selectedCycle.id
-          ? {
-              ...cycle,
-              currentStage: payload.stage,
-              status: payload.stage === 'CLOSED' ? 'CLOSED' : payload.stage === 'PLANNED' ? 'PLANNED' : 'ACTIVE',
-              version: cycle.version + 1,
-              stageHistory: [{ id: nextId(cycle.stageHistory ?? []), stage: payload.stage, observedOn: payload.observedOn, notes: payload.notes ?? undefined }, ...(cycle.stageHistory ?? [])],
-            }
-          : cycle),
+        cycles: current.cycles.map(cycle => {
+          if (cycle.id !== selectedCycle.id) return cycle;
+          const history = cycle.stageHistory ?? [];
+          const stageHistory = [{ id: nextId(history), stage: payload.stage, observedOn: payload.observedOn, notes: payload.notes ?? undefined }, ...history]
+            .sort((a, b) => (b.observedOn ?? b.observed_on ?? '').localeCompare(a.observedOn ?? a.observed_on ?? '') || b.id - a.id);
+          if (isHistorical) return { ...cycle, stageHistory };
+          return {
+            ...cycle, stageHistory, currentStage: payload.stage,
+            status: payload.stage === 'CLOSED' ? 'CLOSED' : payload.stage === 'PLANNED' ? 'PLANNED' : 'ACTIVE',
+            version: cycle.version + 1,
+          };
+        }),
       }),
       'Estado fenológico actualizado.',
     );
+    if (mode === 'demo' && payload.stage === 'CLOSED' && !isHistorical) {
+      const canceledTasks = new Set(cycleResowings.filter(record => record.status === 'SCHEDULED').map(record => String(record.taskId)));
+      app.setTasks(previous => previous.map(task => canceledTasks.has(task.id) ? {
+        ...task, status: 'blocked', resowingStatus: 'CANCELED', version: (task.version ?? 0) + 1,
+      } : task));
+    }
   }
 
   function exportCycles() {
@@ -711,6 +873,9 @@ export default function Planting() {
   if (loading) return <div className="page-stack planting-screen"><Loading /></div>;
   if (loadError) return <div className="page-stack planting-screen"><h1>Siembra y ciclos</h1><p className="form-error" role="alert">{loadError}</p><button className="button secondary" onClick={() => void reload()}><RefreshCw size={16} />Reintentar</button></div>;
 
+  if (linkedCheck && !linkedCycle) return <Empty title="Control no disponible" description="El control de resiembra no está disponible en la finca seleccionada."
+    action={<button className="button secondary" onClick={() => { window.location.hash = 'planting'; setLinkedCheck(null); }}>Ver ciclos de la finca</button>} />;
+
   return <div className="page-stack planting-screen planting-reference-screen">
     <div className="planting-breadcrumb"><span><Home size={15} />Inicio</span><ChevronRight size={13} /><strong>Siembra y ciclos</strong></div>
     <div className="planting-reference-overview">
@@ -728,7 +893,7 @@ export default function Planting() {
       <KpiCard icon={PackageCheck} tone="blue" label="Material vegetal" value={planting.materialLots.filter(material => material.status === 'ACCEPTED').length} note="lotes aceptados" />
       <KpiCard icon={ClipboardList} tone="gold" label="Planes" value={planting.plans.length} note="con planificación" />
       <KpiCard icon={CheckCircle2} tone="purple" label="Ejecuciones" value={planting.executions.length} note="en campo" />
-      <KpiCard icon={Ruler} tone="teal" label="Área planificada" value={numberLabel(plannedArea, 1) + ' ha'} note={'de ' + numberLabel(totalArea, 0) + ' ha'} />
+      <KpiCard icon={Ruler} tone="teal" label="Área aprobada" value={numberLabel(plannedArea, 3) + ' ha'} note={'de ' + numberLabel(totalArea, 0) + ' ha'} />
     </div>
     </div>
 
@@ -760,7 +925,7 @@ export default function Planting() {
             {!selectedCycle.siteAssessment && <button onClick={() => { setModal('assessment'); setActionMenu(false); }}><ClipboardCheck size={14} />Evaluar lote</button>}
             {selectedCycle.siteAssessment?.status === 'DRAFT' && canManage && <><button onClick={() => { void decideAssessment(true); setActionMenu(false); }} disabled={busy}><Check size={14} />Aprobar evaluación</button><button onClick={() => { void decideAssessment(false); setActionMenu(false); }} disabled={busy}>Rechazar evaluación</button></>}
             <button onClick={() => { setModal('material'); setActionMenu(false); }}><PackageCheck size={14} />Registrar material</button>
-            {selectedCycle.siteAssessment?.status === 'APPROVED' && acceptedMaterials.length > 0 && <button onClick={() => { setModal('plan'); setActionMenu(false); }}><ClipboardList size={14} />Nuevo plan</button>}
+            {selectedCycle.siteAssessment?.status === 'APPROVED' && planMaterialOptions.length > 0 && <button onClick={() => { setModal('plan'); setActionMenu(false); }}><ClipboardList size={14} />Nuevo plan</button>}
             {selectedPlans.some(plan => plan.status === 'APPROVED' && !plan.taskId) && canManage && <button onClick={() => { void generateTask(selectedPlans.find(plan => plan.status === 'APPROVED' && !plan.taskId)!); setActionMenu(false); }} disabled={busy}><ListChecks size={14} />Generar tarea</button>}
             {approvedPlan?.taskId && <button onClick={() => { openExecution(approvedPlan); setActionMenu(false); }}><Play size={14} />Registrar ejecución</button>}
             {selectedExecutions.length > 0 && <button onClick={() => { setModal('establishment'); setActionMenu(false); }}><RefreshCw size={14} />Seguimiento</button>}
@@ -800,12 +965,22 @@ export default function Planting() {
               </div>
               <div className="planting-progress-heading"><strong>Progreso</strong><strong>{progress}%</strong></div>
               <div className="planting-progress-track" role="progressbar" aria-label="Progreso del ciclo" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><i style={{ width: progress + '%' }} /></div>
-              <div className="planting-status-metrics">
-                <Metric label="Área planificada" value={numberLabel(selectedPlans.reduce((total, plan) => total + Number(plan.plannedAreaHa || 0), 0), 1) + ' ha'} />
-                <Metric label="Plantas objetivo" value={numberLabel(plannedPlants)} />
-                <Metric label="Plantas establecidas" value={numberLabel(plantedPlants)} />
-                <Metric label="Supervivencia" value={completion && completion.plantsChecked > 0 ? Math.round(completion.survivingPlants / completion.plantsChecked * 100) + '%' : 'Pendiente'} />
-              </div>
+              <table className="planting-balance-table" aria-label="Avance de siembra del ciclo">
+                <thead><tr><th scope="col">Medida</th><th scope="col">Plan aprobado</th><th scope="col">Ejecutado</th><th scope="col">Pendiente</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Área (ha)</th><td>{numberLabel(summary.plannedAreaHa, 6)}</td><td>{numberLabel(summary.executedAreaHa, 6)}</td><td>{numberLabel(summary.remainingAreaHa, 6)}</td></tr>
+                  <tr><th scope="row">Plantas</th><td>{numberLabel(summary.targetPlants)}</td><td>{numberLabel(summary.plantsPlanted)}</td><td>{numberLabel(summary.remainingPlants)}</td></tr>
+                </tbody>
+              </table>
+              <p>Rechazadas en las jornadas: {numberLabel(summary.plantsRejected)}</p>
+              <h4>Último control de establecimiento{summary.lastCheckOn && ' · ' + dateLabel(summary.lastCheckOn)}</h4>
+              {summary.plantsChecked != null && summary.survivingPlants != null
+                ? <div className="planting-status-metrics">
+                    <Metric label="Plantas revisadas" value={numberLabel(summary.plantsChecked)} />
+                    <Metric label="Plantas vivas" value={numberLabel(summary.survivingPlants)} />
+                    <Metric label="Supervivencia" value={summary.plantsChecked ? numberLabel(summary.survivingPlants / summary.plantsChecked * 100, 1) + '%' : '—'} />
+                  </div>
+                : <span>Sin control registrado.</span>}
             </section>
           </div>
           <div className="planting-summary-meta-grid">
@@ -814,19 +989,24 @@ export default function Planting() {
               <div className="planting-key-dates">
                 <DateMeta label="Inicio planificado" value={dateLabel(selectedCycle.plannedPlantingFrom)} />
                 <DateMeta label="Fin planificado" value={dateLabel(selectedCycle.plannedPlantingTo)} />
-                <DateMeta label="Inicio real" value={dateLabel(selectedCycle.plantedOn)} />
+                <DateMeta label="Primera jornada" value={dateLabel(summary.firstExecutionOn)} />
+                <DateMeta label="Última jornada" value={dateLabel(summary.lastExecutionOn)} />
                 <DateMeta label="Cosecha estimada" value={dateLabel(selectedCycle.expectedHarvestOn)} />
               </div>
             </section>
-            <section className="panel planting-summary-meta-card planting-responsible-card"><div className="planting-meta-card-heading"><h3>Responsables</h3></div><div className="planting-responsible-copy"><span className="planting-meta-icon"><Users size={17} /></span><div><strong>{members.find(member => member.userId === approvedPlan?.responsibleId)?.name ?? 'Sin asignar'}</strong><span>{selectedCycle.notes || 'Asigna un responsable para este ciclo.'}</span></div></div>{!approvedPlan && acceptedMaterials.length > 0 && <button className="button secondary small" onClick={() => setModal('plan')}>Asignar</button>}</section>
+            <section className="panel planting-summary-meta-card planting-responsible-card"><div className="planting-meta-card-heading"><h3>Responsables</h3></div><div className="planting-responsible-copy"><span className="planting-meta-icon"><Users size={17} /></span><div><strong>{members.find(member => member.userId === approvedPlan?.responsibleId)?.name ?? (approvedPlan ? 'Responsable #' + approvedPlan.responsibleId : 'Sin asignar')}</strong><span>{selectedCycle.notes || (approvedPlan ? 'Responsable del plan aprobado.' : 'Asigna un responsable para este ciclo.')}</span></div></div>{!approvedPlan && planMaterialOptions.length > 0 && <button className="button secondary small" onClick={() => setModal('plan')}>Asignar</button>}</section>
           </div>
-          <div className="planting-next-step"><span className="planting-next-step-dot" /><div><small>SIGUIENTE PASO</small><strong>{nextStep}</strong></div><button className="text-button" onClick={() => setDetailTab(nextStep.includes('material') ? 'material' : nextStep.includes('plan') ? 'plan' : nextStep.includes('ejecutar') ? 'execution' : 'followup')}>Abrir detalle<ArrowRight size={13} /></button></div>
+          <div className="planting-next-step"><span className="planting-next-step-dot" /><div><small>SIGUIENTE PASO</small><strong>{nextStep}</strong></div><button className="text-button" onClick={() => setDetailTab(nextStep.includes('material') ? 'material' : nextStep.includes('plan') ? 'plan' : (nextStep.includes('ejecutar') || nextStep.includes('jornadas')) ? 'plan' : 'followup')}>Abrir detalle<ArrowRight size={13} /></button></div>
         </div>}
 
         {detailTab === 'material' && <CycleMaterials materials={cycleMaterials} canManage={canManage} onDecide={openMaterialDecision} />}
         {detailTab === 'plan' && <CyclePlans plans={selectedPlans} members={members} canManage={canManage} onDecide={openPlanDecision} onGenerateTask={generateTask} onExecute={openExecution} />}
-        {detailTab === 'execution' && <CycleExecutions executions={selectedExecutions} />}
-        {detailTab === 'followup' && <CycleChecks cycle={selectedCycle} />}
+        {detailTab === 'execution' && <CycleExecutions executions={selectedExecutions} plans={selectedPlans} />}
+        {detailTab === 'followup' && <div className="planting-followup-grid">
+          <PlantingFollowup key={selectedCycle.id} cycle={selectedCycle} rows={cycleRows} resowings={cycleResowings}
+            materials={resowingMaterialOptions} assignees={members} onDemoChange={applyDemo} onSaved={reload} />
+          <CycleStageHistory cycle={selectedCycle} />
+        </div>}
         {detailTab === 'files' && <section className="panel planting-files-panel">
           <h3>Archivos del ciclo</h3>
           {selectedExecutions.length ? selectedExecutions.map(execution => <div key={execution.id}>
@@ -845,13 +1025,31 @@ export default function Planting() {
 
     {modal === 'materialDecision' && activeMaterial && <Modal title="Aceptar o rechazar material" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={decideMaterial}><Notice>{activeMaterial.crop} · {activeMaterial.variety} · Recibido: {numberLabel(activeMaterial.quantityReceived)}</Notice><label>Decisión<select name="status" defaultValue="ACCEPTED"><option value="ACCEPTED">Aceptar lote</option><option value="REJECTED">Rechazar lote</option></select></label><label>Cantidad aceptada<input name="quantityAccepted" type="number" min="0" max={activeMaterial.quantityReceived} step="0.001" defaultValue={activeMaterial.quantityReceived} /></label><label>Cantidad rechazada<input name="quantityRejected" type="number" min="0" max={activeMaterial.quantityReceived} step="0.001" defaultValue={activeMaterial.quantityRejected ?? 0} /></label><label>Motivo y decisión técnica<textarea name="reason" required maxLength={4000} placeholder="Deja trazabilidad de la aceptación o rechazo." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar decisión" /></form></Modal>}
 
-    {modal === 'plan' && selectedCycle && <Modal title="Crear plan de siembra" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createPlan}><Notice>{selectedCycle.siteAssessment?.status === 'APPROVED' ? 'La evaluación técnica está aprobada. El plan quedará en borrador hasta su aprobación.' : 'Aprueba primero la evaluación del lote para poder guardar el plan.'}</Notice><label>Material aceptado<select name="materialLotId" required>{acceptedMaterials.map(material => <option key={material.id} value={material.id}>{material.materialType ? materialTypeLabels[material.materialType] : 'Material'} · {material.supplier} · {numberLabel(material.quantityAccepted ?? 0)} unidades</option>)}</select></label><label>Responsable<select name="responsibleId" required>{members.map(member => <option key={member.userId} value={member.userId}>{member.name} · {member.role === 'AGRONOMIST' ? 'Agrónomo' : member.role === 'SUPERVISOR' ? 'Supervisor' : member.role === 'WORKER' ? 'Trabajador' : 'Administrador'}</option>)}</select></label><label>Área planificada (ha)<input name="plannedAreaHa" type="number" min="0.001" step="0.001" defaultValue={selectedBlock?.areaHa ?? 1} required /></label><label>Sistema de siembra<input name="plantingSystem" required defaultValue="Rectangular configurable" /></label><label>Distancia entre surcos (m)<input name="rowSpacingM" type="number" min="0.001" step="0.001" defaultValue="3" required /></label><label>Distancia entre plantas (m)<input name="plantSpacingM" type="number" min="0.001" step="0.001" defaultValue="0.8" required /></label><label>Densidad objetivo (plantas/ha)<input name="targetDensityHa" type="number" min="0.001" step="0.001" defaultValue="500" required /></label><label>Plantas objetivo<input name="targetPlants" type="number" min="1" step="1" defaultValue={Math.round((selectedBlock?.areaHa ?? 1) * 500)} required /></label><label>Ventana desde<input name="windowFrom" type="date" defaultValue={selectedCycle.plannedPlantingFrom} required /></label><label>Ventana hasta<input name="windowTo" type="date" defaultValue={selectedCycle.plannedPlantingTo} required /></label><label className="full-span">Fundamento técnico<textarea name="technicalBasis" required maxLength={4000} defaultValue="Densidad definida por protocolo del cultivo, material aceptado y área disponible del bloque." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Crear plan" /></form></Modal>}
+    {modal === 'plan' && selectedCycle && <Modal title="Crear plan de siembra" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createPlan}><Notice>{selectedCycle.siteAssessment?.status === 'APPROVED' ? 'La evaluación técnica está aprobada. El plan quedará en borrador hasta su aprobación.' : 'Aprueba primero la evaluación del lote para poder guardar el plan.'}</Notice><label>Material aceptado<select name="materialLotId" required>{planMaterialOptions.map(material => <option key={material.id} value={material.id}>{material.materialType ? materialTypeLabels[material.materialType] : 'Material'} · {material.supplier} · {numberLabel(material.quantityAvailable, 3)} disponibles</option>)}</select></label><label>Responsable<select name="responsibleId" required>{members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label><label>Área planificada (ha)<input name="plannedAreaHa" type="number" min="0.001" step="0.001" defaultValue={selectedBlock?.areaHa ?? 1} required /></label><label>Sistema de siembra<input name="plantingSystem" required defaultValue="Rectangular configurable" /></label><label>Distancia entre surcos (m)<input name="rowSpacingM" type="number" min="0.001" step="0.001" defaultValue="3" required /></label><label>Distancia entre plantas (m)<input name="plantSpacingM" type="number" min="0.001" step="0.001" defaultValue="0.8" required /></label><label>Densidad objetivo (plantas/ha)<input name="targetDensityHa" type="number" min="0.001" step="0.001" defaultValue="500" required /></label><label>Plantas objetivo<input name="targetPlants" type="number" min="1" step="1" defaultValue={Math.round((selectedBlock?.areaHa ?? 1) * 500)} required /></label><label>Ventana desde<input name="windowFrom" type="date" defaultValue={selectedCycle.plannedPlantingFrom} required /></label><label>Ventana hasta<input name="windowTo" type="date" defaultValue={selectedCycle.plannedPlantingTo} required /></label><label className="full-span">Fundamento técnico<textarea name="technicalBasis" required maxLength={4000} defaultValue="Densidad definida por protocolo del cultivo, material aceptado y área disponible del bloque." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Crear plan" /></form></Modal>}
 
-    {modal === 'planDecision' && activePlan && <Modal title="Aprobar plan de siembra" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={decidePlan}><Notice>El plan debe tener evaluación aprobada, material aceptado y un responsable de la finca.</Notice><label>Decisión<select name="status" defaultValue="APPROVED"><option value="APPROVED">Aprobar plan</option><option value="CANCELED">Cancelar plan</option></select></label><label>Motivo y observaciones<textarea name="reason" required maxLength={4000} placeholder="Fundamento de aprobación, ajustes o motivo de cancelación." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar decisión" /></form></Modal>}
+    {modal === 'planDecision' && activePlan && <Modal title="Aprobar plan de siembra" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={decidePlan}><Notice>Al aprobar se reservan {numberLabel(activePlan.targetPlants)} plantas del lote #{activePlan.materialLotId}. Disponible: {numberLabel(activeMaterialLot?.quantityAvailable, 3)}.</Notice><label>Decisión<select name="status" defaultValue="APPROVED"><option value="APPROVED">Aprobar plan</option><option value="CANCELED">Cancelar plan</option></select></label><label>Motivo y observaciones<textarea name="reason" required maxLength={4000} placeholder="Fundamento de aprobación, ajustes o motivo de cancelación." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar decisión" /></form></Modal>}
 
-    {modal === 'execution' && activePlan && selectedCycle && <Modal title="Registrar ejecución de siembra" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createExecution}><Notice>Registra el área ejecutada, los conteos, la ubicación y las novedades del equipo de campo.</Notice><label>Fecha de ejecución<input name="executedOn" type="date" max={localDate()} defaultValue={localDate()} required /></label><label>Área ejecutada (ha)<input name="areaHa" type="number" min="0.001" step="0.001" defaultValue={activePlan.plannedAreaHa} required /></label><label>Plantas establecidas<input name="plantsPlanted" type="number" min="1" step="1" defaultValue={activePlan.targetPlants} required /></label><label>Plantas rechazadas<input name="plantsRejected" type="number" min="0" step="1" defaultValue="0" /></label><label className="full-span">Ubicación, sectores o conteos<textarea name="locationDetails" maxLength={2000} placeholder="Sectores, surcos, puntos de ubicación o referencia de campo." /></label><label className="full-span">Novedades del operador<textarea name="operatorNotes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar ejecución" /></form></Modal>}
+    {modal === 'execution' && activePlan && activePlanSummary && selectedCycle && <Modal title="Registrar ejecución de siembra" onClose={() => { if (!busy) setModal(null); }} wide>
+      <form className="form-grid planting-form" onSubmit={createExecution}>
+        {pendingExecution
+          ? <div className="full-span" role="alert">El servidor aún no ha confirmado esta jornada. Vuelve a guardar los mismos datos para recuperar el comprobante.</div>
+          : <Notice>Plan #{activePlan.id} · Pendiente: {numberLabel(activePlanSummary.remainingAreaHa, 6)} ha y {numberLabel(activePlanSummary.remainingPlants)} plantas.
+              {' '}Lote #{activePlan.materialLotId} · Reservado para este plan: {numberLabel(activePlan.quantityReserved, 3)} · Disponible para uso adicional: {numberLabel(activeMaterialLot?.quantityAvailable, 3)}.
+              {' '}Las plantas sembradas y las rechazadas consumen material del lote.</Notice>}
+        <label>Fecha de ejecución<input name="executedOn" type="date" readOnly={!!pendingExecution} min={activePlan.windowFrom} max={activePlan.windowTo < localDate() ? activePlan.windowTo : localDate()} defaultValue={pendingExecution?.executedOn ?? (activePlan.windowTo < localDate() ? activePlan.windowTo : localDate())} required /></label>
+        <label>Área ejecutada (ha)<input name="areaHa" type="number" readOnly={!!pendingExecution} defaultValue={pendingExecution?.areaHa} min="0.000001" max={activePlanSummary.remainingAreaHa} step="0.000001" required /></label>
+        <label>Plantas sembradas<input name="plantsPlanted" type="number" readOnly={!!pendingExecution} defaultValue={pendingExecution?.plantsPlanted} min="1" max={activePlanSummary.remainingPlants} step="1" required /></label>
+        <label>Plantas rechazadas<input name="plantsRejected" type="number" readOnly={!!pendingExecution} min="0" step="1" defaultValue={pendingExecution?.plantsRejected ?? 0} /></label>
+        <label className="full-span">Ubicación, sectores o conteos<textarea name="locationDetails" readOnly={!!pendingExecution} defaultValue={pendingExecution?.locationDetails ?? ''} maxLength={2000} placeholder="Sectores, surcos o referencia de campo." /></label>
+        <label className="full-span">Novedades del operador<textarea name="operatorNotes" readOnly={!!pendingExecution} defaultValue={pendingExecution?.operatorNotes ?? ''} maxLength={4000} /></label>
+        <FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar ejecución" />
+      </form>
+    </Modal>}
 
-    {modal === 'establishment' && selectedCycle && <Modal title="Seguimiento de establecimiento" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createEstablishment}><Notice>Compara plantas revisadas, supervivencia, muertes y reposición para mantener el estado del ciclo actualizado.</Notice><label>Fecha de seguimiento<input name="checkedOn" type="date" max={localDate()} defaultValue={localDate()} required /></label><label>Plantas revisadas<input name="plantsChecked" type="number" min="1" step="1" required /></label><label>Plantas sobrevivientes<input name="survivingPlants" type="number" min="0" step="1" required /></label><label>Plantas muertas<input name="deadPlants" type="number" min="0" step="1" required /></label><label>Plantas de reposición<input name="replacedPlants" type="number" min="0" step="1" defaultValue="0" /></label><label>Uniformidad<select name="uniformity"><option value="Uniforme">Uniforme</option><option value="Aceptable">Aceptable</option><option value="Irregular">Irregular</option></select></label><label className="full-span">Causas de pérdida o variabilidad<textarea name="causes" maxLength={2000} /></label><label className="full-span">Notas y acciones de reposición<textarea name="notes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar seguimiento" /></form></Modal>}
+    {modal === 'establishment' && selectedCycle && <Modal title="Seguimiento de establecimiento" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createEstablishment}><Notice>Compara plantas revisadas, supervivencia, muertes y reposición para mantener el estado del ciclo actualizado.</Notice><label>Surco del control<select name="rowId" defaultValue={selectedCycle.rowId ?? ''} disabled={selectedCycle.rowId != null}>
+      {selectedCycle.rowId == null && <option value="">Control general del ciclo</option>}
+      {cycleRows.map(row => <option key={row.id} value={row.id}>{row.rowCode}</option>)}
+    </select></label><label>Fecha de seguimiento<input name="checkedOn" type="date" max={localDate()} defaultValue={localDate()} required /></label><label>Plantas revisadas<input name="plantsChecked" type="number" min="1" step="1" required /></label><label>Plantas sobrevivientes<input name="survivingPlants" type="number" min="0" step="1" required /></label><label>Plantas muertas<input name="deadPlants" type="number" min="0" step="1" required /></label><label>Plantas de reposición<input name="replacedPlants" type="number" min="0" step="1" defaultValue="0" /></label><label>Uniformidad<select name="uniformity"><option value="Uniforme">Uniforme</option><option value="Aceptable">Aceptable</option><option value="Irregular">Irregular</option></select></label><label className="full-span">Causas de pérdida o variabilidad<textarea name="causes" maxLength={2000} /></label><label className="full-span">Notas y acciones de reposición<textarea name="notes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar seguimiento" /></form></Modal>}
 
     {modal === 'stage' && selectedCycle && <Modal title="Actualizar estado fenológico" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={observeStage}><Notice>El cambio conserva una historia de etapas con fecha y notas del responsable.</Notice><label>Nueva etapa<select name="stage" defaultValue={selectedCycle.currentStage}>{Object.entries(stageLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Fecha de observación<input name="observedOn" type="date" max={localDate()} defaultValue={localDate()} required /></label><label>Notas de campo<textarea name="notes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Actualizar etapa" /></form></Modal>}
   </div>;
@@ -878,19 +1076,35 @@ function FormActions({ busy, onCancel, label }: { busy: boolean; onCancel: () =>
 }
 
 function CycleMaterials({ materials, canManage, onDecide }: { materials: MaterialLot[]; canManage: boolean; onDecide: (material: MaterialLot) => void }) {
-  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">TRAZABILIDAD</span><h3>Material vegetal</h3><p>Registra el origen, inspección y decisión de cada lote recibido.</p></div><Badge tone="neutral">{materials.length} lotes</Badge></div>{materials.length ? <div className="planting-record-list">{materials.map(material => <article className="planting-record-item" key={material.id}><div className="planting-record-item-top"><strong>{materialTypeLabels[material.materialType] ?? material.materialType} · {material.supplier}</strong><Badge tone={statusTone(material.status)}>{statusLabels[material.status] ?? material.status}</Badge></div><p>{material.crop} · {material.variety} · Recibido: {numberLabel(material.quantityReceived)} · Aceptado: {numberLabel(material.quantityAccepted)}</p><small>Origen: {material.sourceReference || 'Sin referencia'} · Certificación: {material.certificationReference || 'Sin referencia'}</small>{material.healthInspection && <small>Inspección: {material.healthInspection}</small>}{material.decisionReason && <small>Decisión: {material.decisionReason}</small>}{canManage && material.status === 'RECEIVED' && <button className="text-button" onClick={() => onDecide(material)}><ClipboardCheck size={13} />Aceptar o rechazar lote<ArrowRight size={13} /></button>}</article>)}</div> : <Empty title="Sin material vegetal" description="Registra el lote recibido para habilitar el plan de siembra." />}</section>;
+  return <section className="panel planting-tab-section">
+    <div className="planting-tab-section-heading"><div><h3>Material vegetal</h3><p>Origen, inspección y existencias de cada lote recibido.</p></div><Badge tone="neutral">{materials.length} lotes</Badge></div>
+    {materials.length ? <div className="planting-record-list">{materials.map(material =>
+      <article className="planting-record-item" key={material.id}>
+        <div className="planting-record-item-top"><strong>{materialTypeLabels[material.materialType] ?? material.materialType} · {material.supplier}</strong><Badge tone={statusTone(material.status)}>{statusLabels[material.status] ?? material.status}</Badge></div>
+        <p>{material.crop} · {material.variety} · Recibido: {numberLabel(material.quantityReceived, 3)} · Aceptado: {numberLabel(material.quantityAccepted, 3)} · Rechazado en recepción: {numberLabel(material.quantityRejected, 3)}</p>
+        {material.status === 'ACCEPTED' && <dl className="planting-lot-balances">
+          <div><dt>Reservado</dt><dd>{numberLabel(material.quantityReserved, 3)}</dd></div>
+          <div><dt>Consumido</dt><dd>{numberLabel(material.quantityConsumed, 3)}</dd></div>
+          <div><dt>Saldo físico</dt><dd>{numberLabel(material.quantityRemaining, 3)}</dd></div>
+          <div><dt>Disponible</dt><dd>{numberLabel(material.quantityAvailable, 3)}</dd></div>
+        </dl>}
+        <small>Origen: {material.sourceReference || 'Sin referencia'} · Certificación: {material.certificationReference || 'Sin referencia'}</small>
+        {material.healthInspection && <small>Inspección: {material.healthInspection}</small>}
+        {material.decisionReason && <small>Decisión: {material.decisionReason}</small>}
+        {canManage && material.status === 'RECEIVED' && <button className="text-button" onClick={() => onDecide(material)}><ClipboardCheck size={13} />Aceptar o rechazar lote<ArrowRight size={13} /></button>}
+      </article>)}</div> : <Empty title="Sin material vegetal" description="Registra el lote recibido para habilitar el plan de siembra." />}
+  </section>;
 }
 
-function CyclePlans({ plans, members, canManage, onDecide, onGenerateTask, onExecute }: { plans: PlantingPlan[]; members: Member[]; canManage: boolean; onDecide: (plan: PlantingPlan) => void; onGenerateTask: (plan: PlantingPlan) => void; onExecute: (plan: PlantingPlan) => void }) {
-  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">CONTROL TÉCNICO</span><h3>Planes de siembra</h3><p>Área, densidad, responsable y aprobación antes de ejecutar.</p></div><Badge tone="neutral">{plans.length} planes</Badge></div>{plans.length ? <div className="planting-record-list">{plans.map(plan => <article className="planting-record-item" key={plan.id}><div className="planting-record-item-top"><strong>Plan #{plan.id} · {numberLabel(plan.plannedAreaHa, 2)} ha</strong><Badge tone={statusTone(plan.status)}>{statusLabels[plan.status] ?? plan.status}</Badge></div><p>{plan.plantingSystem} · {numberLabel(plan.targetDensityHa)} plantas/ha · Objetivo: {numberLabel(plan.targetPlants)} plantas</p><small>{dateLabel(plan.windowFrom)} — {dateLabel(plan.windowTo)} · Responsable: {members.find(member => member.userId === plan.responsibleId)?.name ?? 'Sin asignar'}</small><small>Material aceptado: lote #{plan.materialLotId} · Base: {plan.technicalBasis || 'Sin fundamento registrado'}</small><div className="planting-record-actions">{canManage && plan.status === 'DRAFT' && <button className="text-button" onClick={() => onDecide(plan)}><ClipboardCheck size={13} />Aprobar o cancelar</button>}{canManage && plan.status === 'APPROVED' && !plan.taskId && <button className="text-button" onClick={() => void onGenerateTask(plan)}><ListChecks size={13} />Generar tarea</button>}{plan.status === 'APPROVED' && plan.taskId && <button className="text-button" onClick={() => onExecute(plan)}><Play size={13} />Registrar ejecución</button>}</div></article>)}</div> : <Empty title="Sin plan de siembra" description="Acepta el material vegetal y crea el plan técnico del ciclo." />}</section>;
+function CyclePlans({ plans, members, canManage, onDecide, onGenerateTask, onExecute }: { plans: PlantingPlan[]; members: PlantingAssignee[]; canManage: boolean; onDecide: (plan: PlantingPlan) => void; onGenerateTask: (plan: PlantingPlan) => void; onExecute: (plan: PlantingPlan) => void }) {
+  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">CONTROL TÉCNICO</span><h3>Planes de siembra</h3><p>Área, densidad, responsable y aprobación antes de ejecutar.</p></div><Badge tone="neutral">{plans.length} planes</Badge></div>{plans.length ? <div className="planting-record-list">{plans.map(plan => <article className="planting-record-item" key={plan.id}><div className="planting-record-item-top"><strong>Plan #{plan.id} · {numberLabel(plan.plannedAreaHa, 6)} ha</strong><Badge tone={statusTone(plan.status)}>{statusLabels[plan.status] ?? plan.status}</Badge></div><p>{plan.plantingSystem} · {numberLabel(plan.targetDensityHa)} plantas/ha · Objetivo: {numberLabel(plan.targetPlants)} plantas</p><small>{dateLabel(plan.windowFrom)} — {dateLabel(plan.windowTo)} · Responsable: {members.find(member => member.userId === plan.responsibleId)?.name ?? 'Responsable #' + plan.responsibleId}</small>{plan.status === 'APPROVED' && <small>Reservado para el plan: {numberLabel(plan.quantityReserved, 3)} · Consumido: {numberLabel(plan.quantityConsumed, 3)}</small>}<small>Material aceptado: lote #{plan.materialLotId} · Base: {plan.technicalBasis || 'Sin fundamento registrado'}</small><div className="planting-record-actions">{canManage && plan.status === 'DRAFT' && <button className="text-button" onClick={() => onDecide(plan)}><ClipboardCheck size={13} />Aprobar o cancelar</button>}{canManage && plan.status === 'APPROVED' && !plan.taskId && <button className="text-button" onClick={() => void onGenerateTask(plan)}><ListChecks size={13} />Generar tarea</button>}{plan.status === 'APPROVED' && plan.taskId && <button className="text-button" onClick={() => onExecute(plan)}><Play size={13} />Registrar ejecución</button>}</div></article>)}</div> : <Empty title="Sin plan de siembra" description="Acepta el material vegetal y crea el plan técnico del ciclo." />}</section>;
 }
 
-function CycleExecutions({ executions }: { executions: PlantingExecution[] }) {
-  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">EJECUCIÓN DE CAMPO</span><h3>Ejecuciones registradas</h3><p>Conteos, ubicación y novedades de cada jornada.</p></div><Badge tone="neutral">{executions.length} registros</Badge></div>{executions.length ? <div className="planting-record-list">{executions.map(execution => <article className="planting-record-item" key={execution.id}><div className="planting-record-item-top"><strong>Jornada del {dateLabel(execution.executedOn)}</strong><Badge tone="green">Registrada</Badge></div><p>{numberLabel(execution.areaHa, 2)} ha · {numberLabel(execution.plantsPlanted)} plantas establecidas · {numberLabel(execution.plantsRejected)} rechazadas</p><small><MapPin size={12} /> {execution.locationDetails || 'Ubicación no detallada'}</small>{execution.operatorNotes && <small>{execution.operatorNotes}</small>}</article>)}</div> : <Empty title="Sin ejecuciones" description="Genera la tarea del plan aprobado y registra el trabajo realizado en campo." />}</section>;
+function CycleExecutions({ executions, plans }: { executions: PlantingExecution[]; plans: PlantingPlan[] }) {
+  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">EJECUCIÓN DE CAMPO</span><h3>Ejecuciones registradas</h3><p>Conteos, ubicación y novedades de cada jornada.</p></div><Badge tone="neutral">{executions.length} registros</Badge></div>{executions.length ? <div className="planting-record-list">{executions.map(execution => <article className="planting-record-item" key={execution.id}><div className="planting-record-item-top"><strong>Jornada del {dateLabel(execution.executedOn)}</strong><Badge tone="green">Registrada</Badge></div><small>Plan #{execution.planId} · Lote vegetal #{plans.find(plan => plan.id === execution.planId)?.materialLotId}</small><p>{numberLabel(execution.areaHa, 6)} ha · {numberLabel(execution.plantsPlanted)} plantas sembradas · {numberLabel(execution.plantsRejected)} rechazadas</p><small><MapPin size={12} /> {execution.locationDetails || 'Ubicación no detallada'}</small>{execution.operatorNotes && <small>{execution.operatorNotes}</small>}</article>)}</div> : <Empty title="Sin ejecuciones" description="Genera la tarea del plan aprobado y registra el trabajo realizado en campo." />}</section>;
 }
 
-function CycleChecks({ cycle }: { cycle: Cycle }) {
-  const checks = cycle.establishmentChecks ?? [];
+function CycleStageHistory({ cycle }: { cycle: Cycle }) {
   const history = cycle.stageHistory ?? [];
-  return <div className="planting-followup-grid"><section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">SUPERVIVENCIA Y REPOSICIÓN</span><h3>Seguimientos</h3><p>Conteos de establecimiento y acciones correctivas.</p></div><Badge tone="neutral">{checks.length} controles</Badge></div>{checks.length ? <div className="planting-record-list">{checks.map(check => <article className="planting-record-item" key={check.id}><div className="planting-record-item-top"><strong>Control del {dateLabel(check.checkedOn)}</strong><Badge tone="green">{check.uniformity || 'Registrado'}</Badge></div><p>Revisadas: {numberLabel(check.plantsChecked)} · Vivas: {numberLabel(check.survivingPlants)} · Muertas: {numberLabel(check.deadPlants)} · Reposición: {numberLabel(check.replacedPlants)}</p><small>{check.causes || 'Sin causas registradas.'}</small>{check.notes && <small>{check.notes}</small>}</article>)}</div> : <Empty title="Sin seguimiento" description="Registra el primer control después de la ejecución de campo." />}</section><section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">HISTORIA FENOLÓGICA</span><h3>Etapas del ciclo</h3><p>Registro de observaciones y cambios de estado.</p></div><Badge tone="neutral">{history.length} eventos</Badge></div>{history.length ? <div className="planting-record-list">{history.map(item => <article className="planting-record-item" key={item.id}><div className="planting-record-item-top"><strong>{stageLabels[item.stage] ?? item.stage}</strong><Badge tone={item.stage === 'CLOSED' ? 'red' : 'blue'}>{dateLabel(item.observedOn || item.observed_on)}</Badge></div>{item.notes && <p>{item.notes}</p>}</article>)}</div> : <Empty title="Sin etapas observadas" description="Actualiza el estado fenológico para construir la historia del ciclo." />}</section></div>;
+  return <section className="panel planting-tab-section"><div className="planting-tab-section-heading"><div><span className="planting-section-eyebrow">HISTORIA FENOLÓGICA</span><h3>Etapas del ciclo</h3><p>Registro de observaciones y cambios de estado.</p></div><Badge tone="neutral">{history.length} eventos</Badge></div>{history.length ? <div className="planting-record-list">{history.map(item => <article className="planting-record-item" key={item.id}><div className="planting-record-item-top"><strong>{stageLabels[item.stage] ?? item.stage}</strong><Badge tone={item.stage === 'CLOSED' ? 'red' : 'blue'}>{dateLabel(item.observedOn || item.observed_on)}</Badge></div>{item.notes && <p>{item.notes}</p>}</article>)}</div> : <Empty title="Sin etapas observadas" description="Actualiza el estado fenológico para construir la historia del ciclo." />}</section>;
 }

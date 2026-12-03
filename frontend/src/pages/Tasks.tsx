@@ -10,20 +10,21 @@ import FarmMap from '../components/FarmMap';
 const activityIcons = { fertilization: Sprout, irrigation: Droplets, scouting: Bug, planting: Leaf, harvest: Wheat };
 
 export default function Tasks() {
-  const { mode, data, farmId, tasks, updateTask, date, setDate, role, profile, search, notify } = useApp();
+  const { mode, data, farmId, tasks, updateTask, date, setDate, role, profile, search, notify, openInspection } = useApp();
   const [filter, setFilter] = useState('all');
   const [assignee, setAssignee] = useState('all');
   const [block, setBlock] = useState(0);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [newTask, setNewTask] = useState(false);
-  const [selected, setSelected] = useState<Task | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const demo = mode === 'demo';
-  useEffect(() => { setSelected(null); setNewTask(false); setAssignee('all'); setBlock(0); setError(''); }, [farmId, mode]);
+  useEffect(() => { setSelectedId(null); setNewTask(false); setAssignee('all'); setBlock(0); setError(''); }, [farmId, mode]);
   const scoped = tasks.filter(task => demo ? data.blocks.some(block => block.id === task.blockId) : task.farmId === farmId);
   const dayTasks = todayTasks(scoped, date, demo && role === 'WORKER' ? profile.user.name : undefined);
+  const selected = scoped.find(task => task.id === selectedId && task.inspectionWorkActive !== false);
   const location = (task: Task) => {
     const block = data.blocks.find(item => item.id === task.blockId);
     return block ? `${block.field.name} · ${block.code}` : data.fields.find(field => field.id === task.fieldId)?.name ?? 'Ubicación no disponible';
@@ -37,13 +38,12 @@ export default function Tasks() {
     if (!selected || busy) return;
     setBusy(true); setError('');
     try {
-      const next = await updateTask(selected, status, notes);
-      setSelected(next);
+      await updateTask(selected, status, notes);
       notify(`Tarea ${statusLabels[status].toLocaleLowerCase('es')}. ${demo ? 'Cambio guardado localmente.' : 'Cambio guardado en tu finca.'}`);
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo actualizar.'); }
     finally { setBusy(false); }
   }
-  const open = (task: Task) => { setSelected(task); setNotes(task.notes ?? ''); setError(''); };
+  const open = (task: Task) => { setSelectedId(task.id); setNotes(task.notes ?? ''); setError(''); };
 
   return <>
     <div className="page-heading"><div><h1>Mi trabajo de hoy<span className="greeting-dot">.</span></h1><p>Consulta tus asignaciones, revisa el avance y registra novedades de las labores.</p></div>{role !== 'WORKER' && <button className="button" onClick={() => setNewTask(true)} disabled={demo ? !data.blocks.length : !data.fields.length && !data.blocks.length}><Plus size={17} />Nueva tarea</button>}</div>
@@ -84,17 +84,24 @@ export default function Tasks() {
       </button>;
     })}</div> : <Panel><Empty title="Todo despejado por aquí" description="No hay tareas con estos filtros. Prueba otra fecha, estado o responsable." action={<button className="button secondary" onClick={() => { setFilter('all'); setAssignee('all'); setBlock(0); }}>Limpiar filtros</button>} /></Panel>}
     {newTask && <TaskForm key={farmId} onClose={() => setNewTask(false)} />}
-    {selected && <Modal title="Detalle de la tarea" onClose={() => { if (!busy) setSelected(null); }}><div className="task-detail">
+    {selected && <Modal title="Detalle de la tarea" onClose={() => { if (!busy) setSelectedId(null); }}><div className="task-detail">
       <div className="task-detail-type"><Badge>{activityLabels[selected.activity]}</Badge><Badge tone="neutral">{statusLabels[selected.status]}</Badge></div><h2>{selected.title}</h2>
       <div className="detail-meta"><span><MapPin size={16} />{location(selected)}</span><span><UserRound size={16} />{selected.assignee}</span><span><CalendarDays size={16} />{selected.date} · {selected.time.slice(0, 5)}</span></div>
       <div className="instructions"><h4>Instrucciones de trabajo</h4><p>{selected.instructions}</p></div>
+      {selected.inspectionId != null && <div className="task-detail-actions">
+        <button type="button" className="button secondary" disabled={busy} onClick={() => openInspection(selected.inspectionId!)}>Abrir visita #{selected.inspectionId}</button>
+        {selected.followupInspectionId != null && <button type="button" className="button secondary" disabled={busy} onClick={() => openInspection(selected.followupInspectionId!)}>Ver seguimiento #{selected.followupInspectionId}</button>}
+      </div>}
       <label className="form-label">Notas y novedades<textarea value={notes} onChange={event => setNotes(event.target.value)} maxLength={4000} disabled={busy || selected.status === 'completed' || (selected.status === 'review' && role === 'WORKER')} rows={3} placeholder="Describe qué realizaste o por qué no pudiste continuar…" /></label>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="task-detail-actions">
-        {['pending', 'blocked'].includes(selected.status) && <button className="button" disabled={busy} onClick={() => update('progress')}><Play size={16} />{selected.status === 'blocked' ? 'Retomar tarea' : 'Iniciar tarea'}</button>}
-        {selected.status === 'progress' && <button className="button" disabled={busy} onClick={() => update('review')}><CheckCircle2 size={17} />Enviar a revisión</button>}
+        {selected.resowingCheckId && <a className="button" href={`#planting?cycle=${selected.resowingCycleId}&check=${selected.resowingCheckId}`}>Abrir resiembra del surco<ArrowRight size={16} /></a>}
+        {['pending', 'blocked'].includes(selected.status) && selected.resowingStatus !== 'CANCELED' && <button className="button" disabled={busy} onClick={() => update('progress')}><Play size={16} />{selected.status === 'blocked' ? 'Retomar tarea' : 'Iniciar tarea'}</button>}
+        {selected.status === 'progress' && !selected.resowingCheckId && (selected.inspectionId == null
+          ? <button className="button" disabled={busy} onClick={() => update('review')}><CheckCircle2 size={17} />Enviar a revisión</button>
+          : <p>Registra el seguimiento desde la visita para pasar la tarea a revisión.</p>)}
         {['pending', 'progress'].includes(selected.status) && <button className="button secondary" disabled={busy} onClick={() => update('blocked')}><AlertTriangle size={16} />Reportar bloqueo</button>}
-        {selected.status === 'review' && role !== 'WORKER' && <><button className="button" disabled={busy} onClick={() => update('completed')}><CheckCircle2 size={17} />Aprobar trabajo</button><button className="button secondary" disabled={busy} onClick={() => update('progress')}>Devolver a ejecución</button></>}
+        {selected.status === 'review' && role !== 'WORKER' && !selected.resowingCheckId && <><button className="button" disabled={busy} onClick={() => update('completed')}><CheckCircle2 size={17} />Aprobar trabajo</button>{selected.inspectionId == null && <button className="button secondary" disabled={busy} onClick={() => update('progress')}>Devolver a ejecución</button>}</>}
         {selected.status === 'completed' && <p className="form-success"><CheckCircle2 size={17} />Trabajo completado y revisado.</p>}
       </div>
       <small className="muted">{demo ? 'Este flujo es una demostración local. No genera eventos reales ni sincroniza evidencias.' : 'Los estados y las notas se guardan en la finca. Completar una tarea no crea un registro de actividad agrícola.'}</small>

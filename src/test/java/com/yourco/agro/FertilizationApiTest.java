@@ -9,7 +9,7 @@ import com.yourco.agro.fertilization.*;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.persistence.JpaSql;
-import com.yourco.agro.tasks.TaskService;
+import com.yourco.agro.tasks.FarmTaskTestConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,7 +32,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(FertilizationController.class)
-@Import({SecurityConfig.class,FarmAccess.class,TaskService.class,FertilizationService.class,InventoryService.class,FinanceService.class,FertilizationApiTest.Database.class})
+@Import({SecurityConfig.class, FarmAccess.class, FarmTaskTestConfiguration.class, FertilizationService.class, FertilizationCoverageService.class,
+  FertilizationCoverageRepository.class, FertilizationOccurrenceService.class, FertilizationOccurrenceRepository.class,
+  InventoryService.class, FinanceService.class, FertilizationApiTest.Database.class})
 class FertilizationApiTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
@@ -55,7 +57,8 @@ class FertilizationApiTest {
         "db/migration/V30__inventory_application_costs.sql",
         "db/migration/V31__fertilization_application_inventory.sql",
         "db/migration/V36_1__inventory_product_names.sql",
-        "db/migration/V36_2__fertilization_inventory_product.sql"
+        "db/migration/V36_2__fertilization_inventory_product.sql",
+        "db/migration/V49__fertilization_occurrence_changes.sql"
       );
     }
   }
@@ -108,6 +111,30 @@ class FertilizationApiTest {
     return new HashMap<>(Map.of("occurredAt","2026-01-12T13:00:00Z","quantity",quantity,"coverage",1000,"method","Manual",
       "inventoryLotId",stockLot,"operationId",UUID.randomUUID(),"notes","Parcial documentada"));
   }
+
+  @Test
+  void rejectsInvalidApplicationPolygonsAndScopesCoverageReads() throws Exception {
+    long planId = approved(true);
+    String applicationPath = "plans/" + planId + "/applications";
+    String coveragePath = "/api/v1/fertilization/plans/" + planId + "/coverage";
+    var request = application(5);
+    var ring = List.of(List.of(-75, 4), List.of(-74, 4), List.of(-74, 5), List.of(-75, 4));
+    request.put("coverageGeometry", Map.of("type", "MultiPolygon", "coordinates", List.of(ring)));
+    postAs(applicationPath, request, 1).andExpect(status().isBadRequest());
+    request.put("coverageGeometry", Map.of("type", "Polygon", "coordinates",
+      List.of(List.of(List.of(181, 4), List.of(-74, 4), List.of(-74, 5), List.of(181, 4)))));
+    postAs(applicationPath, request, 1).andExpect(status().isBadRequest());
+    request.put("coverageGeometry", Map.of("type", "Polygon", "coordinates",
+      List.of(List.of(List.of(-75, 4), List.of(-74, 4), List.of(-74, 5), List.of(-75, 5)))));
+    postAs(applicationPath, request, 1).andExpect(status().isBadRequest());
+
+    mvc.perform(get(coveragePath)).andExpect(status().isUnauthorized());
+    mvc.perform(get(coveragePath).with(authentication(login(999)))).andExpect(status().isForbidden());
+    mvc.perform(get(coveragePath).with(authentication(login(1))).param("taskId", "999"))
+      .andExpect(status().isBadRequest());
+    assertThat(queries.value("SELECT COUNT(*) FROM fertilization_application", Integer.class)).isZero();
+  }
+
   @Test void reassignsOnlyPendingTasksOfTheApprovedPlan() throws Exception {
     long planId = approved(true);
     long taskId = queries.value("SELECT task_id FROM fertilization_plan WHERE id=?", Long.class, planId);

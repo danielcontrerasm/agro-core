@@ -1,8 +1,12 @@
 package com.yourco.agro.irrigation;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.ManualReading;
+import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.MoistureReading;
 import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
@@ -11,7 +15,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.math.*;
-import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import static com.yourco.agro.irrigation.IrrigationDtos.*;
@@ -22,8 +25,13 @@ public class IrrigationService {
   private final FarmAccess access;
   private final TaskService tasks;
   private final ObjectMapper json;
-  public IrrigationService(JpaSql queries, FarmAccess access, TaskService tasks, ObjectMapper json) {
+  private final IrrigationMoistureReadingRepository moistureReadings;
+  private final IrrigationPlanRescheduleRepository reschedules;
+  public IrrigationService(JpaSql queries, FarmAccess access, TaskService tasks, ObjectMapper json,
+                           IrrigationMoistureReadingRepository moistureReadings, IrrigationPlanRescheduleRepository reschedules) {
     this.queries=queries; this.access=access; this.tasks=tasks; this.json=json;
+    this.moistureReadings = moistureReadings;
+    this.reschedules = reschedules;
   }
   private ResponseStatusException bad(String detail) { return new ResponseStatusException(HttpStatus.BAD_REQUEST,detail); }
   private ResponseStatusException conflict(String detail) { return new ResponseStatusException(HttpStatus.CONFLICT,detail); }
@@ -34,7 +42,10 @@ public class IrrigationService {
     try { return json.writeValueAsString(value); } catch (Exception exception) { throw new IllegalStateException(exception); }
   }
   private Map<String,Object> decode(Object value) {
-    try { return json.readValue((String) value,new TypeReference<LinkedHashMap<String,Object>>() {}); }
+    try {
+      return json.readerFor(new TypeReference<LinkedHashMap<String,Object>>() {})
+        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue((String) value);
+    }
     catch (Exception exception) { throw new IllegalStateException(exception); }
   }
   private long number(Map<String,Object> row,String key) { return ((Number) row.get(key)).longValue(); }
@@ -57,27 +68,45 @@ public class IrrigationService {
   private Map<String,Object> presentSector(Map<String,Object> row) {
     var value=present(row); value.put("version",row.get("version")); return value;
   }
+  private Map<String,Object> presentManualMeasurement(ManualReading reading) {
+    var measurement = decode(reading.details());
+    measurement.put("id", reading.id());
+    measurement.put("createdBy", reading.createdBy());
+    measurement.put("createdAt", reading.createdAt());
+    measurement.put("source", "MANUAL");
+    return measurement;
+  }
+  private double maxSensorMoisture(Map<String,Object> config) {
+    return "KPA".equals(config.get("unit")) ? Double.MAX_VALUE : 100;
+  }
+  private Map<String,Object> presentSensorMeasurement(MoistureReading reading, Map<String,Object> config) {
+    var measurement = new LinkedHashMap<String,Object>();
+    measurement.put("id", "sensor-" + reading.sectorId() + "-" + reading.id());
+    measurement.put("sectorId", reading.sectorId());
+    measurement.put("recordedAt", reading.recordedAt().toString());
+    measurement.put("value", reading.moisture());
+    measurement.put("source", "SENSOR");
+    measurement.put("unit", config.get("unit"));
+    measurement.put("depthCm", config.get("depthCm"));
+    measurement.put("instrument", "Sensor #" + config.get("sensorDeviceId"));
+    if (reading.calibrationFailed()) {
+      measurement.put("calibrationFailed", true);
+    }
+    return measurement;
+  }
   private List<Map<String,Object>> measurements(Map<String,Object> sectorRow) {
     long id=number(sectorRow,"id");
     var result=new ArrayList<Map<String,Object>>();
-    for (var row : queries.rows("SELECT * FROM irrigation_measurement WHERE sector_id=? ORDER BY recorded_at DESC,id DESC LIMIT 200",id)) {
-      var value=present(row); value.put("source","MANUAL"); result.add(value);
+    for (var row : moistureReadings.findRecentManual(id, 200)) {
+      result.add(presentManualMeasurement(row));
     }
     if (sectorRow.get("sensor_device_id")!=null) {
       var config=decode(sectorRow.get("details"));
-      for (var row : queries.rows("SELECT r.* FROM sensor_reading r JOIN sensor_device d ON d.id=r.device_id WHERE r.device_id=? AND d.active=TRUE AND r.soil_moisture IS NOT NULL AND r.recorded_at>=? AND r.recorded_at<=CURRENT_TIMESTAMP ORDER BY r.recorded_at DESC,r.id DESC LIMIT 100",sectorRow.get("sensor_device_id"),sectorRow.get("created_at"))) {
-        double moisture=((Number) row.get("soil_moisture")).doubleValue();
-        if (!Double.isFinite(moisture) || moisture<0 || (!"KPA".equals(config.get("unit")) && moisture>100)) continue;
-        var value=new LinkedHashMap<String,Object>(); value.put("id","sensor-"+id+"-"+row.get("id")); value.put("sectorId",id); value.put("recordedAt",instant(row.get("recorded_at")).toString());
-        value.put("value",moisture); value.put("source","SENSOR"); value.put("unit",config.get("unit")); value.put("depthCm",config.get("depthCm")); value.put("instrument","Sensor #"+sectorRow.get("sensor_device_id")); result.add(value);
+      for (var reading : moistureReadings.findRecent(id, maxSensorMoisture(config))) {
+        result.add(presentSensorMeasurement(reading, config));
       }
     }
     result.sort(Comparator.comparing((Map<String,Object> value) -> Instant.parse(value.get("recordedAt").toString())).reversed()); return result;
-  }
-  private Instant instant(Object value) {
-    if (value instanceof OffsetDateTime time) return time.toInstant();
-    if (value instanceof Timestamp time) return time.toInstant();
-    return Instant.parse(value.toString());
   }
   public static String condition(Map<String,Object> config,Map<String,Object> latest,Instant now) {
     if (latest==null) return "NO_DATA";
@@ -87,13 +116,22 @@ public class IrrigationService {
     return value.compareTo(new BigDecimal(config.get("lowerBound").toString()))<0 ? "BELOW_RANGE" : value.compareTo(new BigDecimal(config.get("upperBound").toString()))>0 ? "ABOVE_RANGE" : "IN_RANGE";
   }
   private Map<String,Object> sectorStatus(Map<String,Object> row) {
-    var value=presentSector(row); var readings=measurements(row); var latest=readings.isEmpty()?null:readings.get(0);
-    value.put("latest",latest); value.put("condition",condition(value,latest,Instant.now()));
-    if (row.get("sensor_device_id")!=null) {
-      var sensorLatest=readings.stream().filter(reading -> "SENSOR".equals(reading.get("source"))).findFirst().orElse(null);
-      value.put("sensorCondition",condition(value,sensorLatest,Instant.now()));
+    var config = presentSector(row);
+    long sectorId = number(row, "id");
+    var latest = moistureReadings.findRecentManual(sectorId, 1)
+      .stream().findFirst().map(this::presentManualMeasurement).orElse(null);
+    Instant now = Instant.now();
+    if (row.get("sensor_device_id") != null) {
+      var sensor = moistureReadings.findLatestReliable(sectorId, maxSensorMoisture(config));
+      var sensorMeasurement = sensor.map(reading -> presentSensorMeasurement(reading, config)).orElse(null);
+      config.put("sensorCondition", condition(config, sensorMeasurement, now));
+      if (sensor.isPresent() && (latest == null || sensor.get().recordedAt().isAfter(Instant.parse(latest.get("recordedAt").toString())))) {
+        latest = sensorMeasurement;
+      }
     }
-    return value;
+    config.put("latest", latest);
+    config.put("condition", condition(config, latest, now));
+    return config;
   }
   public List<Map<String,Object>> forBlock(long blockId) {
     access.require(access.blockFarm(blockId),false);
@@ -298,10 +336,8 @@ public class IrrigationService {
   }
   @Transactional public Map<String,Object> addBalance(WaterBalance request) {
     var sector=sector(request.sectorId(),true,false);
-    if (request.deficitMm()==null && request.requiredVolumeM3()!=null && request.appliedVolumeM3()!=null) {
-      request=new WaterBalance(request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),request.requiredVolumeM3().subtract(request.appliedVolumeM3()),request.notes());
-    }
-    long id=queries.insert("INSERT INTO irrigation_water_balance(sector_id,balance_date,rainfall_mm,et0_mm,crop_coefficient,root_depth_cm,available_water_mm,required_volume_m3,applied_volume_m3,deficit_mm,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),request.deficitMm(),request.notes(),access.userId());
+    BigDecimal deficitMm = resolveDeficitMm(sector, request.deficitMm(), request.requiredVolumeM3(), request.appliedVolumeM3());
+    long id=queries.insert("INSERT INTO irrigation_water_balance(sector_id,balance_date,rainfall_mm,et0_mm,crop_coefficient,root_depth_cm,available_water_mm,required_volume_m3,applied_volume_m3,deficit_mm,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes(),access.userId());
     return row("irrigation_water_balance",id);
   }
   @Transactional public Map<String,Object> updateBalance(long id,WaterBalanceUpdate request) {
@@ -310,12 +346,25 @@ public class IrrigationService {
     if (access.blockFarm(number(currentSector,"block_id"))!=access.blockFarm(number(targetSector,"block_id"))) throw bad("El sector no pertenece a la finca");
     if (queries.value("SELECT COUNT(*) FROM irrigation_water_balance WHERE sector_id=? AND balance_date=? AND id<>?",Integer.class,request.sectorId(),request.balanceDate(),id)>0) throw conflict("Ya existe un balance para ese sector y fecha");
     requireVersion(current,request.version(),"El balance hídrico cambió; actualiza la vista");
-    var deficit=request.deficitMm();
-    if (deficit==null && request.requiredVolumeM3()!=null && request.appliedVolumeM3()!=null) deficit=request.requiredVolumeM3().subtract(request.appliedVolumeM3());
+    BigDecimal deficitMm = resolveDeficitMm(targetSector, request.deficitMm(), request.requiredVolumeM3(), request.appliedVolumeM3());
     int changed=queries.execute("UPDATE irrigation_water_balance SET sector_id=?,balance_date=?,rainfall_mm=?,et0_mm=?,crop_coefficient=?,root_depth_cm=?,available_water_mm=?,required_volume_m3=?,applied_volume_m3=?,deficit_mm=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficit,request.notes(),id,request.version());
+      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes(),id,request.version());
     if (changed==0) throw conflict("El balance hídrico cambió; actualiza la vista");
     return row("irrigation_water_balance",id);
+  }
+  private BigDecimal resolveDeficitMm(Map<String,Object> sector, BigDecimal deficitMm,
+                                      BigDecimal requiredVolumeM3, BigDecimal appliedVolumeM3) {
+    if (deficitMm != null || requiredVolumeM3 == null || appliedVolumeM3 == null) {
+      return deficitMm;
+    }
+    BigDecimal areaHa = decimal(decode(sector.get("details")).get("areaHa"));
+    // One millimetre spread over a hectare equals ten cubic metres.
+    BigDecimal volumePerMm = areaHa.multiply(BigDecimal.TEN);
+    BigDecimal calculatedMm = requiredVolumeM3.subtract(appliedVolumeM3).divide(volumePerMm, 3, RoundingMode.HALF_UP);
+    if (calculatedMm.precision() > 12) {
+      throw bad("El déficit calculado supera la capacidad del balance; revisa los volúmenes y el área del sector");
+    }
+    return calculatedMm;
   }
   @Transactional public Map<String,Object> addMaintenance(Maintenance request) {
     if ((request.sectorId()==null)==(request.infrastructureId()==null)) throw bad("Selecciona un sector o una infraestructura");
@@ -413,6 +462,41 @@ public class IrrigationService {
     if (number(row,"version")!=request.version() || !"SCHEDULED".equals(row.get("status"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"La programación cambió");
     if (row.get("task_id")!=null) throw bad("Con una tarea generada, bloquéala y documenta la novedad sin borrar la programación");
     queries.execute("UPDATE irrigation_plan SET status='CANCELED',version=version+1,canceled_by=?,cancel_reason=?,canceled_at=CURRENT_TIMESTAMP WHERE id=?",access.userId(),request.reason(),id); return presentPlan(plan(id,true,false));
+  }
+
+  @Transactional
+  public PlanReschedule reschedulePlan(long planId, ReschedulePlan request) {
+    var current = plan(planId, true, true);
+    requireVersion(current, request.version(), "El turno cambió. Actualiza la programación.");
+    if (!"SCHEDULED".equals(current.get("status")) || reschedules.hasExecution(planId)) {
+      throw conflict("Solo se puede reprogramar un turno vigente sin ejecuciones.");
+    }
+    var details = decode(current.get("details"));
+    LocalDate previousDate = localDate(details.get("scheduledOn"));
+    LocalTime previousTime = localTime(details.get("scheduledTime"));
+    var newTurn = LocalDateTime.of(request.scheduledOn(), request.scheduledTime());
+    if (newTurn.getYear() > 9999 || !newTurn.isAfter(FarmBusinessDate.now())) {
+      throw bad("Selecciona una fecha y hora futuras en la hora de Colombia.");
+    }
+    if (previousDate.equals(request.scheduledOn()) && previousTime.equals(request.scheduledTime())) {
+      throw bad("La nueva fecha u hora debe diferir de la programación vigente.");
+    }
+    if (request.scheduledTime().getNano() % 1000 != 0) {
+      throw bad("La hora admite hasta seis decimales de segundo.");
+    }
+    if (current.get("task_id") != null && !reschedules.rescheduleOpenTask(number(current, "task_id"), request)) {
+      throw conflict("La tarea debe estar pendiente, en progreso o bloqueada para reprogramar el turno.");
+    }
+    details.put("scheduledOn", request.scheduledOn());
+    details.put("scheduledTime", request.scheduledTime());
+    reschedules.updatePlan(planId, encode(details));
+    return reschedules.recordChange(planId, previousDate, previousTime, request, access.userId());
+  }
+
+  @Transactional(readOnly = true)
+  public List<PlanReschedule> listPlanReschedules(long planId) {
+    plan(planId, false, false);
+    return reschedules.listChanges(planId);
   }
   public static BigDecimal duration(Execution request) {
     return BigDecimal.valueOf(Duration.between(request.startedAt(),request.endedAt()).toMillis()).divide(BigDecimal.valueOf(60000),6,RoundingMode.HALF_UP).subtract(request.interruptionMinutes());

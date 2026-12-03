@@ -47,6 +47,11 @@ public class InspectionController {
   @GetMapping("/inspections/{id}")
   public InspectionDtos.Inspection get(@PathVariable Long id) { return service.get(id); }
 
+  @GetMapping("/inspections/{id}/reviews")
+  public List<InspectionDtos.Review> reviews(@PathVariable Long id) {
+    return service.findReviewHistory(id);
+  }
+
   @PatchMapping("/inspections/{id}")
   public InspectionDtos.Inspection review(@PathVariable Long id, @Valid @RequestBody InspectionDtos.ReviewRequest request) { return service.review(id, request); }
 

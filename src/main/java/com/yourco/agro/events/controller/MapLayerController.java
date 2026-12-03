@@ -36,7 +36,7 @@ public class MapLayerController {
     for (Object[] r : agg) {
       Long rowId = (Long) r[0];
       if (!farms.contains(access.rowFarm(rowId))) continue;
-      Integer maxSeverity = ((Number) r[1]).intValue();
+      Integer maxSeverity = (Integer) r[1];
       Long count = ((Number) r[2]).longValue();
       Instant lastAt = (Instant) r[3];
 

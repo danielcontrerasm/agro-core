@@ -8,16 +8,23 @@ import { farmBusinessTimeZone, farmDateTimeInput, farmInputInstant } from '../li
 import type { Inspection, InspectionEvidence, InspectionTreatment, NewEvidence, NewTreatment } from '../lib/inspections';
 import type { TreatmentFollowup } from '../lib/treatment-followups';
 import ApplicationLotSelect, { useApplicationLots } from './ApplicationLotSelect';
+import FocusSampleCustody from './FocusSampleCustody';
+import InspectionFocusNotices from './InspectionFocusNotices';
+import InspectionVisitWork from './InspectionVisitWork';
+import InspectionEvolution from './InspectionEvolution';
+import type { InspectionSample } from '../lib/inspection-samples';
 import InspectionLaboratoryResults from './InspectionLaboratoryResults';
 import PhotoGallery from './PhotoGallery';
 import TreatmentFollowups from './TreatmentFollowups';
 
-export default function InspectionActions({ inspection, related, onOpen, onUpdate, onFollowUp, onBusyChange }: { inspection: Inspection; related: Inspection[]; onOpen: (id: number) => void; onUpdate: (record: Inspection) => void; onFollowUp: () => void; onBusyChange: (busy: boolean) => void }) {
+export default function InspectionActions({ inspection, related, onOpen, onUpdate, onSchedule, onFollowUp, onBusyChange }: { inspection: Inspection; related: Inspection[]; onOpen: (id: number) => void; onUpdate: (record: Inspection) => void; onSchedule: (date: string) => void; onFollowUp?: () => void; onBusyChange: (busy: boolean) => void }) {
   const { mode, role, profile } = useApp();
   const [treatments, setTreatments] = useState<InspectionTreatment[]>([]);
   const [evidence, setEvidence] = useState<InspectionEvidence[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [labRevision, setLabRevision] = useState(0);
+  const [evolutionRevision, setEvolutionRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [action, setAction] = useState<'treatment' | 'evidence' | 'cancel' | null>(null);
@@ -56,7 +63,10 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
       nextTreatments = [treatment, ...treatments.filter(item => item.id !== treatment.id)];
     }
     if (mode === 'demo') onUpdate({ ...inspection, treatments: nextTreatments, evidence, treatmentFollowups: records });
-    if (executed) setTreatments(nextTreatments);
+    if (executed) {
+      setTreatments(nextTreatments);
+      setEvolutionRevision(value => value + 1);
+    }
   }
 
   function exportTreatments() {
@@ -96,6 +106,7 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
         const next = [saved, ...treatments.filter(item => item.id !== saved.id)];
         if (mode === 'demo') onUpdate({ ...inspection, treatments: next, evidence });
         setTreatments(next);
+        setEvolutionRevision(value => value + 1);
       } else if (action === 'evidence') {
         const payload: NewEvidence = { treatmentId: fields.get('treatmentId') ? Number(fields.get('treatmentId')) : null, kind: String(fields.get('kind')) as NewEvidence['kind'], s3Key: String(fields.get('s3Key')).trim(), contentType: String(fields.get('contentType')).trim() || null };
         const saved = mode === 'live' ? await api.addInspectionEvidence(inspection.id, payload) : { ...payload, id: Date.now(), inspectionId: inspection.id, createdByUserId: profile.user.id, authorName: profile.user.name, createdAt: new Date().toISOString() };
@@ -129,10 +140,19 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
       <button className="button" disabled={busy}>{busy ? 'Guardando…' : label}</button>
     </div>
   </>;
+  const setDetailBusy = (value: boolean) => { setBusy(value); onBusyChange(value); };
+  const renderLabResults = (sample?: InspectionSample) => <InspectionLaboratoryResults key={sample?.id ?? 'visit'}
+    inspection={inspection} related={related} sample={sample} disabled={busy} onSaved={onUpdate}
+    onBusyChange={setDetailBusy} revision={labRevision} onChange={() => setLabRevision(value => value + 1)} />;
   return <>
     {inspection.canceledAt && <p className="inspection-cancellation" role="status"><strong>Anulada: {inspection.cancellationReason}</strong><span>{new Date(inspection.canceledAt).toLocaleString('es-CO')} · Usuario #{inspection.canceledByUserId}</span></p>}
-    <InspectionLaboratoryResults inspection={inspection} disabled={busy} onSaved={onUpdate}
-      onBusyChange={value => { setBusy(value); onBusyChange(value); }} />
+    <InspectionEvolution key={inspection.id} inspection={inspection} related={related} revision={evolutionRevision} />
+    <InspectionVisitWork inspection={inspection} disabled={busy} onBusyChange={setDetailBusy} onOpen={onOpen}
+      onSchedule={onSchedule} />
+    <InspectionFocusNotices inspection={inspection} related={related} disabled={busy} onBusyChange={setDetailBusy} />
+    <FocusSampleCustody inspection={inspection} related={related} disabled={busy} onBusyChange={setDetailBusy}
+      renderSampleResults={renderLabResults} onCollected={() => setEvolutionRevision(value => value + 1)} />
+    {renderLabResults()}
     <section className="inspection-detail-section">
       <div className="inspection-section-heading">
         <h3>Tratamientos realizados</h3>
@@ -193,8 +213,9 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
     {(writable || inspection.parentInspectionId || followUps.length > 0) && <section className="inspection-detail-section">
       <div className="inspection-section-heading">
         <h3>Seguimiento</h3>
-        {writable && <button className="button secondary" disabled={busy} onClick={onFollowUp}><Plus size={16} />Registrar seguimiento</button>}
+        {writable && onFollowUp && <button className="button secondary" disabled={busy} onClick={onFollowUp}><Plus size={16} />Registrar seguimiento</button>}
       </div>
+      {writable && !onFollowUp && <p className="inspection-empty-copy">El problema está inactivo en el catálogo. Reactívalo para registrar un seguimiento.</p>}
       {inspection.parentInspectionId && <div className="inspection-follow-up"><p>Seguimiento de inspección #{inspection.parentInspectionId}</p>{related.some(item => item.id === inspection.parentInspectionId) && <button className="text-button" disabled={busy} onClick={() => onOpen(inspection.parentInspectionId!)}>Ver inspección de origen</button>}</div>}
       {followUps.map(item => <button className="text-button" disabled={busy} key={item.id} onClick={() => onOpen(item.id)}>Ver seguimiento #{item.id}{item.canceledAt ? ' · Anulado' : ''}</button>)}
       {!inspection.parentInspectionId && !followUps.length && <p className="inspection-empty-copy">Sin inspecciones de seguimiento registradas.</p>}

@@ -51,6 +51,10 @@
   font-weight: 700;
 }
 
+.spatial-coverage-values > div {
+  border-top: 2px solid #79aa8c;
+}
+
 .fertilization-plan-coverage .farm-map:not(.map-expanded) {
   height: clamp(235px, 36vw, 390px);
 }
@@ -94,4 +98,9 @@
   margin: 10px 0 0;
   font-size: .85rem;
   color: #465e4c;
+}
+
+.fertilization-coverage-caption[role='status'],
+.fertilization-coverage-caption[role='alert'] {
+  margin: 0 0 12px;
 }

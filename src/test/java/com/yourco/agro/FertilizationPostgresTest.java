@@ -3,6 +3,7 @@ package com.yourco.agro;
 import com.yourco.agro.analytics.AnalyticsService;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
+import com.yourco.agro.fertilization.FertilizationCoverageService;
 import com.yourco.agro.fertilization.FertilizationService;
 import com.yourco.agro.fertilization.FertilizationDtos.*;
 import com.yourco.agro.media.PhotoService;
@@ -10,10 +11,12 @@ import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -23,10 +26,13 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 @SpringBootTest @Transactional
 class FertilizationPostgresTest {
   @Autowired FertilizationService service;
+  @Autowired FertilizationCoverageService coverage;
   @Autowired JpaSql queries;
   @Autowired UserService users;
   @Autowired PhotoService photos;
@@ -108,5 +114,115 @@ class FertilizationPostgresTest {
     } finally {
       SecurityContextHolder.clearContext();
     }
+  }
+
+  @Test
+  void calculatesUniqueAreasForOverlappingApplicationsAndKeepsUnmappedHistory() {
+    var user = users.register(new AuthDtos.RegisterRequest("Coverage QA", "coverage-" + UUID.randomUUID() + "@test.local", "Password123!"));
+    SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null, List.of()));
+    try {
+      long farmId = queries.insert("INSERT INTO farm(name) VALUES ('Coverage QA')");
+      queries.execute("INSERT INTO farm_membership VALUES (?,?,'ADMIN')", farmId, user.id());
+      long fieldId = queries.insert("""
+        INSERT INTO field(farm_id, name, geom) VALUES (?, 'Coverage QA',
+           ST_GeomFromText('POLYGON((-75 4,-74.999 4,-74.999 4.001,-75 4.001,-75 4))', 4326))
+        """, farmId);
+      long blockId = queries.insert("""
+        INSERT INTO block(field_id, code, geom, area_ha) SELECT id, 'FERT-COVERAGE', geom, 2 FROM field WHERE id = ?
+        """, fieldId);
+      long productId = queries.insert("""
+        INSERT INTO inventory_product(farm_id, code, name, category, unit, minimum)
+        VALUES (?, 'FERT-COVERAGE', 'Fertilizer QA', 'Fertilizante', 'kg', 0)
+        """, farmId);
+      long lotId = queries.insert("""
+        INSERT INTO inventory_lot(farm_id, product_id, code, balance, unit_cost_cop) VALUES (?, ?, 'COVERAGE-L1', 30, 1)
+        """, farmId, productId);
+      var appliedOn = LocalDate.of(2025, 10, 31);
+      var occurredAt = Instant.parse("2025-10-31T14:00:00Z");
+      var sample = service.createAnalysis(new Analysis(blockId, SampleType.SOIL, appliedOn.minusDays(1),
+        "Coverage laboratory", "COVERAGE-001", BigDecimal.valueOf(20), null, null,
+        List.of(new Result(Nutrient.B, BigDecimal.valueOf(0.4), Unit.MG_KG, "Agua caliente")), null));
+      long sampleId = ((Number) sample.get("id")).longValue();
+      var savedPlan = service.createPlan(new Plan(blockId, sampleId, null, "Vegetativo", "Diagnóstico de prueba",
+        "Verificar la cobertura", "Fertilizer QA", "Composición", BigDecimal.TEN, DoseUnit.KG_HA,
+        BigDecimal.valueOf(2), "Manual", appliedOn, LocalTime.of(8, 0), user.id(), appliedOn.plusWeeks(2),
+        null, Recurrence.WEEKLY, appliedOn.plusWeeks(1), productId));
+      long planId = ((Number) savedPlan.get("id")).longValue();
+      service.decision(planId, new Decision(0L, "Revisado"), true);
+      var taskIds = queries.values("""
+        SELECT task_id FROM fertilization_plan_task WHERE plan_id = ? ORDER BY occurrence_on
+        """, Long.class, planId);
+      long firstTaskId = taskIds.get(0);
+      long secondTaskId = taskIds.get(1);
+
+      var empty = coverage.getPlanCoverage(planId, firstTaskId);
+      assertThat(empty.coveredGeometry()).isNull();
+      assertThat(empty.coveredHectares()).isZero();
+      assertThat(empty.pendingGeometry().type()).isEqualTo("MultiPolygon");
+      assertThat(empty.pendingHectares()).isEqualByComparingTo(empty.blockHectares());
+
+      var west = rectangle("-75", "-74.9994");
+      var central = rectangle("-74.9997", "-74.9992");
+      var east = rectangle("-74.9992", "-74.999");
+      var westPass = new Application(occurredAt, BigDecimal.valueOf(2), BigDecimal.ONE, "Manual", lotId,
+        null, firstTaskId, UUID.randomUUID(), west);
+      var application = service.apply(planId, westPass);
+      assertThat(application).containsKey("coverageGeometry");
+      assertThat(service.apply(planId, westPass).get("id")).isEqualTo(application.get("id"));
+      assertThatThrownBy(() -> service.apply(planId, new Application(occurredAt, BigDecimal.valueOf(2),
+        BigDecimal.ONE, "Manual", lotId, null, firstTaskId, westPass.operationId(), central)))
+        .isInstanceOf(ResponseStatusException.class)
+        .extracting(exception -> ((ResponseStatusException) exception).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+      service.apply(planId, new Application(occurredAt, BigDecimal.valueOf(2), BigDecimal.ONE, "Manual", lotId,
+        null, firstTaskId, UUID.randomUUID(), central));
+      service.apply(planId, new Application(occurredAt, BigDecimal.ONE, BigDecimal.ONE, "Manual", lotId,
+        null, firstTaskId, UUID.randomUUID()));
+      service.apply(planId, new Application(occurredAt.plus(Duration.ofDays(7)), BigDecimal.valueOf(2), BigDecimal.ONE,
+        "Manual", lotId, null, secondTaskId, UUID.randomUUID(), east));
+
+      var firstOccurrence = coverage.getPlanCoverage(planId, firstTaskId);
+      assertThat(firstOccurrence.coveredGeometry().type()).isEqualTo("MultiPolygon");
+      assertThat(firstOccurrence.unmappedApplicationCount()).isEqualTo(1);
+      double firstOccurrenceShare = firstOccurrence.coveredHectares().doubleValue() / empty.blockHectares().doubleValue();
+      assertThat(firstOccurrenceShare).isCloseTo(0.8, within(0.002));
+      assertThat(firstOccurrence.coveredHectares().add(firstOccurrence.pendingHectares()).doubleValue())
+        .isCloseTo(empty.blockHectares().doubleValue(), within(0.00001));
+      var secondOccurrence = coverage.getPlanCoverage(planId, secondTaskId);
+      assertThat(secondOccurrence.unmappedApplicationCount()).isZero();
+      assertThat(secondOccurrence.coveredHectares().doubleValue() / empty.blockHectares().doubleValue())
+        .isCloseTo(0.2, within(0.002));
+      var wholePlan = coverage.getPlanCoverage(planId, null);
+      assertThat(wholePlan.pendingGeometry()).isNull();
+      assertThat(wholePlan.pendingHectares()).isZero();
+      assertThat(wholePlan.coveredHectares()).isEqualByComparingTo(wholePlan.blockHectares());
+
+      var crossed = new CoveragePolygon("Polygon", List.of(List.of(
+        coordinate("-75", "4"), coordinate("-74.999", "4.001"), coordinate("-74.999", "4"),
+        coordinate("-75", "4.001"), coordinate("-75", "4"))));
+      assertThatThrownBy(() -> service.apply(planId, new Application(occurredAt, BigDecimal.valueOf(2),
+        BigDecimal.ONE, "Manual", lotId, null, firstTaskId, UUID.randomUUID(), crossed)))
+        .isInstanceOf(ResponseStatusException.class)
+        .extracting(exception -> ((ResponseStatusException) exception).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+      var outside = rectangle("-75.0001", "-74.9999");
+      assertThatThrownBy(() -> service.apply(planId, new Application(occurredAt, BigDecimal.valueOf(2),
+        BigDecimal.ONE, "Manual", lotId, null, firstTaskId, UUID.randomUUID(), outside)))
+        .isInstanceOf(ResponseStatusException.class)
+        .extracting(exception -> ((ResponseStatusException) exception).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+      assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id = ?", BigDecimal.class, lotId))
+        .isEqualByComparingTo("23");
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
+  }
+
+  private CoveragePolygon rectangle(String west, String east) {
+    return new CoveragePolygon("Polygon", List.of(List.of(
+      coordinate(west, "4"), coordinate(east, "4"), coordinate(east, "4.001"), coordinate(west, "4.001"), coordinate(west, "4"))));
+  }
+
+  private List<BigDecimal> coordinate(String longitude, String latitude) {
+    return List.of(new BigDecimal(longitude), new BigDecimal(latitude));
   }
 }
