@@ -1,6 +1,7 @@
 package com.yourco.agro.finances;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.repo.FarmRepository;
 import com.yourco.agro.persistence.JpaSql;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -33,10 +34,12 @@ public class FinanceService {
 
   private final JpaSql queries;
   private final FarmAccess access;
+  private final FarmRepository farms;
 
-  public FinanceService(JpaSql queries, FarmAccess access) {
+  public FinanceService(JpaSql queries, FarmAccess access, FarmRepository farms) {
     this.queries = queries;
     this.access = access;
+    this.farms = farms;
   }
 
   @Transactional(readOnly = true)
@@ -72,7 +75,7 @@ public class FinanceService {
   public Entry createEntry(CreateEntry request) {
     long farmId = request.farmId();
     access.requireAdmin(farmId);
-    lockFarm(farmId);
+    lockFarmForAdmin(farmId);
     var entry = request.entry();
     var fieldId = validateEntry(farmId, entry);
     var previous = queries.values("SELECT id FROM farm_financial_entry WHERE farm_id = ? AND operation_id = ?",
@@ -154,7 +157,7 @@ public class FinanceService {
     access.requireAdmin(farmId);
     var month = parseMonth(request.month());
     var start = month.atDay(1);
-    lockFarm(farmId);
+    lockFarmForAdmin(farmId);
     long userId = access.userId();
     int updated = queries.execute("""
       UPDATE farm_monthly_budget SET amount = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
@@ -189,10 +192,11 @@ public class FinanceService {
     return fieldId;
   }
 
-  private void lockFarm(long farmId) {
-    if (queries.values("SELECT id FROM farm WHERE id = ? FOR UPDATE", Long.class, farmId).isEmpty()) {
+  private void lockFarmForAdmin(long farmId) {
+    if (farms.lockIdForUpdate(farmId).isEmpty()) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Finca no encontrada.");
     }
+    access.requireAdmin(farmId);
   }
 
   private Entry entry(long farmId, long id) {

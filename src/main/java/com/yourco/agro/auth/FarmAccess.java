@@ -25,11 +25,7 @@ public class FarmAccess {
   }
 
   public void require(Long farmId, boolean manage) {
-    var roles = queries.values("SELECT role FROM farm_membership WHERE farm_id = ? AND user_id = ?",
-      String.class, farmId, userId());
-    if (roles.isEmpty() || (manage && !MANAGER_ROLES.contains(roles.get(0)))) {
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Farm access denied");
-    }
+    requireRole(farmId, manage);
   }
 
   public boolean canManage(long farmId) {
@@ -45,11 +41,19 @@ public class FarmAccess {
     }
   }
 
-  public void requireAdmin(Long farmId) {
-    require(farmId, true);
-    String role = queries.value("SELECT role FROM farm_membership WHERE farm_id = ? AND user_id = ?",
+  private String requireRole(Long farmId, boolean manage) {
+    var roles = queries.values("SELECT role FROM farm_membership WHERE farm_id = ? AND user_id = ?",
       String.class, farmId, userId());
-    if (!"ADMIN".equals(role)) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator required");
+    if (roles.isEmpty() || (manage && !MANAGER_ROLES.contains(roles.get(0)))) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Farm access denied");
+    }
+    return roles.get(0);
+  }
+
+  public void requireAdmin(Long farmId) {
+    if (!"ADMIN".equals(requireRole(farmId, true))) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator required");
+    }
   }
 
   public Long fieldFarm(Long fieldId) {

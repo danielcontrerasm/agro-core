@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
   FieldController.class, BlockController.class, RowController.class, EventController.class,
   MapLayerController.class, MediaController.class})
 @Import({SecurityConfig.class, UserService.class, FarmAccess.class, EventService.class,
-  AuthIntegrationTest.DatabaseConfig.class})
+  MembershipService.class, MembershipRepository.class, AuthIntegrationTest.DatabaseConfig.class})
 class AuthIntegrationTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)

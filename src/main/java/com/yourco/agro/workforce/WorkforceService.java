@@ -1,6 +1,7 @@
 package com.yourco.agro.workforce;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.repo.FarmRepository;
 import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.workforce.WorkforceDtos.*;
 import org.springframework.dao.DuplicateKeyException;
@@ -28,10 +29,12 @@ public class WorkforceService {
   private static final Set<String> MANAGERS = Set.of("ADMIN", "SUPERVISOR");
   private final JpaSql queries;
   private final FarmAccess access;
+  private final FarmRepository farms;
 
-  public WorkforceService(JpaSql queries, FarmAccess access) {
+  public WorkforceService(JpaSql queries, FarmAccess access, FarmRepository farms) {
     this.queries = queries;
     this.access = access;
+    this.farms = farms;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -63,7 +66,7 @@ public class WorkforceService {
   public Crew createCrew(CreateCrew request) {
     long farmId = request.farmId();
     access.require(farmId, true);
-    lockFarm(farmId);
+    lockFarmForManager(farmId);
     var memberIds = validateCrewMembers(farmId, 0, request.memberIds());
     String name = request.name().strip();
     long id;
@@ -81,7 +84,7 @@ public class WorkforceService {
   public Crew updateCrew(long id, UpdateCrew request) {
     long farmId = recordFarm("SELECT farm_id FROM workforce_crew WHERE id=?", id);
     access.require(farmId, true);
-    lockFarm(farmId);
+    lockFarmForManager(farmId);
     var memberIds = validateCrewMembers(farmId, id, request.memberIds());
     String name = request.name().strip();
     try {
@@ -132,10 +135,11 @@ public class WorkforceService {
     return getAttendance(id);
   }
 
-  private void lockFarm(long farmId) {
-    if (queries.values("SELECT id FROM farm WHERE id=? FOR UPDATE", Long.class, farmId).isEmpty()) {
+  private void lockFarmForManager(long farmId) {
+    if (farms.lockIdForUpdate(farmId).isEmpty()) {
       throw failure(HttpStatus.NOT_FOUND, "No se encontró la finca.");
     }
+    access.require(farmId, true);
   }
 
   private List<Long> validateCrewMembers(long farmId, long crewId, List<Long> requested) {

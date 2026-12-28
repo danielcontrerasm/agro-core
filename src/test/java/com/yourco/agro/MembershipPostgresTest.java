@@ -1,0 +1,220 @@
+package com.yourco.agro;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yourco.agro.auth.AuthDtos;
+import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.auth.MembershipRepository;
+import com.yourco.agro.auth.UserService;
+import com.yourco.agro.farm.repo.FarmRepository;
+import com.yourco.agro.persistence.JpaSql;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class MembershipPostgresTest {
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper json;
+  @Autowired JpaSql queries;
+  @Autowired UserService users;
+  @Autowired FarmRepository farms;
+  @Autowired PlatformTransactionManager transactions;
+  @SpyBean FarmAccess access;
+  @SpyBean MembershipRepository memberships;
+
+  private long farmId;
+  private AuthDtos.User owner;
+  private AuthDtos.User partner;
+
+  @BeforeEach
+  void createFarmWithTwoAdmins() {
+    owner = registerUser();
+    partner = registerUser();
+    farmId = queries.insert("INSERT INTO farm(name) VALUES ('Membership QA')");
+    queries.execute("""
+      INSERT INTO farm_membership(farm_id, user_id, role) VALUES (?, ?, 'ADMIN'), (?, ?, 'ADMIN')
+      """, farmId, owner.id(), farmId, partner.id());
+  }
+
+  @Test
+  void assignRejectsOneOfTwoSimultaneousDemotionsAndKeepsOneAdmin() throws Exception {
+    long otherFarm = queries.insert("INSERT INTO farm(name) VALUES ('Other farm QA')");
+    queries.execute("INSERT INTO farm_membership VALUES (?, ?, 'ADMIN'), (?, ?, 'ADMIN')",
+      otherFarm, owner.id(), otherFarm, partner.id());
+
+    var responses = assignTogether(
+      () -> assign(owner, partner.email(), "WORKER"),
+      () -> assign(partner, owner.email(), "WORKER"));
+
+    assertThat(responses).containsExactlyInAnyOrder(200, 403);
+    assertThat(queries.values("SELECT role FROM farm_membership WHERE farm_id=?", String.class, otherFarm))
+      .containsExactly("ADMIN", "ADMIN");
+    assertThat(queries.values("SELECT role FROM farm_membership WHERE farm_id=?", String.class, farmId))
+      .containsExactlyInAnyOrder("ADMIN", "WORKER");
+  }
+
+  @Test
+  void assignRepeatsTheSameRoleAndReplacesItOnOneMembership() throws Exception {
+    var member = registerUser();
+    var responses = assignTogether(
+      () -> assign(owner, member.email().toUpperCase(Locale.ROOT), "WORKER"),
+      () -> assign(partner, member.email(), "WORKER"));
+    assertThat(responses).containsExactly(200, 200);
+    assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+    assertThat(roleOf(member)).isEqualTo("WORKER");
+    assertThat(assign(partner, member.email(), "SUPERVISOR")).isEqualTo(200);
+    assertThat(roleOf(member)).isEqualTo("SUPERVISOR");
+  }
+
+  @Test
+  void assignRejectsInvalidRequestsWithoutChangingMemberships() throws Exception {
+    assertThat(assign(owner, partner.email(), "UNKNOWN")).isEqualTo(400);
+    assertThat(assign(owner, owner.email(), "WORKER")).isEqualTo(400);
+    assertThat(assign(owner, UUID.randomUUID() + "@example.com", "WORKER")).isEqualTo(404);
+    int withoutCsrf = mvc.perform(put("/api/v1/farms/{farmId}/members", farmId).with(authentication(principal(owner)))
+        .contentType("application/json").content(json.writeValueAsBytes(Map.of("email", partner.email(), "role", "WORKER"))))
+      .andReturn().getResponse().getStatus();
+    assertThat(withoutCsrf).isEqualTo(403);
+    assertThat(queries.values("SELECT role FROM farm_membership WHERE farm_id=?", String.class, farmId))
+      .containsExactly("ADMIN", "ADMIN");
+  }
+
+  @Test
+  void assignRollsBackAndReleasesTheFarmWhenTheWriteFails() throws Exception {
+    doAnswer(invocation -> {
+      invocation.callRealMethod();
+      throw new IllegalStateException("Failure after membership write");
+    }).when(memberships).assignRole(farmId, partner.id(), AuthDtos.Role.WORKER);
+
+    assertThatThrownBy(() -> assign(owner, partner.email(), "WORKER"))
+      .hasRootCauseMessage("Failure after membership write");
+    assertThat(roleOf(partner)).isEqualTo("ADMIN");
+    assertThat(assign(owner, partner.email(), "SUPERVISOR")).isEqualTo(200);
+    assertThat(roleOf(partner)).isEqualTo("SUPERVISOR");
+  }
+
+  @Test
+  void lockFarmExcludesCompetingWritersButAllowsTaskForeignKeyChecks() {
+    new TransactionTemplate(transactions).executeWithoutResult(outer -> {
+      assertThat(farms.lockIdForUpdate(farmId)).contains(farmId);
+      independentTransaction().executeWithoutResult(inner -> {
+        // PostgreSQL checks the task's farm foreign key with KEY SHARE.
+        assertThat(queries.values("SELECT id FROM farm WHERE id=? FOR KEY SHARE NOWAIT", Long.class, farmId))
+          .containsExactly(farmId);
+        assertThat(queries.values("SELECT id FROM farm WHERE id=? FOR NO KEY UPDATE SKIP LOCKED", Long.class, farmId))
+          .isEmpty();
+      });
+    });
+  }
+
+  @Test
+  void saveBudgetRejectsAdminDemotedBeforeTheFarmLock() throws Exception {
+    doAnswer(invocation -> {
+      invocation.callRealMethod();
+      demotePartner();
+      return null;
+    }).when(access).requireAdmin(farmId);
+
+    var request = Map.of("farmId", farmId, "month", "2026-11", "amount", 50);
+    int status = mvc.perform(put("/api/v1/finances/budget").with(authentication(principal(partner))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsBytes(request)))
+      .andReturn().getResponse().getStatus();
+    assertThat(status).isEqualTo(403);
+    assertThat(queries.values("SELECT farm_id FROM farm_monthly_budget WHERE farm_id=?", Long.class, farmId)).isEmpty();
+  }
+
+  @Test
+  void createCrewRejectsManagerDemotedBeforeTheFarmLock() throws Exception {
+    doAnswer(invocation -> {
+      invocation.callRealMethod();
+      demotePartner();
+      return null;
+    }).when(access).require(farmId, true);
+
+    var request = Map.of("farmId", farmId, "name", "Crew QA", "memberIds", List.of(owner.id()));
+    int status = mvc.perform(post("/api/v1/workforce/crews").with(authentication(principal(partner))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsBytes(request)))
+      .andReturn().getResponse().getStatus();
+    assertThat(status).isEqualTo(403);
+    assertThat(queries.values("SELECT id FROM workforce_crew WHERE farm_id=?", Long.class, farmId)).isEmpty();
+  }
+
+  private void demotePartner() {
+    independentTransaction().executeWithoutResult(status ->
+      memberships.assignRole(farmId, partner.id(), AuthDtos.Role.WORKER));
+  }
+
+  private TransactionTemplate independentTransaction() {
+    var independent = new TransactionTemplate(transactions);
+    independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    return independent;
+  }
+
+  private List<Integer> assignTogether(Callable<Integer> first, Callable<Integer> second) throws Exception {
+    // Let both requests observe ADMIN before either can change a membership.
+    var authorized = new CyclicBarrier(2);
+    var checks = new AtomicInteger();
+    doAnswer(invocation -> {
+      invocation.callRealMethod();
+      if (checks.incrementAndGet() <= 2) {
+        authorized.await(10, TimeUnit.SECONDS);
+      }
+      return null;
+    }).when(access).requireAdmin(farmId);
+
+    var workers = Executors.newFixedThreadPool(2);
+    try {
+      var firstResponse = workers.submit(first);
+      var secondResponse = workers.submit(second);
+      return List.of(firstResponse.get(15, TimeUnit.SECONDS), secondResponse.get(15, TimeUnit.SECONDS));
+    } finally {
+      workers.shutdownNow();
+    }
+  }
+
+  private UsernamePasswordAuthenticationToken principal(AuthDtos.User user) {
+    return UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
+  }
+
+  private String roleOf(AuthDtos.User user) {
+    return queries.value("SELECT role FROM farm_membership WHERE farm_id=? AND user_id=?",
+      String.class, farmId, user.id());
+  }
+
+  private AuthDtos.User registerUser() {
+    return users.register(new AuthDtos.RegisterRequest("Member", UUID.randomUUID() + "@example.com", "test-password-123"));
+  }
+
+  private int assign(AuthDtos.User actor, String email, String role) throws Exception {
+    return mvc.perform(put("/api/v1/farms/{farmId}/members", farmId).with(authentication(principal(actor))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsBytes(Map.of("email", email, "role", role))))
+      .andReturn().getResponse().getStatus();
+  }
+}
