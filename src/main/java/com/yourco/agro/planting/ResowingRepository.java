@@ -103,22 +103,18 @@ class ResowingRepository {
       row.value("replanted_plants", Integer.class), row.date("verified_on"), row.value("established_plants", Integer.class));
   }
 
-  String lockCycleStatus(long cycleId) {
-    return queries.value("SELECT status FROM crop_cycle WHERE id = ? FOR UPDATE", String.class, cycleId);
+  PlantingMaterial.Cycle lockCycle(long cycleId) {
+    return queries.selectOne("""
+      SELECT id, status, crop_catalog_id, variety_id, crop, variety
+      FROM crop_cycle WHERE id = ? FOR UPDATE
+      """, PlantingMaterial.Cycle::fromRow, cycleId);
   }
 
-  boolean lockCompatibleMaterialLot(long lotId, long farmId, long cycleId) {
-    return !queries.values("""
-      SELECT lot.id FROM planting_material_lot lot CROSS JOIN crop_cycle cycle
-      WHERE lot.id = ? AND lot.farm_id = ? AND cycle.id = ? AND lot.status = 'ACCEPTED'
-        AND (lot.cycle_id IS NULL OR lot.cycle_id = cycle.id)
-        AND CASE WHEN lot.crop_catalog_id IS NOT NULL AND cycle.crop_catalog_id IS NOT NULL
-          THEN lot.crop_catalog_id = cycle.crop_catalog_id ELSE lower(trim(lot.crop)) = lower(trim(cycle.crop)) END
-        AND CASE WHEN cycle.variety_id IS NULL AND NULLIF(trim(cycle.variety), '') IS NULL THEN TRUE
-          WHEN lot.variety_id IS NOT NULL AND cycle.variety_id IS NOT NULL THEN lot.variety_id = cycle.variety_id
-          ELSE lower(trim(lot.variety)) = lower(trim(cycle.variety)) END
-      FOR UPDATE OF lot
-      """, Long.class, lotId, farmId, cycleId).isEmpty();
+  Optional<PlantingMaterial.Lot> lockMaterialLot(long lotId, long farmId) {
+    return queries.select("""
+      SELECT farm_id, cycle_id, status, crop_catalog_id, variety_id, crop, variety
+      FROM planting_material_lot WHERE id = ? AND farm_id = ? FOR UPDATE
+      """, PlantingMaterial.Lot::fromRow, lotId, farmId).stream().findFirst();
   }
 
   long create(long checkId, long taskId, ScheduleRequest request, long userId) {
@@ -153,7 +149,7 @@ class ResowingRepository {
 
   void cancelScheduled(long cycleId) {
     queries.execute("""
-      UPDATE farm_task SET status = 'blocked', notes = 'Resiembra cancelada por cierre del ciclo.',
+      UPDATE farm_task SET status = 'blocked', notes = COALESCE(NULLIF(notes, ''), 'Resiembra cancelada por cierre del ciclo.'),
         version = version + 1, updated_at = CURRENT_TIMESTAMP
       WHERE id IN (SELECT r.task_id FROM planting_resowing r JOIN planting_establishment_check s ON s.id = r.check_id
         WHERE s.cycle_id = ? AND r.status = 'SCHEDULED')

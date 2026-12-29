@@ -27,6 +27,9 @@ public class TaskController {
   public TaskDtos.Task create(@Valid @RequestBody TaskDtos.CreateRequest request) { return tasks.create(request); }
 
   @PatchMapping("/{id}")
+  @Operation(summary = "Actualizar una tarea", description = "Una tarea de plan de siembra requiere una jornada "
+    + "antes de revisión o finalización. Tras el cierre solo se puede completar una revisión con jornada. "
+    + "Las transiciones incompatibles con el plan devuelven 409.")
   public TaskDtos.Task update(@PathVariable Long id, @Valid @RequestBody TaskDtos.UpdateRequest request) {
     return tasks.update(id, request);
   }

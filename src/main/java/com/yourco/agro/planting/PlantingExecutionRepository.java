@@ -47,6 +47,10 @@ class PlantingExecutionRepository {
     queries.value("SELECT id FROM crop_cycle WHERE id = ? FOR UPDATE", Long.class, cycleId);
   }
 
+  Map<String, Object> lockCycleDetails(long cycleId) {
+    return queries.row("SELECT * FROM crop_cycle WHERE id = ? FOR UPDATE", cycleId);
+  }
+
   Map<String, Object> lockMaterialLot(long materialLotId) {
     return queries.row("SELECT * FROM planting_material_lot WHERE id = ? FOR UPDATE", materialLotId);
   }
@@ -83,6 +87,23 @@ class PlantingExecutionRepository {
       """, approvedBy, reason, planId);
   }
 
+  boolean matchesClosure(long cycleId, StageRequest request, long userId) {
+    // Older cycles can have ambiguous closures. Only replay a uniquely identified decision.
+    var matches = queries.select("""
+      SELECT created_by, notes FROM crop_cycle_stage_history
+      WHERE cycle_id = ? AND stage = 'CLOSED' AND observed_on = ? LIMIT 2
+      """, row -> row.longValue("created_by") == userId && Objects.equals(row.text("notes"), request.notes()),
+      cycleId, request.observedOn());
+    return matches.size() == 1 && matches.get(0);
+  }
+
+  void recordStage(long cycleId, StageRequest request, long userId) {
+    queries.insert("""
+      INSERT INTO crop_cycle_stage_history(cycle_id, stage, observed_on, notes, created_by)
+      VALUES (?, ?, ?, ?, ?)
+      """, cycleId, request.stage().name(), request.observedOn(), request.notes(), userId);
+  }
+
   boolean hasLaterObservation(long cycleId, LocalDate observedOn) {
     return Boolean.TRUE.equals(queries.value("""
       SELECT EXISTS (
@@ -113,6 +134,19 @@ class PlantingExecutionRepository {
 
   void releaseCycleReservations(long cycleId) {
     queries.execute("UPDATE planting_plan SET reserved_plants = 0 WHERE cycle_id = ? AND reserved_plants > 0", cycleId);
+  }
+
+  void closePlanTasks(long cycleId) {
+    // Invalidate even unchanged reviews and blocks so a simultaneous PATCH cannot restart work.
+    queries.execute("""
+      UPDATE farm_task t SET
+        status = CASE WHEN t.status = 'review' AND EXISTS (
+          SELECT 1 FROM planting_execution e WHERE e.plan_id = p.id
+        ) THEN 'review' ELSE 'blocked' END,
+        version = t.version + 1, updated_at = CURRENT_TIMESTAMP
+      FROM planting_plan p
+      WHERE p.cycle_id = ? AND p.task_id = t.id AND t.status <> 'completed'
+      """, cycleId);
   }
 
   Optional<RecordedExecution> findExecution(long planId, UUID requestId) {

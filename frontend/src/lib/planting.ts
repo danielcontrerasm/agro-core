@@ -1,12 +1,12 @@
-import { localDate } from './domain';
+import { localDate } from './domain.ts';
 
 export type PlantingData = {
   resowings?: Resowing[];
   cycles: Cycle[]; materialLots: MaterialLot[]; plans: PlantingPlan[]; executions: PlantingExecution[];
 };
-export type Cycle = { id: number; summary?: PlantingSummary; blockId: number; rowId?: number; cropId?: number; varietyId?: number; code: string; crop: string; variety?: string; status: string; currentStage: string; plannedPlantingFrom: string; plannedPlantingTo: string; plantedOn?: string; expectedHarvestOn?: string; notes?: string; version: number; siteAssessment?: SiteAssessment | null; stageHistory?: StageHistory[]; establishmentChecks?: EstablishmentCheck[] };
+export type Cycle = { id: number; summary?: PlantingSummary; blockId: number; rowId?: number; cropId?: number; varietyId?: number; code: string; crop: string; variety?: string; status: string; currentStage: string; plannedPlantingFrom: string; plannedPlantingTo: string; plantedOn?: string; closedOn?: string | null; expectedHarvestOn?: string; notes?: string; version: number; siteAssessment?: SiteAssessment | null; stageHistory?: StageHistory[]; establishmentChecks?: EstablishmentCheck[] };
 export type SiteAssessment = { id: number; status: string; version: number; previous_use?: string; neighboring_uses?: string; soil_analysis_id?: number; slope?: string; drainage?: string; flooding_risk?: string; wind_risk?: string; contamination_risk?: string; phytosanitary_risk?: string; environmental_restrictions?: string; evidence_notes?: string; decision_reason?: string };
-export type StageHistory = { id: number; stage: string; observedOn?: string; observed_on?: string; notes?: string };
+export type StageHistory = { id: number; stage: string; observedOn?: string; observed_on?: string; observedon?: string; notes?: string };
 export type MaterialLot = { id: number; farmId: number; cycleId?: number; cropId?: number; varietyId?: number; materialType: string; crop: string; variety: string; supplier: string; sourceReference?: string; certificationReference?: string; quantityReceived: number; quantityAccepted?: number; quantityRejected?: number; quantityReserved?: number; quantityConsumed?: number; quantityRemaining?: number; quantityAvailable?: number; status: string; version: number; healthInspection: string; decisionReason?: string };
 export type PlantingPlan = { id: number; cycleId: number; materialLotId: number; plannedAreaHa: number; plantingSystem: string; rowSpacingM?: number; plantSpacingM?: number; targetDensityHa: number; targetPlants: number; windowFrom: string; windowTo: string; responsibleId: number; technicalBasis?: string; status: string; taskId?: number | string; quantityReserved?: number; quantityConsumed?: number; version: number };
 export type PlantingExecution = { id: number; planId: number; eventId: number; requestId?: string; executedOn: string; areaHa: number; plantsPlanted: number; plantsRejected: number; locationDetails?: string; operatorNotes?: string };
@@ -45,11 +45,21 @@ export type PlantingSummary = {
   survivingPlants: number | null;
 };
 
-export function matchesCycleMaterial(lot: MaterialLot, cycle: Cycle, options: { allowUnspecifiedVariety?: boolean } = {}) {
+export function stageDate(observation: StageHistory) {
+  return observation.observedOn ?? observation.observedon ?? observation.observed_on ?? '';
+}
+
+export function hasVarietyName(variety?: string) {
+  const name = variety?.trim().toLowerCase();
+  return !!name && name !== 'variedad por definir';
+}
+
+export function matchesCycleMaterial(lot: MaterialLot, cycle: Cycle) {
+  if (lot.varietyId == null && !hasVarietyName(lot.variety)) return false;
   const matchesCrop = lot.cropId != null && cycle.cropId != null
     ? lot.cropId === cycle.cropId
     : lot.crop.trim().toLowerCase() === cycle.crop.trim().toLowerCase();
-  if (options.allowUnspecifiedVariety && cycle.varietyId == null && !cycle.variety?.trim()) return matchesCrop;
+  if (cycle.varietyId == null && !hasVarietyName(cycle.variety)) return matchesCrop;
   const matchesVariety = lot.varietyId != null && cycle.varietyId != null
     ? lot.varietyId === cycle.varietyId
     : lot.variety?.trim().toLowerCase() === cycle.variety?.trim().toLowerCase();

@@ -6,6 +6,21 @@ import { demoInspections, incidence, inspectionCsv, inspectionHealth, pendingIns
 import { interpretAnalysis, interpretNutrient, type Analysis } from './fertilization.ts';
 import { farmDateTimeInput, farmInputInstant } from './farm-business-date.ts';
 import { validateReport } from './laboratory-report-files.ts';
+import { demoPlanting, matchesCycleMaterial } from './planting.ts';
+
+test('material requires a real variety and matches catalog IDs before legacy names', () => {
+  const fixtures = demoPlanting();
+  const cycle = { ...fixtures.cycles[0], cropId: 9, varietyId: 12 };
+  const lot = { ...fixtures.materialLots[0], cropId: 9, varietyId: 12 };
+  const unspecified = { ...cycle, varietyId: undefined, variety: undefined };
+  assert.ok(matchesCycleMaterial(lot, unspecified));
+  assert.ok(matchesCycleMaterial({ ...lot, varietyId: undefined, variety: '  cavendish ' }, cycle));
+  assert.equal(matchesCycleMaterial({ ...lot, cropId: 10 }, unspecified), false);
+  assert.equal(matchesCycleMaterial({ ...lot, varietyId: 13 }, cycle), false);
+  for (const variety of [' ', 'Variedad por definir']) {
+    assert.equal(matchesCycleMaterial({ ...lot, varietyId: undefined, variety }, unspecified), false);
+  }
+});
 
 test('laboratory report checks the final byte offset for cross-reference tables and streams', async () => {
   const prefix = '%PDF-1.7\n%áéíó\n';
@@ -121,6 +136,19 @@ const data: FarmData = {
 };
 const task: Task = { id: 'one', title: 'Inspect', activity: 'scouting', blockId: 100, date: '2026-10-16', time: '07:00', assignee: 'Daniel', priority: 'Alta', status: 'pending', instructions: 'Inspect the block' };
 
+test('planting tasks need an execution for review and cannot resume after closure', () => {
+  const generic = { ...task, activity: 'planting' as const, status: 'progress' as const };
+  assert.equal(transitionTask(generic, 'review').status, 'review');
+  const plan = { ...generic, plantingHasExecution: false, plantingClosed: false };
+  assert.throws(() => transitionTask(plan, 'review'));
+  assert.throws(() => transitionTask({ ...plan, status: 'review' }, 'completed'));
+  const review = transitionTask({ ...plan, plantingHasExecution: true }, 'review');
+  const closed = { ...review, plantingClosed: true };
+  assert.throws(() => transitionTask(closed, 'progress'));
+  assert.throws(() => transitionTask({ ...closed, status: 'blocked' }, 'progress'));
+  assert.equal(transitionTask(closed, 'completed').status, 'completed');
+});
+
 test('farm scoping includes row-linked events and excludes foreign farm records', () => {
   const result = scopeFarm(data, 1);
   assert.deepEqual(result.farms, [farm]); assert.deepEqual(result.fields, [field]);
@@ -131,6 +159,21 @@ test('farm scoping includes row-linked events and excludes foreign farm records'
 
 test('area is counted once and plant estimates come only from the scoped rows', () => {
   assert.deepEqual(farmMetrics(scopeFarm(data, 1)), { area: 15, plants: 150, observations: 1, events: 1 });
+});
+
+test('daily work retains closed planting history on its date and carries over only actionable work', () => {
+  const planting = { ...task, activity: 'planting' as const, status: 'blocked' as const };
+  const tasks: Task[] = [
+    { ...planting, id: 'unfinished', plantingClosed: true, plantingHasExecution: true },
+    { ...planting, id: 'canceled', resowingStatus: 'CANCELED' },
+    { ...planting, id: 'review', status: 'review', plantingClosed: true, plantingHasExecution: true },
+    { ...planting, id: 'verification', status: 'review', resowingStatus: 'EXECUTED' },
+    { ...planting, id: 'finished', status: 'completed', plantingClosed: true, plantingHasExecution: true },
+    { ...planting, id: 'active', plantingClosed: false, plantingHasExecution: false },
+    { ...planting, id: 'generic' },
+  ];
+  assert.deepEqual(todayTasks(tasks, task.date), tasks);
+  assert.deepEqual(todayTasks(tasks, '2026-10-17').map(item => item.id), ['review', 'verification', 'active', 'generic']);
 });
 
 test('daily work contains overdue unfinished tasks but excludes old completed, review and future tasks', () => {

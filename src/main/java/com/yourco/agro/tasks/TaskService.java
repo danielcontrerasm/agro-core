@@ -66,6 +66,14 @@ public class TaskService {
     if (Boolean.TRUE.equals(current.fertilizationCanceled())) {
       throw failure(HttpStatus.CONFLICT, "El saldo de la ocurrencia de fertilización ya se canceló.");
     }
+    if (Boolean.FALSE.equals(current.plantingHasExecution())
+      && (request.status() == TaskDtos.Status.review || request.status() == TaskDtos.Status.completed)) {
+      throw failure(HttpStatus.CONFLICT, "Registra una jornada de siembra antes de enviar a revisión o completar la tarea.");
+    }
+    if (Boolean.TRUE.equals(current.plantingClosed())
+      && !(current.status() == TaskDtos.Status.review && request.status() == TaskDtos.Status.completed)) {
+      throw failure(HttpStatus.CONFLICT, "El ciclo de siembra está cerrado o cancelado.");
+    }
     if (current.resowingCheckId() != null && (!"SCHEDULED".equals(current.resowingStatus())
       || request.status() == TaskDtos.Status.review || request.status() == TaskDtos.Status.completed)) {
       throw failure(HttpStatus.CONFLICT, "Registra la ejecución o verifica el prendimiento desde la resiembra del surco.");

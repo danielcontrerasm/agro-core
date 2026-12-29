@@ -32,7 +32,7 @@ public class ResowingService {
   public Resowing schedule(long checkId, ScheduleRequest request) {
     var check = requireCheck(checkId);
     access.requireAgronomic(check.farmId());
-    String cycleStatus = resowings.lockCycleStatus(check.cycleId());
+    var cycle = resowings.lockCycle(check.cycleId());
     var existing = resowings.findByCheck(checkId);
     if (existing.isPresent()) {
       var previous = existing.get();
@@ -42,7 +42,7 @@ public class ResowingService {
       }
       return previous;
     }
-    requireOpenCycle(cycleStatus);
+    requireOpenCycle(cycle.status());
     if (check.rowId() == null) {
       throw bad("El control de mortalidad debe identificar un surco");
     }
@@ -52,7 +52,8 @@ public class ResowingService {
     if (request.plannedPlants() > check.deadPlants() - check.replacedPlants()) {
       throw bad("La cantidad prevista supera las plantas muertas pendientes de reposición en el control");
     }
-    if (!resowings.lockCompatibleMaterialLot(request.materialLotId(), check.farmId(), check.cycleId())) {
+    var lot = resowings.lockMaterialLot(request.materialLotId(), check.farmId());
+    if (lot.isEmpty() || !lot.get().canUseFor(check.farmId(), cycle)) {
       throw bad("El lote de material debe estar aceptado, pertenecer a la finca y corresponder al cultivo y variedad del ciclo");
     }
     var balance = planting.getMaterialBalance(request.materialLotId());
@@ -72,7 +73,7 @@ public class ResowingService {
   public Resowing execute(long id, ExecutionRequest request) {
     var check = requireResowingCheck(id);
     access.require(check.farmId(), false);
-    String cycleStatus = resowings.lockCycleStatus(check.cycleId());
+    var cycle = resowings.lockCycle(check.cycleId());
     var resowing = resowings.get(id);
     if (resowing.responsibleId() != access.userId()) {
       access.requireAgronomic(check.farmId());
@@ -83,7 +84,7 @@ public class ResowingService {
       }
       return resowing;
     }
-    requireOpenCycle(cycleStatus);
+    requireOpenCycle(cycle.status());
     String taskStatus = resowings.lockTaskStatus(resowing.taskId());
     if (resowing.status() != Status.SCHEDULED || !Set.of("pending", "progress").contains(taskStatus)) {
       throw conflict("La tarea de resiembra debe estar pendiente o en progreso");
@@ -94,7 +95,10 @@ public class ResowingService {
     if (request.replantedPlants() > resowing.plannedPlants()) {
       throw bad("Las plantas resembradas no pueden superar la cantidad reservada");
     }
-    planting.lockMaterialLot(resowing.materialLotId());
+    var lot = resowings.lockMaterialLot(resowing.materialLotId(), check.farmId());
+    if (lot.isEmpty() || !lot.get().canUseFor(check.farmId(), cycle)) {
+      throw conflict("El lote de material no está aceptado o no es compatible con el ciclo");
+    }
     resowings.recordExecution(resowing, request, access.userId());
     return resowings.get(id);
   }
@@ -110,7 +114,7 @@ public class ResowingService {
   public Resowing verify(long id, VerificationRequest request) {
     var check = requireResowingCheck(id);
     access.requireAgronomic(check.farmId());
-    resowings.lockCycleStatus(check.cycleId());
+    planting.lockCycle(check.cycleId());
     var resowing = resowings.get(id);
     if (resowing.status() == Status.VERIFIED) {
       if (!resowing.verifiedOn().equals(request.verifiedOn()) || !resowing.establishedPlants().equals(request.establishedPlants())) {

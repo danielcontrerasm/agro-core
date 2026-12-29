@@ -1,6 +1,7 @@
 package com.yourco.agro.tasks;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -26,5 +27,9 @@ public class TaskDtos {
     Priority priority, Status status, String instructions, String notes, long version,
     Long resowingCycleId, Long resowingCheckId, String resowingStatus,
     Long inspectionId, Long followupInspectionId, Boolean inspectionWorkActive,
-    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fertilizationCanceled) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fertilizationCanceled,
+    @Schema(description = "Solo para tareas de plan de siembra. El ciclo está cerrado o cancelado.")
+    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean plantingClosed,
+    @Schema(description = "Solo para tareas de plan de siembra. Existe al menos una jornada registrada.")
+    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean plantingHasExecution) {}
 }

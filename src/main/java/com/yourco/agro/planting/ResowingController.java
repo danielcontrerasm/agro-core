@@ -35,7 +35,9 @@ public class ResowingController {
   }
 
   @PostMapping("/resowings/{id}/execution")
-  @Operation(summary = "Registrar las plantas resembradas", description = "Consume el material utilizado, libera el sobrante y envía la tarea a revisión. Un reintento idéntico conserva el registro.")
+  @Operation(summary = "Registrar las plantas resembradas", description = "Consume el material utilizado, libera el sobrante "
+    + "y envía la tarea a revisión. Un reintento idéntico conserva el registro. Si el lote dejó de ser compatible "
+    + "o el ciclo se cerró, una ejecución nueva devuelve 409.")
   public Resowing execute(@PathVariable long id, @Valid @RequestBody ExecutionRequest request) {
     return resowings.execute(id, request);
   }
