@@ -26,6 +26,13 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Trabajadores, inventario y costos | [Administración de finca](operations-and-reporting.md#trabajadores-y-cuadrillas) |
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
 
+## Aprendizaje automático aplicado
+
+El [curso de Harvest AI y Sanidad AI](curso-ml/README.md) incluye una guía
+interactiva, fichas de repaso, talleres con soluciones y un laboratorio con
+datos ficticios. Distingue el pronóstico conectado, la simulación de cosecha
+y la propuesta de piloto para Sigatoka negra.
+
 ## Funciones pendientes por área
 
 | Área | Funciones pendientes |
