@@ -83,8 +83,10 @@ el navegador y Python eligieron siempre la misma categoría.
    daño por insectos, falta de nutrientes y quemadura de sol.
 3. Reservar fincas completas para la prueba y repetir esta tabla.
 
-Las inspecciones de AgroCore ya guardan la foto, el problema y la revisión. Ese
-registro puede formar la colección, también para medir severidad y plagas.
+Las inspecciones de AgroCore ya guardan la foto, el problema y la revisión.
+[`GET /api/v1/labeled-inspection-photos`](../../../docs/pest-disease-management.md#colección-de-fotos-revisadas-para-entrenamiento)
+lista las fotos de visitas confirmadas o descartadas con su finca, bloque y
+problema, para formar la colección y medir más adelante severidad y plagas.
 
 ## Reproducción
 

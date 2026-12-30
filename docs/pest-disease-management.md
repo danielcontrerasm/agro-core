@@ -86,6 +86,19 @@ la foto. Es un prototipo sin fotos de Colombia y no diagnostica.
 [Fotos usadas, aciertos y límites](../ml/sanidad/foto/README.md) ·
 [Ventana](../frontend/src/components/LeafPhotoDialog.tsx)
 
+## Colección de fotos revisadas para entrenamiento
+
+`GET /api/v1/labeled-inspection-photos?farmId={farmId}&cursor={cursor}&size={size}` lista las fotos de visitas que un agrónomo confirmó o descartó. Sirve para reunir la colección colombiana que necesita [Revisar foto de hoja](#revisar-foto-de-hoja) y, más adelante, los modelos de severidad y plagas.
+
+- Exige el rol ADMIN, SUPERVISOR o AGRONOMIST en la finca. Otro miembro recibe 403.
+- `size` va de 1 a 500, con 200 por defecto. La primera petición va sin `cursor`. Para seguir, se envía el `nextCursor` recibido; es `null` cuando no hay más fotos por ahora. Un `size` fuera de rango o un cursor que no se pueda leer devuelven 400.
+- El orden es la fecha de la última revisión y, después, el identificador de la foto. Una visita revisada o re-revisada después aparece al final, de modo que guardar el último cursor permite traer luego solo lo nuevo. Una foto re-revisada vuelve a aparecer con su nueva decisión. Si una visita se anula después de revisarla, sus fotos solo dejan de aparecer: una pasada sin cursor reconstruye la colección completa.
+- Incluye solo fotos de `photo_asset` de la visita subidas hasta la última revisión, porque las posteriores no las vio el agrónomo. Quedan fuera las fotos de tratamientos, las visitas anuladas, las que siguen en sospecha y las referencias externas de `inspection_evidence`.
+- `CONFIRMED` significa que el agrónomo confirmó `problemCode` en esa visita. `DISCARDED` descarta ese problema: es un ejemplo negativo, no prueba que la planta esté sana.
+- `crop` y `variety` salen del ciclo de siembra vigente en el surco o, si no hay, en el bloque el día de la visita (calendario de Colombia), y entonces `cropSource` es `CYCLE`. Si la visita no tiene surco y los ciclos de los surcos difieren, o si no hay ciclo sembrado, se usa el cultivo actual del bloque y `cropSource` es `BLOCK`.
+- Cada foto trae `contentUrl` para descargarla con la misma sesión y el permiso de la finca, y los identificadores de finca, campo, bloque y surco para reservar fincas completas en la prueba. También trae problema, categoría, plantas inspeccionadas y afectadas y severidad.
+- La respuesta no incluye notas de la revisión, síntomas en texto libre ni la identidad de quien revisó.
+
 ## Seguimiento de tratamientos
 
 1. Un administrador, supervisor o agrónomo autoriza la intervención desde el
