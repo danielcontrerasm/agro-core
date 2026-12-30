@@ -935,7 +935,10 @@ export default function Planting() {
         const plantingHasExecution = selectedExecutions.some(execution => execution.planId === planId);
         const closedTask = { ...task, plantingClosed: true, plantingHasExecution };
         if (task.status === 'completed' || (task.status === 'review' && plantingHasExecution)) return closedTask;
-        return { ...closedTask, status: 'blocked', version: (task.version ?? 0) + 1 };
+        return {
+          ...closedTask, status: 'blocked', notes: task.notes || 'Siembra bloqueada por cierre del ciclo.',
+          version: (task.version ?? 0) + 1,
+        };
       }));
     }
   }

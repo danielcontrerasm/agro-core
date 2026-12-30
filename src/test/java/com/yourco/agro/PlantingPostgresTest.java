@@ -409,10 +409,13 @@ class PlantingPostgresTest {
       assertThat(task.required("status").asText()).isEqualTo("blocked");
       updateTask(task, "progress").andExpect(status().isConflict());
     }
+    assertThat(readAssignedTask(farmOwner, pendingId).required("notes").asText())
+      .isEqualTo("Siembra bloqueada por cierre del ciclo.");
     assertThat(readAssignedTask(farmOwner, blockedId).required("notes").asText()).contains("Faltan insumos");
     assertThat(readAssignedTask(farmOwner, legacyReviewId).required("notes").asText()).contains("Revisión anterior");
     var review = readAssignedTask(farmOwner, reviewId);
     assertThat(review.required("status").asText()).isEqualTo("review");
+    assertThat(review.required("notes")).isEqualTo(previousReview.required("notes"));
     assertThat(readAssignedTask(supervisor, reviewId)).isEqualTo(review);
     assertThat(review.required("version").asLong()).isGreaterThan(previousReview.required("version").asLong());
     updateTask(previousReview, "completed").andExpect(status().isConflict());

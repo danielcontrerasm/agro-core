@@ -66,6 +66,26 @@ y muestra su condición. Las alertas quedan en la pestaña **Monitoreo**.
 [API de planes y alertas](../src/main/java/com/yourco/agro/inspections/InspectionMonitoringController.java) ·
 [Migración V28](../src/main/resources/db/migration/V28__phytosanitary_monitoring.sql)
 
+### Probar Sanidad AI
+
+El botón **Probar Sanidad AI** de **Monitoreo** abre un simulador de Sigatoka
+negra con fincas ficticias. Ordena cinco bloques según su incidencia estimada y
+su umbral, los muestra en el mapa y permite revelar la visita siguiente. Funciona
+en el navegador, sin consultar la API ni cambiar planes, visitas o alertas.
+
+[Cómo se construyó y qué resultados dio](../ml/sanidad/README.md) ·
+[Diseño del piloto](ia/sanidad-ai-sigatoka-negra.md) ·
+[Ventana del simulador](../frontend/src/components/SigatokaSimulationDialog.tsx)
+
+### Revisar foto de hoja
+
+El botón **Revisar foto de hoja** de **Monitoreo** compara una foto con hojas
+sanas, con Cordana y con Sigatoka. Funciona en el navegador y no guarda ni envía
+la foto. Es un prototipo sin fotos de Colombia y no diagnostica.
+
+[Fotos usadas, aciertos y límites](../ml/sanidad/foto/README.md) ·
+[Ventana](../frontend/src/components/LeafPhotoDialog.tsx)
+
 ## Seguimiento de tratamientos
 
 1. Un administrador, supervisor o agrónomo autoriza la intervención desde el

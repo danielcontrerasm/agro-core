@@ -5,7 +5,7 @@ import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
-import type { ProductionRecord } from './production';
+import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 
 export class ApiError extends Error {
@@ -59,6 +59,8 @@ export const api = {
   planting: (farmId: number) => request<import('./planting').PlantingData>(`/planting?farmId=${farmId}`),
   plantingAssignees: (farmId: number) => request<Pick<Member, 'userId' | 'name'>[]>(`/tasks/assignees?farmId=${farmId}`),
   productionRecords: (farmId: number, params = '') => request<ProductionRecord[]>(`/monitoring-records?farmId=${farmId}&recordType=HARVEST${params}`),
+  harvestForecast: (farmId: number, crop: string, yieldUnit: ProductionUnit) =>
+    request<HarvestForecast>(`/analytics/harvest-forecasts?${new URLSearchParams({ farmId: String(farmId), crop, yieldUnit })}`),
   createProductionRecord: (payload: unknown) => request<ProductionRecord>('/monitoring-records', 'POST', payload),
   updateProductionRecord: (id: number, payload: unknown) => request<ProductionRecord>(`/monitoring-records/${id}`, 'PATCH', payload),
   plantingAction: <T,>(path: string, payload?: unknown) => request<T>(`/planting/${path}`, 'POST', payload),

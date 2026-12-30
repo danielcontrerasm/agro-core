@@ -21,6 +21,23 @@ export const qualityGrades = [
 export type ProductionUnit = typeof productionUnits[number]['value'];
 export type QualityGrade = typeof qualityGrades[number]['value'];
 
+export type HarvestForecast = {
+  farmId: number;
+  crop: string;
+  yieldUnit: ProductionUnit;
+  historyThrough: string;
+  consecutiveWeeks: number;
+  requiredWeeks: number;
+  weeks: {
+    weekStart: string;
+    weekEnd: string;
+    quantity: number;
+    method: 'MOVING_AVERAGE' | 'LAST_WEEK' | 'SEASONAL_AVERAGE' | 'KNN';
+    mae: number | null;
+    validationWeeks: number;
+  }[];
+};
+
 export type ProductionRecord = {
   id: number;
   recordType: 'HARVEST';

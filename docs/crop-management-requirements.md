@@ -122,7 +122,8 @@ execution or an establishment inspection leaves the cycle open.
 
 Only ADMIN, SUPERVISOR and AGRONOMIST may submit CLOSED. The effective closure
 can leave a balance outstanding. It releases reservations, cancels scheduled
-resowings and blocks unfinished planting tasks in one transaction. A task
+resowings and blocks unfinished planting tasks in one transaction. Blocked tasks
+without notes receive the closure as their reason. A task
 already in review with a recorded execution can still be completed. Tasks
 linked to an initial planting plan expose plantingClosed and plantingHasExecution.
 They require a recorded execution before review or completion. Unlinked tasks
