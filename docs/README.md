@@ -20,7 +20,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Campos, bloques, surcos, plantas, siembra y centro agronómico | [Gestión del cultivo](crop-management-requirements.md) |
 | Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) |
 | Análisis, planes y aplicaciones de fertilizantes | [Fertilización](fertilization.md) |
-| Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) |
+| Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) y [simulador de Sanidad AI](pest-disease-management.md#probar-sanidad-ai) |
 | Medidas preventivas | [Prevención](preventive-management.md) |
 | Cosecha y producción | [Cosecha](harvest-management.md) y [Harvest AI](harvest-management.md#harvest-ai) |
 | Trabajadores, inventario y costos | [Administración de finca](operations-and-reporting.md#trabajadores-y-cuadrillas) |

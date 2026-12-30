@@ -11,6 +11,8 @@ import type {
   DemoMonitoredInspection, MonitoringAlert, MonitoringPlan, MonitoringPlanSettings, MonitoringSchedule,
 } from '../lib/inspection-monitoring';
 import { Badge, Empty, Loading, Modal, Panel } from './ui';
+import LeafPhotoDialog from './LeafPhotoDialog';
+import SigatokaSimulationDialog from './SigatokaSimulationDialog';
 import './inspection-monitoring.css';
 
 type MonitoringEditor = { plan?: MonitoringPlanSettings } | { alert: MonitoringAlert };
@@ -39,6 +41,8 @@ export default function InspectionMonitoring({
   const [editor, setEditor] = useState<MonitoringEditor | null>(null);
   const [retry, setRetry] = useState(0);
   const [alertFilter, setAlertFilter] = useState('ALL');
+  const [showSimulation, setShowSimulation] = useState(false);
+  const [showLeafPhoto, setShowLeafPhoto] = useState(false);
   const canManage = role !== 'WORKER';
   const activeProblems = problems.filter(problem => problem.active);
 
@@ -191,6 +195,16 @@ export default function InspectionMonitoring({
         })}
       </ul> : <Empty title="Sin planes de monitoreo" description={canManage ? 'Programa visitas para un bloque y un problema fitosanitario del catálogo.' : 'Los planes de la finca aparecerán aquí.'} />}
     </Panel>
+    <Panel className="inspection-monitoring" title="Sanidad AI">
+      <div className="sigatoka-access">
+        <button className="button secondary" aria-haspopup="dialog" onClick={() => setShowSimulation(true)}>Probar Sanidad AI</button>
+        <span>Simulación independiente con datos sintéticos. No cambia tu agenda ni tus alertas.</span>
+      </div>
+      <div className="sigatoka-access">
+        <button className="button secondary" aria-haspopup="dialog" onClick={() => setShowLeafPhoto(true)}>Revisar foto de hoja</button>
+        <span>Prototipo que compara una foto con hojas sanas, con Cordana y con Sigatoka. No la guarda.</span>
+      </div>
+    </Panel>
     <Panel className="inspection-monitoring" title="Alertas por umbral" action={<div className="monitoring-alert-filter">
       <label>Estado de alerta<select value={alertFilter} onChange={event => setAlertFilter(event.target.value)}><option value="ALL">Todas</option><option value="OPEN">Pendientes de revisión</option><option value="REVIEWED">Revisadas</option></select></label>
     </div>}>
@@ -213,6 +227,8 @@ export default function InspectionMonitoring({
         </li>)}
       </ul> : <Empty title={alerts.length ? 'Sin alertas con este estado' : 'Sin alertas por umbral'} description={alerts.length ? 'Cambia el filtro para ver las demás alertas.' : 'Aquí aparecerán las inspecciones que alcancen el umbral de un plan activo.'} />}
     </Panel>
+    {showLeafPhoto && <LeafPhotoDialog onClose={() => setShowLeafPhoto(false)} />}
+    {showSimulation && <SigatokaSimulationDialog onClose={() => setShowSimulation(false)} />}
     {editor && <Modal title={'alert' in editor ? 'Revisar alerta' : editor.plan ? 'Editar plan de monitoreo' : 'Nuevo plan de monitoreo'} onClose={() => !busy && setEditor(null)}>
       {'alert' in editor ? <form className="form-stack" onSubmit={event => reviewAlert(event, editor.alert)}>
         <label>Decisión técnica<textarea name="reviewNotes" required maxLength={4000} /></label>

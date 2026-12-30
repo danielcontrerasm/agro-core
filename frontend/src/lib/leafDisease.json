@@ -1,0 +1,61 @@
+{
+ "classes": [
+  "healthy",
+  "cordana",
+  "sigatoka"
+ ],
+ "minimum": 0.9,
+ "exported": "large",
+ "seeds": 10,
+ "photos": {
+  "bangladesh": 725,
+  "peru": 2354
+ },
+ "methods": {
+  "majority": {
+   "mixed": 0.47677817473205586,
+   "toPeru": 0.42268479184367036,
+   "toBangladesh": 0.6524137931034483
+  },
+  "large": {
+   "mixed": 0.9552776875608963,
+   "toPeru": 0.7485131690739167,
+   "toBangladesh": 0.6896551724137931
+  },
+  "small": {
+   "mixed": 0.9383241312114322,
+   "toPeru": 0.7141036533559898,
+   "toBangladesh": 0.6441379310344828
+  },
+  "color": {
+   "mixed": 0.693536862617733,
+   "toPeru": 0.3462192013593883,
+   "toBangladesh": 0.7227586206896551
+  },
+  "border": {
+   "mixed": 0.7937642091588178,
+   "toPeru": 0.5276125743415463,
+   "toBangladesh": 0.4593103448275862
+  }
+ },
+ "sigatokaRecall": {
+  "toPeru": 0.6884422110552764,
+  "toBangladesh": 0.5581395348837209
+ },
+ "confident": {
+  "toPeru": {
+   "minimum": 0.9,
+   "answered": 0.3241291418861512,
+   "accuracy": 0.9252948885976409
+  },
+  "toBangladesh": {
+   "minimum": 0.9,
+   "answered": 0.6082758620689656,
+   "accuracy": 0.8117913832199547
+  }
+ },
+ "unknown": {
+  "photos": 172,
+  "confident": 0.36627906976744184
+ }
+}

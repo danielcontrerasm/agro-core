@@ -80,6 +80,8 @@ layouts, a sidebar, global view search, farm selection, and these screens:
 - Structured crop-cycle harvest records alongside legacy harvest events.
 - [Harvest AI](docs/harvest-management.md#harvest-ai) projects weekly banana and plantain quantities from a farm's own records. The [offline comparison](ml/harvest/README.md) uses the public Colombian banana sample.
 - **Probar CatBoost** opens the [V1 and V2 comparison](ml/harvest/SIMULACION_V2.md) for both crops, with synthetic weather, soil, irrigation, nitrogen, bunch age and disease data. The [original simulation](ml/harvest/SIMULACION.md) remains available.
+- **Probar Sanidad AI**, under pest and disease monitoring, opens a [black Sigatoka visit-priority simulator](ml/sanidad/README.md) with synthetic farms only.
+- **Revisar foto de hoja**, in the same place, runs a [leaf photo prototype](ml/sanidad/foto/README.md) in the browser for Cordana and Sigatoka. It has not been tested on Colombian farms.
 - Event creation and detail, authenticated photo uploads, legacy media references,
   filtered CSV export, and authorized deletion.
 - Agronomic center, account details, farm information, and team role assignment.
