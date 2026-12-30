@@ -86,6 +86,17 @@ la foto. Es un prototipo sin fotos de Colombia y no diagnostica.
 [Fotos usadas, aciertos y límites](../ml/sanidad/foto/README.md) ·
 [Ventana](../frontend/src/components/LeafPhotoDialog.tsx)
 
+## Colección de fotos revisadas para entrenamiento
+
+`GET /api/v1/labeled-inspection-photos?farmId={farmId}&page={page}&size={size}` lista las fotos de visitas que un agrónomo confirmó o descartó. Sirve para reunir la colección colombiana que necesita [Revisar foto de hoja](#revisar-foto-de-hoja) y, más adelante, los modelos de severidad y plagas.
+
+- Exige el rol ADMIN, SUPERVISOR o AGRONOMIST en la finca. Otro miembro recibe 403.
+- `page` empieza en 0 (máximo 10.000) y `size` va de 1 a 500, con 200 por defecto. Fuera de esos límites la respuesta es 400. El orden es estable: fecha de la visita, inspección y carga de la foto. `hasMore` indica si hay otra página.
+- Incluye solo fotos de `photo_asset` de la visita. Quedan fuera las fotos de tratamientos, las visitas anuladas, las que siguen en sospecha y las referencias externas de `inspection_evidence`.
+- `CONFIRMED` significa que el agrónomo confirmó `problemCode` en esa visita. `DISCARDED` descarta ese problema: es un ejemplo negativo, no prueba que la planta esté sana.
+- Cada foto trae `contentUrl` para descargarla con la misma sesión y el permiso de la finca, y los identificadores de finca, campo, bloque y surco para reservar fincas completas en la prueba. También trae cultivo, variedad, problema, categoría, plantas inspeccionadas y afectadas y severidad.
+- La respuesta no incluye notas de la revisión, síntomas en texto libre ni la identidad de quien revisó.
+
 ## Seguimiento de tratamientos
 
 1. Un administrador, supervisor o agrónomo autoriza la intervención desde el
