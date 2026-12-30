@@ -16,7 +16,7 @@ public class InspectionPhotoDatasetController {
 
   @GetMapping
   public InspectionPhotoDatasetDtos.LabeledPhotoPage labeledPhotos(@RequestParam long farmId,
-    @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "200") int size) {
-    return dataset.labeledPhotos(farmId, page, size);
+    @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "200") int size) {
+    return dataset.labeledPhotos(farmId, cursor, size);
   }
 }
