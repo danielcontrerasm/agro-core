@@ -1,6 +1,7 @@
 package com.yourco.agro.monitoring;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.entity.Field;
 import com.yourco.agro.farm.entity.RowLine;
@@ -15,7 +16,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -151,7 +151,7 @@ public class CropMonitoringRecordService {
         (request.rejectedReason == null || request.rejectedReason.isBlank())) {
       throw bad("Indica el motivo de la cantidad rechazada");
     }
-    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(FarmBusinessDate.today())) {
       throw bad("La fecha de cosecha no puede estar en el futuro");
     }
     if (request.yieldUnit == null || request.yieldUnit.isBlank()) throw bad("La unidad de rendimiento es obligatoria");
@@ -168,7 +168,7 @@ public class CropMonitoringRecordService {
     record.setGrowthStage(request.growthStage); record.setExpectedHarvestDate(request.expectedHarvestDate == null && cycle != null && cycle.get("expected_harvest_on") != null
       ? JpaSql.convert(cycle.get("expected_harvest_on"), LocalDate.class) : request.expectedHarvestDate);
     record.setActualHarvestDate(request.actualHarvestDate == null && request.recordType == MonitoringRecordType.HARVEST
-      ? request.recordedAt.atZone(ZoneOffset.UTC).toLocalDate() : request.actualHarvestDate);
+      ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate);
     record.setSampleType(request.sampleType);
     record.setPh(request.ph); record.setNitrogen(request.nitrogen); record.setPhosphorus(request.phosphorus);
     record.setPotassium(request.potassium); record.setNutrientDeficiencies(request.nutrientDeficiencies);
