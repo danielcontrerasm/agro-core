@@ -25,6 +25,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
+/**
+ * Test-only helper that seeds and inspects data with SQL. Production code uses JPA repositories.
+ */
 @Repository
 public class JpaSql {
   @PersistenceContext

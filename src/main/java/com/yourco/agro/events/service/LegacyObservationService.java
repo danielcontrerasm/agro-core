@@ -5,7 +5,7 @@ import com.yourco.agro.events.dto.LegacyObservationDtos.Edit;
 import com.yourco.agro.events.dto.LegacyObservationDtos.Observation;
 import com.yourco.agro.events.dto.LegacyObservationDtos.Revision;
 import com.yourco.agro.events.dto.LegacyObservationDtos.Snapshot;
-import com.yourco.agro.persistence.JpaSql;
+import com.yourco.agro.events.repo.LegacyObservationRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,11 +17,11 @@ import java.util.Objects;
 
 @Service
 public class LegacyObservationService {
-  private final JpaSql queries;
+  private final LegacyObservationRepository observations;
   private final FarmAccess access;
 
-  public LegacyObservationService(JpaSql queries, FarmAccess access) {
-    this.queries = queries;
+  public LegacyObservationService(LegacyObservationRepository observations, FarmAccess access) {
+    this.observations = observations;
     this.access = access;
   }
 
@@ -34,8 +34,7 @@ public class LegacyObservationService {
   @Transactional
   public Observation edit(long id, Edit request) {
     access.requireAgronomic(access.eventFarm(id));
-    queries.values("SELECT id FROM field_event WHERE id = ? FOR UPDATE", Long.class, id).stream()
-      .findFirst().orElseThrow(LegacyObservationService::notFound);
+    observations.lockEvent(id).orElseThrow(LegacyObservationService::notFound);
     var previous = current(id);
     if (request.getVersion() != previous.version()) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "La observación cambió. Actualiza antes de editar.");
@@ -47,22 +46,12 @@ public class LegacyObservationService {
     }
 
     long version = previous.version() + 1;
-    int changed = queries.execute("""
-      UPDATE observation_detail SET symptoms = ?, severity = ?, problem_code = ? WHERE event_id = ?
-      """, after.symptoms(), after.severity(), after.problemCode(), id);
+    int changed = observations.updateDetail(id, after.symptoms(), after.severity(), after.problemCode());
     if (changed == 0) {
-      queries.execute("""
-        INSERT INTO observation_detail (event_id, symptoms, severity, problem_code) VALUES (?, ?, ?, ?)
-        """, id, after.symptoms(), after.severity(), after.problemCode());
+      observations.insertDetail(id, after.symptoms(), after.severity(), after.problemCode());
     }
-    queries.execute("UPDATE field_event SET notes = ?, legacy_observation_version = ? WHERE id = ?", after.notes(), version, id);
-    queries.execute("""
-      INSERT INTO legacy_observation_revision (
-        event_id, version, edited_by_user_id, reason,
-        before_notes, before_symptoms, before_severity, before_problem_code,
-        after_notes, after_symptoms, after_severity, after_problem_code
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, id, version, access.userId(), request.getReason().strip(),
+    observations.updateEvent(id, after.notes(), version);
+    observations.insertRevision(id, version, access.userId(), request.getReason().strip(),
       before.notes(), before.symptoms(), before.severity(), before.problemCode(),
       after.notes(), after.symptoms(), after.severity(), after.problemCode());
     return observation(id, new Current(version, previous.suspectedCatalogId(), after));
@@ -71,32 +60,21 @@ public class LegacyObservationService {
   private record Current(long version, Long suspectedCatalogId, Snapshot snapshot) {}
 
   private Current current(long id) {
-    return queries.select("""
-      SELECT e.legacy_observation_version, e.notes, d.symptoms, d.severity,
-        d.problem_code, d.suspected_catalog_id
-      FROM field_event e LEFT JOIN observation_detail d ON d.event_id = e.id
-      WHERE e.id = ? AND e.event_type = 'SCOUTING_OBSERVATION'
-      """, row -> new Current(row.longValue("legacy_observation_version"), row.value("suspected_catalog_id", Long.class),
-      new Snapshot(row.text("notes"), row.text("symptoms"), row.value("severity", Integer.class), row.text("problem_code"))), id)
-      .stream().findFirst().orElseThrow(LegacyObservationService::notFound);
+    return observations.findCurrent(id).stream().findFirst()
+      .map(row -> new Current(row.version(), row.suspectedCatalogId(),
+        new Snapshot(row.notes(), row.symptoms(), row.severity(), row.problemCode())))
+      .orElseThrow(LegacyObservationService::notFound);
   }
 
   private Observation observation(long id, Current current) {
-    List<Revision> history = queries.select("""
-      SELECT r.*, u.name AS editor_name
-      FROM legacy_observation_revision r JOIN app_user u ON u.id = r.edited_by_user_id
-      WHERE r.event_id = ? AND r.version <= ? ORDER BY r.version DESC
-      """, row -> new Revision(row.longValue("version"), row.instant("edited_at"), row.longValue("edited_by_user_id"),
-      row.text("editor_name"), row.text("reason"), snapshot(row, "before_"), snapshot(row, "after_")),
-      id, current.version());
+    List<Revision> history = observations.findHistory(id, current.version()).stream()
+      .map(row -> new Revision(row.version(), row.editedAt(), row.editedByUserId(), row.editorName(), row.reason(),
+        new Snapshot(row.beforeNotes(), row.beforeSymptoms(), row.beforeSeverity(), row.beforeProblemCode()),
+        new Snapshot(row.afterNotes(), row.afterSymptoms(), row.afterSeverity(), row.afterProblemCode())))
+      .toList();
     var value = current.snapshot();
     return new Observation(id, current.version(), value.notes(), value.symptoms(), value.severity(),
       value.problemCode(), current.suspectedCatalogId(), history);
-  }
-
-  private static Snapshot snapshot(JpaSql.Row row, String prefix) {
-    return new Snapshot(row.text(prefix + "notes"), row.text(prefix + "symptoms"),
-      row.value(prefix + "severity", Integer.class), row.text(prefix + "problem_code"));
   }
 
   private Snapshot replacement(Edit request, Snapshot before) {
@@ -108,7 +86,7 @@ public class LegacyObservationService {
     }
     String problem = request.hasProblemCode() ? normalizeProblemCode(request.getProblemCode()) : before.problemCode();
     if (problem != null && !Objects.equals(problem, before.problemCode())
-        && queries.values("SELECT code FROM phytosanitary_problem WHERE code = ? AND active = TRUE", String.class, problem).isEmpty()) {
+        && observations.findActiveProblemCode(problem).isEmpty()) {
       throw badRequest("Selecciona un problema fitosanitario activo del catálogo.");
     }
     return new Snapshot(notes, symptoms, severity, problem);

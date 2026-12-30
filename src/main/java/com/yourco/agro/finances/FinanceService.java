@@ -2,8 +2,8 @@ package com.yourco.agro.finances;
 
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.farm.repo.FarmRepository;
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.dao.DuplicateKeyException;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,22 +22,18 @@ import static com.yourco.agro.finances.FinanceDtos.*;
 
 @Service
 public class FinanceService {
-  private static final String ENTRY_SELECT = """
-    SELECT e.id, e.farm_id, e.entry_date, e.entry_type, e.category, e.amount, e.description, e.field_id,
-           f.name AS field_name, e.block_id, b.code AS block_code, e.version, e.source_type, e.source_id
-      FROM farm_financial_entry e
-      LEFT JOIN field f ON f.id = e.field_id
-      LEFT JOIN block b ON b.id = e.block_id
-    """;
   private static final Balance ZERO = new Balance(BigDecimal.ZERO, BigDecimal.ZERO);
   private static final BigDecimal AMOUNT_LIMIT = new BigDecimal("1000000000000");
 
-  private final JpaSql queries;
+  private final FarmFinancialEntryRepository entries;
+  private final FarmMonthlyBudgetRepository budgets;
   private final FarmAccess access;
   private final FarmRepository farms;
 
-  public FinanceService(JpaSql queries, FarmAccess access, FarmRepository farms) {
-    this.queries = queries;
+  public FinanceService(FarmFinancialEntryRepository entries, FarmMonthlyBudgetRepository budgets, FarmAccess access,
+                        FarmRepository farms) {
+    this.entries = entries;
+    this.budgets = budgets;
     this.access = access;
     this.farms = farms;
   }
@@ -46,13 +42,12 @@ public class FinanceService {
   public Month month(long farmId, String period) {
     access.requireAdmin(farmId);
     var month = parseMonth(period);
-    var entries = queries.select(ENTRY_SELECT + """
-      WHERE e.farm_id = ? AND e.entry_date >= ? AND e.entry_date < ? ORDER BY e.entry_date DESC, e.id DESC
-      """, FinanceService::projectEntry, farmId, month.atDay(1), month.plusMonths(1).atDay(1));
+    var monthEntries = entries.findEntries(farmId, month.atDay(1), month.plusMonths(1).atDay(1)).stream()
+      .map(FarmFinancialEntryRepository.EntryView::toEntry).toList();
     var totals = ZERO;
     var categories = new EnumMap<Category, BigDecimal>(Category.class);
     var blocks = new LinkedHashMap<BlockRef, Balance>();
-    for (var entry : entries) {
+    for (var entry : monthEntries) {
       totals = totals.add(entry);
       if (entry.type() == EntryType.EXPENSE) categories.merge(entry.category(), entry.amount(), BigDecimal::add);
       if (entry.blockId() != null) {
@@ -67,8 +62,8 @@ public class FinanceService {
       var balance = item.getValue();
       return new BlockMargin(block.id(), block.code(), block.fieldName(), balance.expenses(), balance.income(), balance.margin());
     }).toList();
-    return new Month(farmId, period, "COP", new Totals(totals.expenses(), totals.income(), totals.margin(), entries.size()),
-      budget(farmId, month), categoryTotals, blockMargins, entries);
+    return new Month(farmId, period, "COP", new Totals(totals.expenses(), totals.income(), totals.margin(), monthEntries.size()),
+      budget(farmId, month), categoryTotals, blockMargins, monthEntries);
   }
 
   @Transactional
@@ -78,23 +73,17 @@ public class FinanceService {
     lockFarmForAdmin(farmId);
     var entry = request.entry();
     var fieldId = validateEntry(farmId, entry);
-    var previous = queries.values("SELECT id FROM farm_financial_entry WHERE farm_id = ? AND operation_id = ?",
-      Long.class, farmId, request.operationId());
-    if (!previous.isEmpty()) {
-      var saved = entry(farmId, previous.get(0));
+    var previous = entries.findByOperation(farmId, request.operationId());
+    if (previous.isPresent()) {
+      var saved = previous.get().toEntry();
       if (saved.sourceType() != null || !sameEntry(saved, entry, fieldId)) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya se registró un movimiento con este envío. Actualiza el periodo para consultar el movimiento guardado.");
       }
       return saved;
     }
 
-    long userId = access.userId();
-    long id = queries.insert("""
-      INSERT INTO farm_financial_entry(farm_id, field_id, block_id, operation_id, entry_date, entry_type,
-        category, amount, description, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, farmId, fieldId, entry.blockId(), request.operationId(), entry.entryDate(), entry.type().name(),
-      entry.category().name(), entry.amount(), entry.description().trim(), userId, userId);
-    return entry(farmId, id);
+    var saved = newEntry(farmId, fieldId, entry.blockId(), request.operationId(), entry);
+    return entry(farmId, entries.saveAndFlush(saved).getId());
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
@@ -113,23 +102,21 @@ public class FinanceService {
 
     var data = new EntryData(appliedOn, EntryType.EXPENSE, category, amount, description, null, blockId);
     Long fieldId = validateEntry(farmId, data);
-    var previous = queries.select(ENTRY_SELECT + " WHERE e.farm_id = ? AND e.operation_id = ?",
-      FinanceService::projectEntry, farmId, operationId).stream().findFirst();
+    var previous = entries.findByOperation(farmId, operationId).map(FarmFinancialEntryRepository.EntryView::toEntry);
     if (previous.isPresent()) {
       var saved = previous.get();
       if (sourceType.equals(saved.sourceType()) && Objects.equals(saved.sourceId(), sourceId) && sameEntry(saved, data, fieldId)) return saved.id();
       throw applicationExpenseConflict();
     }
 
-    long userId = access.userId();
+    var expense = newEntry(farmId, fieldId, blockId, operationId, data);
+    expense.setSourceType(sourceType);
+    expense.setSourceId(sourceId);
     try {
-      return queries.insert("""
-        INSERT INTO farm_financial_entry(farm_id, field_id, block_id, operation_id, entry_date, entry_type,
-          category, amount, description, created_by, updated_by, source_type, source_id)
-        VALUES (?, ?, ?, ?, ?, 'EXPENSE', ?, ?, ?, ?, ?, ?, ?)
-        """, farmId, fieldId, blockId, operationId, appliedOn, category.name(), amount, description.trim(), userId, userId, sourceType, sourceId);
-    } catch (DuplicateKeyException failure) {
-      throw applicationExpenseConflict();
+      return entries.saveAndFlush(expense).getId();
+    } catch (DataIntegrityViolationException failure) {
+      if (isUniqueViolation(failure)) throw applicationExpenseConflict();
+      throw failure;
     }
   }
 
@@ -139,12 +126,8 @@ public class FinanceService {
     access.requireAdmin(farmId);
     var entry = request.entry();
     var fieldId = validateEntry(farmId, entry);
-    int updated = queries.execute("""
-      UPDATE farm_financial_entry SET field_id = ?, block_id = ?, entry_date = ?, entry_type = ?, category = ?,
-        amount = ?, description = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1
-      WHERE farm_id = ? AND id = ? AND version = ? AND source_type IS NULL
-      """, fieldId, entry.blockId(), entry.entryDate(), entry.type().name(), entry.category().name(), entry.amount(),
-      entry.description().trim(), access.userId(), farmId, id, request.version());
+    int updated = entries.updateManualEntry(farmId, id, request.version(), fieldId, entry.blockId(), entry.entryDate(),
+      entry.type().name(), entry.category().name(), entry.amount(), entry.description().trim(), access.userId());
     var saved = entry(farmId, id);
     if (saved.sourceType() != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Los gastos generados por aplicaciones conservan su costo registrado y su origen.");
     if (updated == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "El movimiento cambió. Cierra el formulario y actualiza el periodo antes de editarlo de nuevo.");
@@ -159,13 +142,9 @@ public class FinanceService {
     var start = month.atDay(1);
     lockFarmForAdmin(farmId);
     long userId = access.userId();
-    int updated = queries.execute("""
-      UPDATE farm_monthly_budget SET amount = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE farm_id = ? AND period_start = ?
-      """, request.amount(), userId, farmId, start);
+    int updated = budgets.updateBudget(farmId, start, request.amount(), userId);
     if (updated == 0) {
-      queries.execute("INSERT INTO farm_monthly_budget(farm_id, period_start, amount, updated_by) VALUES (?, ?, ?, ?)",
-        farmId, start, request.amount(), userId);
+      budgets.insertBudget(farmId, start, request.amount(), userId);
     }
     return budget(farmId, month);
   }
@@ -178,15 +157,12 @@ public class FinanceService {
 
     Long fieldId = entry.fieldId();
     if (entry.blockId() != null) {
-      var fields = queries.values("""
-        SELECT b.field_id FROM block b JOIN field f ON f.id = b.field_id WHERE b.id = ? AND f.farm_id = ?
-        """, Long.class, entry.blockId(), farmId);
-      if (fields.isEmpty()) throw badRequest("Selecciona un bloque de esta finca.");
-      Long blockFieldId = fields.get(0);
+      Long blockFieldId = entries.findBlockFieldId(farmId, entry.blockId())
+        .orElseThrow(() -> badRequest("Selecciona un bloque de esta finca."));
       if (fieldId != null && !fieldId.equals(blockFieldId)) throw badRequest("El bloque no pertenece al campo seleccionado.");
       return blockFieldId;
     }
-    if (fieldId != null && queries.values("SELECT id FROM field WHERE id = ? AND farm_id = ?", Long.class, fieldId, farmId).isEmpty()) {
+    if (fieldId != null && entries.findFieldId(farmId, fieldId).isEmpty()) {
       throw badRequest("Selecciona un campo de esta finca.");
     }
     return fieldId;
@@ -200,22 +176,32 @@ public class FinanceService {
   }
 
   private Entry entry(long farmId, long id) {
-    return queries.select(ENTRY_SELECT + "WHERE e.farm_id = ? AND e.id = ?", FinanceService::projectEntry, farmId, id)
-      .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Movimiento no encontrado."));
+    return entries.findEntry(farmId, id).map(FarmFinancialEntryRepository.EntryView::toEntry).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Movimiento no encontrado."));
   }
 
   private Budget budget(long farmId, YearMonth month) {
-    return queries.select("SELECT amount, updated_at FROM farm_monthly_budget WHERE farm_id = ? AND period_start = ?",
-      row -> new Budget(row.value("amount", BigDecimal.class), row.instant("updated_at")), farmId, month.atDay(1))
-      .stream().findFirst().orElse(null);
+    return budgets.findBudget(farmId, month.atDay(1)).orElse(null);
   }
 
-  private static Entry projectEntry(JpaSql.Row row) {
-    return new Entry(row.longValue("id"), row.longValue("farm_id"), row.date("entry_date"),
-      EntryType.valueOf(row.text("entry_type")), Category.valueOf(row.text("category")), row.value("amount", BigDecimal.class),
-      row.text("description"), row.value("field_id", Long.class), row.text("field_name"),
-      row.value("block_id", Long.class), row.text("block_code"), row.longValue("version"),
-      row.text("source_type"), row.value("source_id", Long.class));
+  private FarmFinancialEntry newEntry(long farmId, Long fieldId, Long blockId, UUID operationId, EntryData data) {
+    long userId = access.userId();
+    var entry = new FarmFinancialEntry();
+    entry.setFarmId(farmId);
+    entry.setFieldId(fieldId);
+    entry.setBlockId(blockId);
+    entry.setOperationId(operationId);
+    entry.setEntryDate(data.entryDate());
+    entry.setEntryType(data.type().name());
+    entry.setCategory(data.category().name());
+    entry.setAmount(data.amount());
+    entry.setDescription(data.description().trim());
+    entry.setCreatedBy(userId);
+    entry.setUpdatedBy(userId);
+    return entry;
+  }
+
+  private static boolean isUniqueViolation(DataIntegrityViolationException failure) {
+    return failure.getCause() instanceof ConstraintViolationException constraint && "23505".equals(constraint.getSQLState());
   }
 
   private static boolean sameEntry(Entry saved, EntryData request, Long fieldId) {

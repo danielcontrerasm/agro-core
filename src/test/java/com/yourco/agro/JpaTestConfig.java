@@ -1,6 +1,5 @@
 package com.yourco.agro;
 
-import com.yourco.agro.farm.repo.FarmRepository;
 import com.yourco.agro.persistence.JpaSql;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.tool.schema.internal.script.MultiLineSqlScriptExtractor;
@@ -24,7 +23,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @TestConfiguration(proxyBeanMethods = false)
 @EnableTransactionManagement
 @Import(JpaSql.class)
-@EnableJpaRepositories(basePackageClasses = FarmRepository.class)
+// Every module repository is available, as in the application context.
+@EnableJpaRepositories(basePackageClasses = AgroApplication.class)
 class JpaTestConfig {
   static LocalContainerEntityManagerFactoryBean database(String... scripts) throws IOException {
     StringBuilder schema = new StringBuilder();

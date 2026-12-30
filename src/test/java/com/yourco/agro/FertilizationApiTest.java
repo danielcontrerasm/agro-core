@@ -10,6 +10,9 @@ import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.tasks.FarmTaskTestConfiguration;
+import org.hibernate.jpa.boot.spi.TypeContributorList;
+import org.hibernate.type.SqlTypes;
+import org.hibernate.type.descriptor.jdbc.VarcharJdbcType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(FertilizationController.class)
 @Import({SecurityConfig.class, FarmAccess.class, FarmTaskTestConfiguration.class, FertilizationService.class, FertilizationCoverageService.class,
-  FertilizationCoverageRepository.class, FertilizationOccurrenceService.class, FertilizationOccurrenceRepository.class,
+  FertilizationOccurrenceService.class,
   InventoryService.class, FinanceService.class, FertilizationApiTest.Database.class})
 class FertilizationApiTest {
   @TestConfiguration
@@ -41,7 +44,7 @@ class FertilizationApiTest {
   static class Database {
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
-      return JpaTestConfig.database(
+      var factory = JpaTestConfig.database(
         "fertilization-schema.sql",
         "db/migration/V2__users_and_memberships.sql",
         "db/migration/V3__farm_tasks.sql",
@@ -60,6 +63,17 @@ class FertilizationApiTest {
         "db/migration/V36_2__fertilization_inventory_product.sql",
         "db/migration/V49__fertilization_occurrence_changes.sql"
       );
+      // H2 has no PostgreSQL named enums: field_event.event_type is TEXT in this schema, so bind it as text.
+      factory.getJpaPropertyMap().put("hibernate.type_contributors", (TypeContributorList) () -> List.of(
+        (types, services) -> types.contributeJdbcType(new NamedEnumAsVarcharJdbcType())));
+      return factory;
+    }
+
+    static class NamedEnumAsVarcharJdbcType extends VarcharJdbcType {
+      @Override
+      public int getJdbcTypeCode() {
+        return SqlTypes.NAMED_ENUM;
+      }
     }
   }
   @Autowired MockMvc mvc;

@@ -3,7 +3,10 @@ package com.yourco.agro;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
-import com.yourco.agro.auth.MembershipRepository;
+import com.yourco.agro.auth.FarmMembershipRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import com.yourco.agro.auth.UserService;
 import com.yourco.agro.farm.repo.FarmRepository;
 import com.yourco.agro.persistence.JpaSql;
@@ -46,8 +49,9 @@ class MembershipPostgresTest {
   @Autowired UserService users;
   @Autowired FarmRepository farms;
   @Autowired PlatformTransactionManager transactions;
+  @PersistenceContext EntityManager entityManager;
   @SpyBean FarmAccess access;
-  @SpyBean MembershipRepository memberships;
+  @SpyBean FarmMembershipRepository memberships;
 
   private long farmId;
   private AuthDtos.User owner;
@@ -108,10 +112,12 @@ class MembershipPostgresTest {
 
   @Test
   void assignRollsBackAndReleasesTheFarmWhenTheWriteFails() throws Exception {
+    // A spied Spring Data proxy has no real method to call, so a plain repository performs the write.
+    var writer = new JpaRepositoryFactory(entityManager).getRepository(FarmMembershipRepository.class);
     doAnswer(invocation -> {
-      invocation.callRealMethod();
+      writer.upsertRole(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
       throw new IllegalStateException("Failure after membership write");
-    }).when(memberships).assignRole(farmId, partner.id(), AuthDtos.Role.WORKER);
+    }).when(memberships).upsertRole(farmId, partner.id(), AuthDtos.Role.WORKER.name());
 
     assertThatThrownBy(() -> assign(owner, partner.email(), "WORKER"))
       .hasRootCauseMessage("Failure after membership write");
@@ -168,7 +174,7 @@ class MembershipPostgresTest {
 
   private void demotePartner() {
     independentTransaction().executeWithoutResult(status ->
-      memberships.assignRole(farmId, partner.id(), AuthDtos.Role.WORKER));
+      memberships.upsertRole(farmId, partner.id(), AuthDtos.Role.WORKER.name()));
   }
 
   private TransactionTemplate independentTransaction() {

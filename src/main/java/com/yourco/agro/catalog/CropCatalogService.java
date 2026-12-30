@@ -1,7 +1,6 @@
 package com.yourco.agro.catalog;
 
 import com.yourco.agro.auth.FarmAccess;
-import com.yourco.agro.persistence.JpaSql;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,57 +12,57 @@ import static com.yourco.agro.catalog.CropCatalogDtos.*;
 
 @Service
 public class CropCatalogService {
-  private final JpaSql queries;
+  private final CropCatalogRepository crops;
+  private final CropVarietyRepository varieties;
   private final FarmAccess access;
 
-  public CropCatalogService(JpaSql queries, FarmAccess access) {
-    this.queries = queries;
+  public CropCatalogService(CropCatalogRepository crops, CropVarietyRepository varieties, FarmAccess access) {
+    this.crops = crops;
+    this.varieties = varieties;
     this.access = access;
   }
 
   public List<Crop> list(long farmId) {
     access.require(farmId, false);
-    var crops = queries.select("""
-      SELECT id, farm_id, code, name, active
-      FROM crop_catalog WHERE farm_id = ? ORDER BY name, id
-      """, result -> new Crop(result.longValue("id"), result.longValue("farm_id"),
-      result.text("code"), result.text("name"), result.booleanValue("active"), List.of()), farmId);
-    var varieties = queries.select("""
-      SELECT id, crop_id, code, name, active
-      FROM crop_variety WHERE crop_id IN (SELECT id FROM crop_catalog WHERE farm_id = ?)
-      ORDER BY name, id
-      """, result -> new Variety(result.longValue("id"), result.longValue("crop_id"),
-      result.text("code"), result.text("name"), result.booleanValue("active")), farmId);
     var byCrop = new HashMap<Long, List<Variety>>();
-    for (var variety : varieties) byCrop.computeIfAbsent(variety.cropId(), ignored -> new ArrayList<>()).add(variety);
-    return crops.stream().map(crop -> new Crop(crop.id(), crop.farmId(), crop.code(), crop.name(), crop.active(),
-      byCrop.getOrDefault(crop.id(), List.of()))).toList();
+    for (var variety : varieties.findFarmVarieties(farmId)) {
+      byCrop.computeIfAbsent(variety.getCropId(), ignored -> new ArrayList<>()).add(toVariety(variety));
+    }
+    return crops.findByFarmIdOrderByNameAscIdAsc(farmId).stream()
+      .map(crop -> new Crop(crop.getId(), crop.getFarmId(), crop.getCode(), crop.getName(),
+        Boolean.TRUE.equals(crop.getActive()), byCrop.getOrDefault(crop.getId(), List.of())))
+      .toList();
   }
 
   @Transactional
   public Crop create(CreateCrop request) {
     access.requireAgronomic(request.farmId());
     String code = normalize(request.code());
-    if (exists("SELECT COUNT(*) FROM crop_catalog WHERE farm_id = ? AND code = ?", request.farmId(), code)) {
+    if (crops.existsByFarmIdAndCode(request.farmId(), code)) {
       throw conflict("Ya existe un cultivo con ese código en la finca");
     }
-    long id = queries.insert("INSERT INTO crop_catalog(farm_id,code,name,created_by) VALUES (?,?,?,?)",
-      request.farmId(), code, request.name().trim(), access.userId());
-    return list(request.farmId()).stream().filter(crop -> crop.id().equals(id)).findFirst().orElseThrow();
+    var crop = new CropCatalog();
+    crop.setFarmId(request.farmId());
+    crop.setCode(code);
+    crop.setName(request.name().trim());
+    crop.setCreatedBy(access.userId());
+    long id = crops.saveAndFlush(crop).getId();
+    return list(request.farmId()).stream().filter(listed -> listed.id().equals(id)).findFirst().orElseThrow();
   }
 
   @Transactional
   public Variety createVariety(long cropId, CreateVariety request) {
-    var crop = crop(cropId, true);
-    long selectedCropId = ((Number) crop.get("id")).longValue();
+    var crop = requireActiveCrop(cropId);
     String code = normalize(request.code());
-    if (exists("SELECT COUNT(*) FROM crop_variety WHERE crop_id = ? AND code = ?", selectedCropId, code)) {
+    if (varieties.existsByCropIdAndCode(crop.getId(), code)) {
       throw conflict("Ya existe una variedad con ese código en el cultivo");
     }
-    long id = queries.insert("INSERT INTO crop_variety(crop_id,code,name,created_by) VALUES (?,?,?,?)",
-      selectedCropId, code, request.name().trim(), access.userId());
-    return queries.selectOne("SELECT id,crop_id,code,name,active FROM crop_variety WHERE id=?",
-      result -> new Variety(result.longValue("id"), result.longValue("crop_id"), result.text("code"), result.text("name"), result.booleanValue("active")), id);
+    var variety = new CropVariety();
+    variety.setCropId(crop.getId());
+    variety.setCode(code);
+    variety.setName(request.name().trim());
+    variety.setCreatedBy(access.userId());
+    return toVariety(varieties.saveAndFlush(variety));
   }
 
   public Selection resolve(long farmId, Long cropId, Long varietyId) {
@@ -72,31 +71,26 @@ public class CropCatalogService {
       if (varietyId != null) throw bad("Selecciona el cultivo antes de la variedad");
       return null;
     }
-    var selectedCrop = queries.select("SELECT id,name FROM crop_catalog WHERE id=? AND farm_id=? AND active=TRUE",
-      result -> new AbstractMap.SimpleEntry<>(result.longValue("id"), result.text("name")), cropId, farmId)
-      .stream().findFirst().orElseThrow(() -> bad("El cultivo no pertenece a la finca o está inactivo"));
-    if (varietyId == null) return new Selection(selectedCrop.getKey(), null, selectedCrop.getValue(), null);
-    var selectedVariety = queries.select("""
-      SELECT id,name FROM crop_variety WHERE id=? AND crop_id=? AND active=TRUE
-      """, result -> new AbstractMap.SimpleEntry<>(result.longValue("id"), result.text("name")), varietyId, cropId)
-      .stream().findFirst().orElseThrow(() -> bad("La variedad no pertenece al cultivo o está inactiva"));
-    return new Selection(selectedCrop.getKey(), selectedVariety.getKey(), selectedCrop.getValue(), selectedVariety.getValue());
+    var selectedCrop = crops.findByIdAndFarmIdAndActiveTrue(cropId, farmId)
+      .orElseThrow(() -> bad("El cultivo no pertenece a la finca o está inactivo"));
+    if (varietyId == null) return new Selection(selectedCrop.getId(), null, selectedCrop.getName(), null);
+    var selectedVariety = varieties.findByIdAndCropIdAndActiveTrue(varietyId, cropId)
+      .orElseThrow(() -> bad("La variedad no pertenece al cultivo o está inactiva"));
+    return new Selection(selectedCrop.getId(), selectedVariety.getId(), selectedCrop.getName(), selectedVariety.getName());
   }
 
-  private Map<String, Object> crop(long id, boolean manage) {
-    var rows = queries.rows("SELECT * FROM crop_catalog WHERE id=?", id);
-    if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cultivo no encontrado");
-    var row = rows.get(0);
-    if (manage) access.requireAgronomic(((Number) row.get("farm_id")).longValue());
-    else access.require(((Number) row.get("farm_id")).longValue(), false);
-    if (!Boolean.TRUE.equals(row.get("active"))) throw bad("El cultivo está inactivo");
-    return row;
+  private CropCatalog requireActiveCrop(long id) {
+    var crop = crops.findById(id)
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Cultivo no encontrado"));
+    access.requireAgronomic(crop.getFarmId());
+    if (!Boolean.TRUE.equals(crop.getActive())) throw bad("El cultivo está inactivo");
+    return crop;
   }
 
-  private boolean exists(String query, Object... values) {
-    return queries.value(query, Integer.class, values) > 0;
+  private Variety toVariety(CropVariety variety) {
+    return new Variety(variety.getId(), variety.getCropId(), variety.getCode(), variety.getName(),
+      Boolean.TRUE.equals(variety.getActive()));
   }
-
 
   private String normalize(String value) { return value.trim().toLowerCase(Locale.ROOT); }
   private ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }

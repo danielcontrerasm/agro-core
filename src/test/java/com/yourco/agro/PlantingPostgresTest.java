@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -660,6 +661,148 @@ class PlantingPostgresTest {
     }
     mvc.perform(get(assigneesPath).param("farmId", String.valueOf(farmId)).with(authentication(principal(worker))))
       .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void createdPlanAssessmentAndCheckReturnTheirStoredColumns() throws Exception {
+    String planBody = body(write("planting/plans", draftRequest(cycleId, 100)).andExpect(status().isCreated()));
+    var plan = json.readTree(planBody);
+    assertThat(fieldNames(plan)).containsExactly("id", "cycle_id", "material_lot_id", "planned_area_ha",
+      "planting_system", "row_spacing_m", "plant_spacing_m", "target_density_ha", "target_plants", "window_from",
+      "window_to", "responsible_id", "technical_basis", "status", "version", "task_id", "created_by", "approved_by",
+      "approved_at", "decision_reason", "canceled_by", "canceled_at", "created_at", "reserved_plants");
+    assertThat(planBody).contains("\"planned_area_ha\":1.000000", "\"row_spacing_m\":4.0000");
+    assertThat(plan.required("window_from").asText()).isEqualTo(FIRST_DAY.toString());
+    assertThat(plan.required("status").asText()).isEqualTo("DRAFT");
+    assertThat(plan.required("reserved_plants").asLong()).isZero();
+    assertThat(plan.required("created_at").isNull()).isFalse();
+
+    var canceled = save("planting/plans/" + plan.required("id").asLong() + "/cancel", APPROVAL, 200);
+    assertThat(canceled.required("status").asText()).isEqualTo("CANCELED");
+    assertThat(canceled.required("version").asLong()).isOne();
+    assertThat(canceled.required("canceled_by").asLong()).isEqualTo(responsibleId);
+    assertThat(canceled.required("canceled_at").isNull()).isFalse();
+
+    String lotBody = body(write("planting/material-lots", materialRequest()).andExpect(status().isCreated()));
+    assertThat(lotBody).contains("\"quantityReceived\":50.000", "\"quantityRemaining\":0,");
+
+    long rowId = createRow(blockId, "C-1");
+    var check = save("planting/cycles/" + cycleId + "/establishment-checks", mortalityCheck(rowId), 201);
+    assertThat(fieldNames(check)).containsExactly("id", "cycle_id", "checked_on", "plants_checked",
+      "surviving_plants", "dead_plants", "replaced_plants", "uniformity", "causes", "notes", "created_by",
+      "created_at", "row_id", "rowId");
+    assertThat(check.required("rowId").asLong()).isEqualTo(rowId);
+    save("planting/cycles/" + cycleId + "/stages", Map.of("stage", "VEGETATIVE", "observedOn", FIRST_DAY), 201);
+
+    String overviewBody = body(mvc.perform(get("/api/v1/planting").param("farmId", String.valueOf(farmId))
+      .with(authentication(principal(farmOwner)))).andExpect(status().isOk()));
+    assertThat(overviewBody).contains("\"plannedAreaHa\":0,", "\"executedAreaHa\":0,");
+    var cycle = json.readTree(overviewBody).required("cycles").required(0);
+    assertThat(fieldNames(cycle.required("siteAssessment"))).containsExactly("id", "cycle_id", "previous_use",
+      "neighboring_uses", "soil_analysis_id", "slope", "drainage", "flooding_risk", "wind_risk",
+      "contamination_risk", "phytosanitary_risk", "environmental_restrictions", "evidence_notes", "status",
+      "version", "created_by", "approved_by", "approved_at", "decision_reason", "created_at");
+    assertThat(fieldNames(cycle.required("plans").required(0))).containsExactly("id", "materiallotid",
+      "plannedareaha", "plantingsystem", "targetdensityha", "targetplants", "windowfrom", "windowto",
+      "responsibleid", "status", "taskid", "version");
+    assertThat(fieldNames(cycle.required("stageHistory").required(0)))
+      .containsExactly("id", "stage", "observedon", "notes", "createdby");
+  }
+
+  @Test
+  void siteAssessmentAcceptsOnlySoilAnalysesOfTheCycleBlockAndCanBeRejected() throws Exception {
+    long otherBlockId = queries.insert("""
+      INSERT INTO block(field_id,code,geom) SELECT field_id, 'OESTE', geom FROM block WHERE id=?
+      """, blockId);
+    long foreignAnalysis = queries.insert("""
+      INSERT INTO soil_analysis(block_id,sampled_on,details,created_by) VALUES (?, ?, 'pH 5.8', ?)
+      """, otherBlockId, FIRST_DAY, responsibleId);
+    long ownAnalysis = queries.insert("""
+      INSERT INTO soil_analysis(block_id,sampled_on,details,created_by) VALUES (?, ?, 'pH 6.1', ?)
+      """, blockId, FIRST_DAY, responsibleId);
+    long draftCycle = queries.insert("""
+      INSERT INTO crop_cycle(block_id,code,crop,variety,planned_planting_from,planned_planting_to,created_by)
+      VALUES (?, 'CICLO-SUELO', 'Plátano', 'Hartón', ?, ?, ?)
+      """, blockId, FIRST_DAY, SECOND_DAY, responsibleId);
+    String assessmentPath = "planting/cycles/" + draftCycle + "/site-assessment";
+    var assessment = new java.util.HashMap<String, Object>(Map.of("previousUse", "Pasto", "drainage", "Regular",
+      "floodingRisk", "Medio"));
+
+    assessment.put("soilAnalysisId", foreignAnalysis);
+    write(assessmentPath, assessment).andExpect(status().isBadRequest());
+    assessment.put("soilAnalysisId", ownAnalysis);
+    var created = save(assessmentPath, assessment, 201);
+    write(assessmentPath, assessment).andExpect(status().isConflict());
+
+    assertThat(created.required("soil_analysis_id").asLong()).isEqualTo(ownAnalysis);
+    assertThat(created.required("status").asText()).isEqualTo("DRAFT");
+    var rejected = save(assessmentPath + "/reject", APPROVAL, 200);
+    assertThat(rejected.required("siteAssessment").required("status").asText()).isEqualTo("REJECTED");
+    assertThat(rejected.required("siteAssessment").required("version").asLong()).isOne();
+    write(assessmentPath + "/approve", APPROVAL).andExpect(status().isConflict());
+    write("planting/plans", draftRequest(draftCycle, 100)).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void createCycleFollowsTheBlockRowAndTheActiveRegionalCalendar() throws Exception {
+    queries.execute("UPDATE farm SET region='Magdalena' WHERE id=?", farmId);
+    long cropId = createCrop("PLATANO-CAL");
+    var today = LocalDate.now();
+    var offSeason = today.plusMonths(6);
+    var rule = new java.util.HashMap<String, Object>(Map.of("farmId", farmId, "region", " Magdalena ",
+      "cropId", cropId, "seasonName", "Lluvias", "windowFromMonth", offSeason.getMonthValue(), "windowFromDay", 1,
+      "windowToMonth", offSeason.getMonthValue(), "windowToDay", 28, "perennial", false, "preparationLeadDays", 15));
+    var created = save("planting-calendars", rule, 201);
+    long ruleId = created.required("id").asLong();
+    assertThat(created.required("region").asText()).isEqualTo("Magdalena");
+    assertThat(created.required("crop").asText()).isEqualTo("Plátano");
+    write("planting-calendars", rule.clone()).andExpect(status().isConflict());
+
+    var cycle = new java.util.HashMap<String, Object>(Map.of("blockId", blockId, "cropId", cropId, "code", " NUEVO ",
+      "crop", "Plátano", "plannedPlantingFrom", today, "plannedPlantingTo", today));
+    write("planting/cycles", cycle).andExpect(status().isBadRequest());
+
+    rule.putAll(Map.of("windowFromMonth", 1, "windowToMonth", 12, "windowToDay", 31));
+    mvc.perform(put("/api/v1/planting-calendars/" + ruleId).with(authentication(principal(farmOwner))).with(csrf())
+        .contentType("application/json").content(json.writeValueAsBytes(rule)))
+      .andExpect(status().isOk());
+    var rules = mvc.perform(get("/api/v1/planting-calendars").param("farmId", String.valueOf(farmId))
+        .with(authentication(principal(farmOwner))))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    var listed = json.readTree(rules.getContentAsByteArray()).required(0);
+    assertThat(listed.required("windowToMonth").asInt()).isEqualTo(12);
+    assertThat(listed.required("active").asBoolean()).isTrue();
+
+    long otherBlockId = queries.insert("""
+      INSERT INTO block(field_id,code,geom) SELECT field_id, 'ESTE', geom FROM block WHERE id=?
+      """, blockId);
+    cycle.put("rowId", createRow(otherBlockId, "E-1"));
+    write("planting/cycles", cycle).andExpect(status().isBadRequest());
+    long rowId = createRow(blockId, "N-1");
+    cycle.put("rowId", rowId);
+    var planned = save("planting/cycles", cycle, 201);
+    assertThat(planned.required("code").asText()).isEqualTo("NUEVO");
+    assertThat(planned.required("cropId").asLong()).isEqualTo(cropId);
+    assertThat(planned.required("rowId").asLong()).isEqualTo(rowId);
+    assertThat(planned.required("status").asText()).isEqualTo("DRAFT");
+    assertThat(planned.required("stageHistory").required(0).required("observedon").asText()).isEqualTo(today.toString());
+
+    mvc.perform(delete("/api/v1/planting-calendars/" + ruleId).with(authentication(principal(farmOwner))).with(csrf()))
+      .andExpect(status().isNoContent());
+    var deactivated = mvc.perform(get("/api/v1/planting-calendars").param("farmId", String.valueOf(farmId))
+        .with(authentication(principal(farmOwner))))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    assertThat(json.readTree(deactivated.getContentAsByteArray()).required(0).required("active").asBoolean()).isFalse();
+  }
+
+  private static String body(ResultActions result) throws Exception {
+    return result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+  }
+
+  private static List<String> fieldNames(JsonNode node) {
+    var names = new java.util.ArrayList<String>();
+    node.fieldNames().forEachRemaining(names::add);
+    return names;
   }
 
   private ResultActions updateTask(JsonNode task, String nextStatus) throws Exception {

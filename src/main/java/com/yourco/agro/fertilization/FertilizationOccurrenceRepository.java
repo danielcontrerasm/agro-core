@@ -2,8 +2,12 @@ package com.yourco.agro.fertilization;
 
 import com.yourco.agro.fertilization.FertilizationDtos.OccurrenceAction;
 import com.yourco.agro.fertilization.FertilizationDtos.OccurrenceChange;
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.stereotype.Repository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -11,8 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-@Repository
-public class FertilizationOccurrenceRepository {
+interface FertilizationOccurrenceRepository extends Repository<FertilizationPlanTask, Long> {
   record Plan(String status, String recurrence) {}
 
   record ScheduledOccurrence(long id, long taskId, LocalDate originalDate, LocalDate scheduledDate,
@@ -25,121 +28,153 @@ public class FertilizationOccurrenceRepository {
 
   record AuditEntry(long occurrenceId, long previousVersion, OccurrenceChange change) {}
 
-  private static final String OCCURRENCE_SELECT = """
-    SELECT occurrence.id, occurrence.task_id, occurrence.occurrence_on, task.scheduled_date,
-      task.version, task.status, plan.total_quantity, occurrence.canceled_quantity,
-      COALESCE((SELECT SUM(application.quantity) FROM fertilization_application application
-        WHERE application.plan_id = plan.id AND (application.task_id = task.id
-          OR (plan.recurrence = 'NONE' AND application.task_id IS NULL))), 0) AS applied_quantity
-    FROM fertilization_plan_task occurrence
-    JOIN farm_task task ON task.id = occurrence.task_id
-    JOIN fertilization_plan plan ON plan.id = occurrence.plan_id
+  String OCCURRENCE_SELECT = """
+    select new com.yourco.agro.fertilization.FertilizationOccurrenceRepository$ScheduledOccurrence(
+      occurrence.id, occurrence.taskId, occurrence.occurrenceOn, task.scheduledDate, task.version, task.status,
+      plan.totalQuantity,
+      coalesce((select sum(application.quantity) from FertilizationApplication application
+        where application.planId = plan.id and (application.taskId = task.id
+          or (plan.recurrence = 'NONE' and application.taskId is null))), 0),
+      occurrence.canceledQuantity)
+    from FertilizationPlanTask occurrence
+    join FarmTask task on task.id = occurrence.taskId
+    join FertilizationPlan plan on plan.id = occurrence.planId
     """;
 
-  private final JpaSql queries;
+  @Query("select p.blockId from FertilizationPlan p where p.id = :planId")
+  Optional<Long> findPlanBlockId(@Param("planId") long planId);
 
-  public FertilizationOccurrenceRepository(JpaSql queries) {
-    this.queries = queries;
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("""
+    select new com.yourco.agro.fertilization.FertilizationOccurrenceRepository$Plan(p.status, p.recurrence)
+    from FertilizationPlan p where p.id = :planId
+    """)
+  Optional<Plan> lockPlan(@Param("planId") long planId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("""
+    select t.id from FarmTask t where t.id = :taskId
+    and exists (select 1 from FertilizationPlanTask o where o.planId = :planId and o.taskId = t.id)
+    """)
+  List<Long> findLockedTaskIds(@Param("planId") long planId, @Param("taskId") long taskId);
+
+  default boolean lockTask(long planId, long taskId) {
+    return !findLockedTaskIds(planId, taskId).isEmpty();
   }
 
-  Optional<Long> findPlanBlockId(long planId) {
-    return Optional.ofNullable(queries.value("SELECT block_id FROM fertilization_plan WHERE id = ?", Long.class, planId));
+  @Query(OCCURRENCE_SELECT + " where occurrence.planId = :planId and occurrence.taskId = :taskId")
+  Optional<ScheduledOccurrence> findOccurrence(@Param("planId") long planId, @Param("taskId") long taskId);
+
+  default ScheduledOccurrence getOccurrence(long planId, long taskId) {
+    return findOccurrence(planId, taskId).orElseThrow();
   }
 
-  Optional<Plan> lockPlan(long planId) {
-    return queries.select("SELECT status, recurrence FROM fertilization_plan WHERE id = ? FOR UPDATE",
-      row -> new Plan(row.text("status"), row.text("recurrence")), planId).stream().findFirst();
-  }
+  @Query(OCCURRENCE_SELECT + " where occurrence.planId = :planId order by task.scheduledDate, task.id")
+  List<ScheduledOccurrence> listOccurrences(@Param("planId") long planId);
 
-  boolean lockTask(long planId, long taskId) {
-    return !queries.values("""
-      SELECT id FROM farm_task WHERE id = ?
-      AND EXISTS (SELECT 1 FROM fertilization_plan_task WHERE plan_id = ? AND task_id = farm_task.id)
-      FOR UPDATE
-      """, Long.class, taskId, planId).isEmpty();
-  }
+  @Query("""
+    select count(occurrence) > 0 from FertilizationPlanTask occurrence
+    join FarmTask task on task.id = occurrence.taskId
+    where occurrence.planId = :planId and task.id <> :taskId and task.scheduledDate = :scheduledOn
+    """)
+  boolean hasScheduledOccurrence(@Param("planId") long planId, @Param("taskId") long taskId,
+    @Param("scheduledOn") LocalDate scheduledOn);
 
-  ScheduledOccurrence getOccurrence(long planId, long taskId) {
-    return queries.selectOne(OCCURRENCE_SELECT + " WHERE occurrence.plan_id = ? AND occurrence.task_id = ?",
-      FertilizationOccurrenceRepository::readOccurrence, planId, taskId);
-  }
+  @Query("""
+    select count(o) > 0 from FertilizationPlanTask o
+    where o.planId = :planId and o.taskId = :taskId and o.canceledQuantity > 0
+    """)
+  boolean isBalanceCanceled(@Param("planId") long planId, @Param("taskId") long taskId);
 
-  List<ScheduledOccurrence> listOccurrences(long planId) {
-    return queries.select(OCCURRENCE_SELECT + " WHERE occurrence.plan_id = ? ORDER BY task.scheduled_date, task.id",
-      FertilizationOccurrenceRepository::readOccurrence, planId);
-  }
+  // The link's occurrence_on is the original recurrence key used when generating tasks again.
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmTask t set t.scheduledDate = :scheduledOn, t.version = t.version + 1, t.updatedAt = instant
+    where t.id = :taskId
+    """)
+  int reschedule(@Param("taskId") long taskId, @Param("scheduledOn") LocalDate scheduledOn);
 
-  boolean hasScheduledOccurrence(long planId, long taskId, LocalDate scheduledOn) {
-    return Boolean.TRUE.equals(queries.value("""
-      SELECT EXISTS (SELECT 1 FROM fertilization_plan_task occurrence JOIN farm_task task ON task.id = occurrence.task_id
-        WHERE occurrence.plan_id = ? AND task.id <> ? AND task.scheduled_date = ?)
-      """, Boolean.class, planId, taskId, scheduledOn));
-  }
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("update FertilizationPlanTask o set o.canceledQuantity = :canceledQuantity where o.id = :occurrenceId")
+  int updateCanceledQuantity(@Param("occurrenceId") long occurrenceId,
+    @Param("canceledQuantity") BigDecimal canceledQuantity);
 
-  boolean isBalanceCanceled(long planId, long taskId) {
-    return Boolean.TRUE.equals(queries.value("""
-      SELECT EXISTS (SELECT 1 FROM fertilization_plan_task WHERE plan_id = ? AND task_id = ? AND canceled_quantity > 0)
-      """, Boolean.class, planId, taskId));
-  }
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmTask t set t.status = :status, t.fertilizationCanceled = :fertilizationCanceled,
+      t.version = t.version + 1, t.updatedAt = instant
+    where t.id = :taskId
+    """)
+  int updateCanceledTask(@Param("taskId") long taskId, @Param("status") String status,
+    @Param("fertilizationCanceled") boolean fertilizationCanceled);
 
-  void reschedule(long taskId, LocalDate scheduledOn) {
-    // The link's occurrence_on is the original recurrence key used when generating tasks again.
-    queries.execute("""
-      UPDATE farm_task SET scheduled_date = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-      """, scheduledOn, taskId);
-  }
-
-  void cancelBalance(ScheduledOccurrence occurrence, BigDecimal canceledQuantity) {
-    queries.execute("UPDATE fertilization_plan_task SET canceled_quantity = ? WHERE id = ?",
-      canceledQuantity, occurrence.id());
+  default void cancelBalance(ScheduledOccurrence occurrence, BigDecimal canceledQuantity) {
+    updateCanceledQuantity(occurrence.id(), canceledQuantity);
     boolean withoutApplications = occurrence.appliedQuantity().signum() == 0;
-    queries.execute("""
-      UPDATE farm_task SET status = ?, fertilization_canceled = ?, version = version + 1,
-        updated_at = CURRENT_TIMESTAMP WHERE id = ?
-      """, withoutApplications ? "blocked" : occurrence.taskStatus(), withoutApplications, occurrence.taskId());
+    updateCanceledTask(occurrence.taskId(), withoutApplications ? "blocked" : occurrence.taskStatus(),
+      withoutApplications);
   }
 
-  void recordChange(ScheduledOccurrence occurrence, UUID operationId, OccurrenceAction action, String reason,
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into FertilizationOccurrenceChange (occurrenceId, operationId, action, previousVersion,
+      previousOccurrenceOn, occurrenceOn, appliedQuantity, previousPendingQuantity, pendingQuantity,
+      canceledQuantity, reason, changedBy)
+    values (:occurrenceId, :operationId, :action, :previousVersion, :previousOccurrenceOn, :occurrenceOn,
+      :appliedQuantity, :previousPendingQuantity, :pendingQuantity, :canceledQuantity, :reason, :changedBy)
+    """)
+  int insertChange(@Param("occurrenceId") long occurrenceId, @Param("operationId") UUID operationId,
+    @Param("action") String action, @Param("previousVersion") long previousVersion,
+    @Param("previousOccurrenceOn") LocalDate previousOccurrenceOn, @Param("occurrenceOn") LocalDate occurrenceOn,
+    @Param("appliedQuantity") BigDecimal appliedQuantity,
+    @Param("previousPendingQuantity") BigDecimal previousPendingQuantity,
+    @Param("pendingQuantity") BigDecimal pendingQuantity, @Param("canceledQuantity") BigDecimal canceledQuantity,
+    @Param("reason") String reason, @Param("changedBy") long changedBy);
+
+  default void recordChange(ScheduledOccurrence occurrence, UUID operationId, OccurrenceAction action, String reason,
     long actorId, LocalDate scheduledOn, BigDecimal pendingQuantity, BigDecimal canceledQuantity) {
-    queries.execute("""
-      INSERT INTO fertilization_occurrence_change (occurrence_id, operation_id, action, previous_version,
-        previous_occurrence_on, occurrence_on, applied_quantity, previous_pending_quantity, pending_quantity,
-        canceled_quantity, reason, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, occurrence.id(), operationId, action.name(), occurrence.version(), occurrence.scheduledDate(), scheduledOn,
-      occurrence.appliedQuantity(), occurrence.pendingQuantity(), pendingQuantity, canceledQuantity, reason, actorId);
+    insertChange(occurrence.id(), operationId, action.name(), occurrence.version(), occurrence.scheduledDate(),
+      scheduledOn, occurrence.appliedQuantity(), occurrence.pendingQuantity(), pendingQuantity, canceledQuantity,
+      reason, actorId);
   }
 
-  Optional<AuditEntry> findChange(long occurrenceId, UUID operationId) {
-    return queries.select("SELECT * FROM fertilization_occurrence_change WHERE occurrence_id = ? AND operation_id = ?",
-      FertilizationOccurrenceRepository::readChange, occurrenceId, operationId).stream().findFirst();
+  @Query("""
+    select audit from FertilizationOccurrenceChange audit
+    where audit.occurrenceId = :occurrenceId and audit.operationId = :operationId
+    """)
+  Optional<FertilizationOccurrenceChange> findChangeEntry(@Param("occurrenceId") long occurrenceId,
+    @Param("operationId") UUID operationId);
+
+  default Optional<AuditEntry> findChange(long occurrenceId, UUID operationId) {
+    return findChangeEntry(occurrenceId, operationId).map(FertilizationOccurrenceRepository::toAuditEntry);
   }
 
-  List<AuditEntry> listPlanHistory(long planId) {
-    return queries.select("""
-      SELECT audit.* FROM fertilization_occurrence_change audit
-      JOIN fertilization_plan_task occurrence ON occurrence.id = audit.occurrence_id
-      WHERE occurrence.plan_id = ? ORDER BY audit.id DESC
-      """, FertilizationOccurrenceRepository::readChange, planId);
+  @Query("""
+    select audit from FertilizationOccurrenceChange audit
+    join FertilizationPlanTask occurrence on occurrence.id = audit.occurrenceId
+    where occurrence.planId = :planId order by audit.id desc
+    """)
+  List<FertilizationOccurrenceChange> findPlanChanges(@Param("planId") long planId);
+
+  default List<AuditEntry> listPlanHistory(long planId) {
+    return findPlanChanges(planId).stream().map(FertilizationOccurrenceRepository::toAuditEntry).toList();
   }
 
-  List<OccurrenceChange> listHistory(long occurrenceId) {
-    return queries.select("SELECT * FROM fertilization_occurrence_change WHERE occurrence_id = ? ORDER BY id DESC",
-      row -> readChange(row).change(), occurrenceId);
+  @Query("""
+    select audit from FertilizationOccurrenceChange audit
+    where audit.occurrenceId = :occurrenceId order by audit.id desc
+    """)
+  List<FertilizationOccurrenceChange> findOccurrenceChanges(@Param("occurrenceId") long occurrenceId);
+
+  default List<OccurrenceChange> listHistory(long occurrenceId) {
+    return findOccurrenceChanges(occurrenceId).stream().map(audit -> toAuditEntry(audit).change()).toList();
   }
 
-  private static ScheduledOccurrence readOccurrence(JpaSql.Row row) {
-    return new ScheduledOccurrence(row.longValue("id"), row.longValue("task_id"), row.date("occurrence_on"),
-      row.date("scheduled_date"), row.longValue("version"), row.text("status"),
-      row.value("total_quantity", BigDecimal.class), row.value("applied_quantity", BigDecimal.class),
-      row.value("canceled_quantity", BigDecimal.class));
-  }
-
-  private static AuditEntry readChange(JpaSql.Row row) {
-    var change = new OccurrenceChange(row.value("operation_id", UUID.class), OccurrenceAction.valueOf(row.text("action")),
-      row.text("reason"), row.longValue("changed_by"), row.instant("changed_at"), row.date("previous_occurrence_on"),
-      row.date("occurrence_on"), row.value("applied_quantity", BigDecimal.class),
-      row.value("previous_pending_quantity", BigDecimal.class), row.value("pending_quantity", BigDecimal.class),
-      row.value("canceled_quantity", BigDecimal.class));
-    return new AuditEntry(row.longValue("occurrence_id"), row.longValue("previous_version"), change);
+  private static AuditEntry toAuditEntry(FertilizationOccurrenceChange audit) {
+    var change = new OccurrenceChange(audit.getOperationId(), OccurrenceAction.valueOf(audit.getAction()),
+      audit.getReason(), audit.getChangedBy(), audit.getChangedAt(), audit.getPreviousOccurrenceOn(),
+      audit.getOccurrenceOn(), audit.getAppliedQuantity(), audit.getPreviousPendingQuantity(),
+      audit.getPendingQuantity(), audit.getCanceledQuantity());
+    return new AuditEntry(audit.getOccurrenceId(), audit.getPreviousVersion(), change);
   }
 }

@@ -1,9 +1,9 @@
 package com.yourco.agro.inspections;
 
 import com.yourco.agro.auth.FarmAccess;
-import com.yourco.agro.persistence.JpaSql;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.event.EventListener;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,40 +20,24 @@ import static com.yourco.agro.inspections.InspectionMonitoringDtos.*;
 
 @Service
 public class InspectionMonitoringService {
-  private static final String PLAN_SELECT = """
-    SELECT p.*, f.farm_id, problem.active AS problem_active, i.id AS last_inspection_id, i.inspected_at AS last_inspected_at
-    FROM phytosanitary_monitoring_plan p
-    JOIN phytosanitary_problem problem ON problem.code = p.problem_code
-    JOIN block b ON b.id = p.block_id
-    JOIN field f ON f.id = b.field_id
-    LEFT JOIN phytosanitary_inspection i ON i.id = (
-      SELECT visit.id FROM phytosanitary_inspection visit
-      WHERE visit.block_id = p.block_id AND visit.problem_code = p.problem_code
-        AND visit.canceled_at IS NULL
-      ORDER BY visit.inspected_at DESC, visit.id DESC LIMIT 1
-    )
-    """;
-  private static final String ALERT_SELECT = """
-    SELECT a.*, p.block_id, p.problem_code, f.farm_id, i.canceled_at AS inspection_canceled_at
-    FROM phytosanitary_monitoring_alert a
-    JOIN phytosanitary_monitoring_plan p ON p.id = a.plan_id
-    JOIN phytosanitary_inspection i ON i.id = a.inspection_id
-    JOIN block b ON b.id = p.block_id
-    JOIN field f ON f.id = b.field_id
-    """;
-  private final JpaSql queries;
+  private final PhytosanitaryMonitoringPlanRepository plans;
+  private final PhytosanitaryMonitoringAlertRepository alerts;
+  private final PhytosanitaryProblemRepository problems;
   private final FarmAccess access;
 
-  public InspectionMonitoringService(JpaSql queries, FarmAccess access) {
-    this.queries = queries;
+  public InspectionMonitoringService(PhytosanitaryMonitoringPlanRepository plans,
+                                     PhytosanitaryMonitoringAlertRepository alerts,
+                                     PhytosanitaryProblemRepository problems, FarmAccess access) {
+    this.plans = plans;
+    this.alerts = alerts;
+    this.problems = problems;
     this.access = access;
   }
 
   public List<Plan> plans(long farmId) {
     access.require(farmId, false);
     var today = LocalDate.now(ZoneOffset.UTC);
-    return queries.select(PLAN_SELECT + " WHERE f.farm_id = ? ORDER BY p.block_id, p.problem_code",
-      row -> plan(row, today), farmId);
+    return plans.findFarmViews(farmId).stream().map(view -> plan(view, today)).toList();
   }
 
   @Transactional
@@ -67,14 +51,20 @@ public class InspectionMonitoringService {
     String problem = InspectionService.normalizeCode(request.problemCode());
     requireActiveProblem(problem);
     checkRange(request.startDate(), request.incidenceThresholdPercent());
+    var plan = new PhytosanitaryMonitoringPlan();
+    plan.setBlockId(request.blockId());
+    plan.setProblemCode(problem);
+    plan.setStartDate(request.startDate());
+    plan.setIntervalDays(request.intervalDays());
+    plan.setIncidenceThresholdPercent(request.incidenceThresholdPercent());
     long id;
     try {
-      id = queries.insert("""
-        INSERT INTO phytosanitary_monitoring_plan (block_id, problem_code, start_date, interval_days, incidence_threshold_percent)
-        VALUES (?, ?, ?, ?, ?)
-        """, request.blockId(), problem, request.startDate(), request.intervalDays(), request.incidenceThresholdPercent());
-    } catch (DuplicateKeyException duplicate) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe un plan para este bloque y problema");
+      id = plans.saveAndFlush(plan).getId();
+    } catch (DataIntegrityViolationException exception) {
+      if (exception.getCause() instanceof ConstraintViolationException constraint && "23505".equals(constraint.getSQLState())) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe un plan para este bloque y problema");
+      }
+      throw exception;
     }
     return findPlan(id);
   }
@@ -84,11 +74,8 @@ public class InspectionMonitoringService {
     var plan = findPlan(id);
     access.requireAgronomic(plan.farmId());
     checkRange(request.startDate(), request.incidenceThresholdPercent());
-    int changed = queries.execute("""
-      UPDATE phytosanitary_monitoring_plan
-      SET start_date = ?, interval_days = ?, incidence_threshold_percent = ?, version = version + 1
-      WHERE id = ? AND version = ?
-      """, request.startDate(), request.intervalDays(), request.incidenceThresholdPercent(), id, request.version());
+    int changed = plans.updateSchedule(id, request.version(), request.startDate(), request.intervalDays(),
+      request.incidenceThresholdPercent());
     requirePlanChanged(changed);
     return findPlan(id);
   }
@@ -98,28 +85,21 @@ public class InspectionMonitoringService {
     var plan = findPlan(id);
     access.requireAgronomic(plan.farmId());
     if (request.active()) requireActiveProblem(plan.problemCode());
-    int changed = queries.execute("""
-      UPDATE phytosanitary_monitoring_plan SET active = ?, version = version + 1 WHERE id = ? AND version = ?
-      """, request.active(), id, request.version());
+    int changed = plans.updateActive(id, request.version(), request.active());
     requirePlanChanged(changed);
     return findPlan(id);
   }
 
   public List<Alert> alerts(long farmId) {
     access.require(farmId, false);
-    return queries.select(ALERT_SELECT + " WHERE f.farm_id = ? ORDER BY a.created_at DESC, a.id DESC",
-      InspectionMonitoringService::alert, farmId);
+    return alerts.findFarmAlerts(farmId).stream().map(PhytosanitaryMonitoringAlertRepository.AlertView::toAlert).toList();
   }
 
   @Transactional
   public Alert reviewAlert(long id, ReviewAlertRequest request) {
     var alert = findAlert(id);
     access.requireAgronomic(alert.farmId());
-    int changed = queries.execute("""
-      UPDATE phytosanitary_monitoring_alert
-      SET review_notes = ?, reviewed_at = ?, reviewed_by_user_id = ?, version = version + 1
-      WHERE id = ? AND version = ? AND reviewed_at IS NULL
-      """, request.reviewNotes().trim(), Instant.now(), access.userId(), id, request.version());
+    int changed = alerts.review(id, request.version(), request.reviewNotes().trim(), Instant.now(), access.userId());
     if (changed == 0) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "La alerta ya fue revisada o su versión cambió");
     }
@@ -129,28 +109,23 @@ public class InspectionMonitoringService {
   @EventListener
   void recordThresholdAlert(InspectionService.Recorded event) {
     var inspection = event.inspection();
-    queries.execute("""
-      INSERT INTO phytosanitary_monitoring_alert (plan_id, inspection_id, incidence_percent, threshold_percent)
-      SELECT id, ?, ?, incidence_threshold_percent FROM phytosanitary_monitoring_plan
-      WHERE block_id = ? AND problem_code = ? AND active = TRUE AND start_date <= ?
-        AND incidence_threshold_percent <= ?
-      """, inspection.id(), inspection.incidencePercent(), inspection.blockId(), inspection.problemCode(),
-      inspection.inspectedAt().atZone(ZoneOffset.UTC).toLocalDate(), inspection.incidencePercent());
+    alerts.recordThresholdAlerts(inspection.id(), inspection.incidencePercent(), inspection.blockId(),
+      inspection.problemCode(), inspection.inspectedAt().atZone(ZoneOffset.UTC).toLocalDate());
   }
 
   private Plan findPlan(long id) {
     var today = LocalDate.now(ZoneOffset.UTC);
-    return queries.select(PLAN_SELECT + " WHERE p.id = ?", row -> plan(row, today), id).stream().findFirst()
+    return plans.findView(id).map(view -> plan(view, today))
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Plan de monitoreo no encontrado"));
   }
 
   private Alert findAlert(long id) {
-    return queries.select(ALERT_SELECT + " WHERE a.id = ?", InspectionMonitoringService::alert, id).stream().findFirst()
+    return alerts.findAlert(id).map(PhytosanitaryMonitoringAlertRepository.AlertView::toAlert)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Alerta de monitoreo no encontrada"));
   }
 
   private void requireActiveProblem(String code) {
-    if (queries.value("SELECT COUNT(*) FROM phytosanitary_problem WHERE code = ? AND active = TRUE", Long.class, code) == 0) {
+    if (!problems.existsByCodeAndActiveTrue(code)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Problema sanitario desconocido o inactivo");
     }
   }
@@ -165,32 +140,21 @@ public class InspectionMonitoringService {
     if (changed == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "El plan cambió; actualiza antes de editar");
   }
 
-  private static Plan plan(JpaSql.Row row, LocalDate today) {
-    var start = row.date("start_date");
-    int interval = row.intValue("interval_days");
-    var inspectedAt = row.instant("last_inspected_at");
+  private static Plan plan(PhytosanitaryMonitoringPlanRepository.PlanView view, LocalDate today) {
+    var start = view.startDate();
+    int interval = view.intervalDays();
+    var inspectedAt = view.lastInspectedAt();
     var lastInspectionDate = inspectedAt == null ? null : inspectedAt.atZone(ZoneOffset.UTC).toLocalDate();
     if (lastInspectionDate != null && lastInspectionDate.isBefore(start)) lastInspectionDate = null;
-    var lastInspectionId = lastInspectionDate == null ? null : row.value("last_inspection_id", Long.class);
-    boolean active = row.booleanValue("active");
+    var lastInspectionId = lastInspectionDate == null ? null : view.lastInspectionId();
+    boolean active = Boolean.TRUE.equals(view.active());
     LocalDate nextDue = null;
-    if (active && row.booleanValue("problem_active")) {
+    if (active && Boolean.TRUE.equals(view.problemActive())) {
       long completedWindows = lastInspectionDate == null ? 0 : ChronoUnit.DAYS.between(start, lastInspectionDate) / interval + 1;
       nextDue = start.plusDays(completedWindows * interval);
     }
-    return new Plan(row.longValue("id"), row.longValue("farm_id"), row.longValue("block_id"),
-      row.text("problem_code"), start, interval, row.value("incidence_threshold_percent", Double.class),
-      active, row.longValue("version"), nextDue, lastInspectionId, lastInspectionDate,
+    return new Plan(view.id(), view.farmId(), view.blockId(), view.problemCode(), start, interval,
+      view.incidenceThresholdPercent(), active, view.version(), nextDue, lastInspectionId, lastInspectionDate,
       nextDue != null && nextDue.isBefore(today));
-  }
-
-  private static Alert alert(JpaSql.Row row) {
-    var reviewedAt = row.instant("reviewed_at");
-    return new Alert(row.longValue("id"), row.longValue("plan_id"), row.longValue("inspection_id"),
-      row.longValue("farm_id"), row.longValue("block_id"), row.text("problem_code"),
-      row.doubleValue("incidence_percent"), row.doubleValue("threshold_percent"), row.instant("created_at"),
-      reviewedAt == null ? AlertStatus.OPEN : AlertStatus.REVIEWED, row.text("review_notes"),
-      row.value("reviewed_by_user_id", Long.class), reviewedAt, row.longValue("version"),
-      row.instant("inspection_canceled_at"));
   }
 }

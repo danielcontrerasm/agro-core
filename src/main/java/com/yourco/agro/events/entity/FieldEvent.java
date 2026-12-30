@@ -52,6 +52,10 @@ public class FieldEvent {
   @Column(name="created_at", nullable = false)
   private Instant createdAt = Instant.now();
 
+  // Written only by legacy observation edits; kept out of entity writes and the event JSON.
+  @Column(name="legacy_observation_version", nullable = false, insertable = false, updatable = false)
+  private Long legacyObservationVersion;
+
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
 

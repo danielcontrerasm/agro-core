@@ -146,6 +146,30 @@ class InventoryApiTest {
       .andExpect(jsonPath("$.lots[0].stockValueCop").value(25.50)).andExpect(jsonPath("$.lots[0].balance").value(2.000001));
   }
 
+  @Test
+  void movementPagesContinueBeforeTheLastListedMovement() throws Exception {
+    long lotId = createLot(createProduct(), "fresh", null);
+    for (int index = 0; index < 52; index++) {
+      write("/movements", 1, movement(10, lotId, UUID.randomUUID(), "IN", "1")).andExpect(status().isCreated());
+    }
+    var first = json.readTree(mvc.perform(get(API + "/movements").param("farmId", "10").with(authentication(user(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(50))
+      .andReturn().getResponse().getContentAsString());
+    long nextBeforeId = first.get("nextBeforeId").asLong();
+    assertThat(nextBeforeId).isEqualTo(first.get("entries").get(49).get("id").asLong());
+
+    var second = json.readTree(mvc.perform(get(API + "/movements").param("farmId", "10")
+        .param("beforeId", String.valueOf(nextBeforeId)).with(authentication(user(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(2))
+      .andExpect(jsonPath("$.nextBeforeId").doesNotExist())
+      .andReturn().getResponse().getContentAsString());
+    for (var entry : second.get("entries")) {
+      assertThat(entry.get("id").asLong()).isLessThan(nextBeforeId);
+    }
+    assertThat(second.get("entries").get(0).get("id").asLong())
+      .isGreaterThan(second.get("entries").get(1).get("id").asLong());
+  }
+
   private long createProduct() throws Exception {
     return id(write("/products", 1, Map.of("farmId", 10, "code", "npk", "name", "NPK", "category", "Fertilizantes", "unit", "kg", "minimum", "3"))
       .andExpect(status().isCreated()).andExpect(jsonPath("$.code").value("NPK")));

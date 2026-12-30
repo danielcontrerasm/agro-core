@@ -7,11 +7,8 @@ import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionLaboratoryController;
-import com.yourco.agro.inspections.InspectionFocusRepository;
-import com.yourco.agro.inspections.LaboratoryResultRepository;
 import com.yourco.agro.inspections.InspectionLaboratoryService;
 import com.yourco.agro.inspections.InspectionService;
-import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,8 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({InspectionController.class, InspectionLaboratoryController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InspectionLaboratoryService.class,
-  InspectionFocusRepository.class, LaboratoryResultRepository.class, InventoryService.class, FinanceService.class,
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionLaboratoryService.class,
+  InventoryService.class, FinanceService.class,
   InspectionLaboratoryApiTest.DatabaseConfig.class})
 class InspectionLaboratoryApiTest {
   private static final String INSPECTION = "/api/v1/inspections/30";
@@ -67,7 +64,7 @@ class InspectionLaboratoryApiTest {
         "db/migration/V22__phytosanitary_catalog_and_inspection_area.sql",
         "db/migration/V34__inspection_laboratory_results.sql",
         "laboratory-sample-schema.sql",
-        "db/migration/V43__laboratory_sample_and_report.sql");
+        "db/migration/V43__laboratory_sample_and_report.sql", "inspection-visit-schema.sql");
     }
   }
 

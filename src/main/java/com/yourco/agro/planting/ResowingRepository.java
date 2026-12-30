@@ -1,162 +1,70 @@
 package com.yourco.agro.planting;
 
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 import static com.yourco.agro.planting.ResowingDtos.*;
 
-@Repository
-class ResowingRepository {
-  private final JpaSql queries;
-
-  ResowingRepository(JpaSql queries) {
-    this.queries = queries;
-  }
-
-  record MortalityCheck(long id, long cycleId, long blockId, long farmId, Long rowId, String rowCode,
-                        LocalDate checkedOn, int deadPlants, int replacedPlants) {}
-
-  Optional<MortalityCheck> findMortalityCheck(long checkId) {
-    return queries.select("""
-      SELECT s.id, s.cycle_id, c.block_id, f.farm_id, r.id AS row_id, r.row_code, s.checked_on, s.dead_plants, s.replaced_plants
-      FROM planting_establishment_check s JOIN crop_cycle c ON c.id = s.cycle_id
-      JOIN block b ON b.id = c.block_id JOIN field f ON f.id = b.field_id
-      LEFT JOIN row_line r ON r.id = s.row_id AND r.block_id = b.id
-      WHERE s.id = ?
-      """, row -> new MortalityCheck(row.longValue("id"), row.longValue("cycle_id"), row.longValue("block_id"),
-      row.longValue("farm_id"), row.value("row_id", Long.class), row.text("row_code"), row.date("checked_on"),
-      row.intValue("dead_plants"), row.intValue("replaced_plants")), checkId).stream().findFirst();
-  }
-
-  boolean isRowInBlock(long rowId, long blockId) {
-    return !queries.values("SELECT id FROM row_line WHERE id = ? AND block_id = ?", Long.class, rowId, blockId).isEmpty();
-  }
-
-  long saveCheck(long cycleId, Long rowId, PlantingDtos.EstablishmentCheckRequest request, long userId) {
-    return queries.insert("""
-      INSERT INTO planting_establishment_check(cycle_id, row_id, checked_on, plants_checked, surviving_plants,
-        dead_plants, replaced_plants, uniformity, causes, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, cycleId, rowId, request.checkedOn(), request.plantsChecked(), request.survivingPlants(), request.deadPlants(),
-      request.replacedPlants(), request.uniformity(), request.causes(), request.notes(), userId);
-  }
-
-  List<Map<String, Object>> listChecks(long cycleId) {
-    return queries.select("""
-      SELECT id, row_id, checked_on, plants_checked, surviving_plants, dead_plants, replaced_plants,
-        uniformity, causes, notes, created_by FROM planting_establishment_check
-      WHERE cycle_id = ? ORDER BY checked_on DESC, id DESC
-      """, row -> {
-        var check = new LinkedHashMap<String, Object>();
-        check.put("id", row.longValue("id"));
-        check.put("rowId", row.value("row_id", Long.class));
-        check.put("checkedOn", row.date("checked_on"));
-        check.put("plantsChecked", row.intValue("plants_checked"));
-        check.put("survivingPlants", row.intValue("surviving_plants"));
-        check.put("deadPlants", row.intValue("dead_plants"));
-        check.put("replacedPlants", row.intValue("replaced_plants"));
-        check.put("createdBy", row.longValue("created_by"));
-        check.put("uniformity", row.text("uniformity"));
-        check.put("causes", row.text("causes"));
-        check.put("notes", row.text("notes"));
-        // Older clients received the lowercase SQL aliases from JpaSql.
-        for (String key : List.of("checkedOn", "plantsChecked", "survivingPlants", "deadPlants", "replacedPlants", "createdBy")) {
-          check.put(key.toLowerCase(java.util.Locale.ROOT), check.get(key));
-        }
-        return check;
-      }, cycleId);
-  }
-
-  private static final String SELECT_RESOWING = """
-    SELECT r.id, s.cycle_id, r.check_id, s.row_id, r.material_lot_id, r.task_id, t.assignee_id,
-      t.scheduled_date, r.planned_plants, r.status, r.executed_on, r.replanted_plants, r.verified_on, r.established_plants
-    FROM planting_resowing r JOIN planting_establishment_check s ON s.id = r.check_id
-    JOIN farm_task t ON t.id = r.task_id
+interface ResowingRepository extends JpaRepository<PlantingResowing, Long> {
+  String RESOWING_VIEW = """
+    select new com.yourco.agro.planting.ResowingRepository$ResowingView(
+      r.id, s.cycleId, r.checkId, s.rowId, r.materialLotId, r.taskId, t.assigneeId, t.scheduledDate,
+      r.plannedPlants, r.status, r.executedOn, r.replantedPlants, r.verifiedOn, r.establishedPlants)
+    from PlantingResowing r
+    join PlantingEstablishmentCheck s on s.id = r.checkId
+    join FarmTask t on t.id = r.taskId
     """;
 
-  List<Resowing> list(long farmId) {
-    return queries.select(SELECT_RESOWING + "WHERE t.farm_id = ? ORDER BY t.scheduled_date DESC, r.id DESC",
-      this::mapResowing, farmId);
-  }
+  @Query(RESOWING_VIEW + " where t.farmId = :farmId order by t.scheduledDate desc, r.id desc")
+  List<ResowingView> findFarmResowings(@Param("farmId") Long farmId);
 
-  Optional<Resowing> findByCheck(long checkId) {
-    return queries.select(SELECT_RESOWING + "WHERE r.check_id = ?", this::mapResowing, checkId).stream().findFirst();
-  }
+  @Query(RESOWING_VIEW + " where r.checkId = :checkId")
+  Optional<ResowingView> findByCheck(@Param("checkId") Long checkId);
 
-  Optional<Long> findCheckId(long resowingId) {
-    return queries.values("SELECT check_id FROM planting_resowing WHERE id = ?", Long.class, resowingId).stream().findFirst();
-  }
+  @Query(RESOWING_VIEW + " where r.id = :resowingId")
+  Optional<ResowingView> findResowing(@Param("resowingId") Long resowingId);
 
-  Resowing get(long resowingId) {
-    return queries.selectOne(SELECT_RESOWING + "WHERE r.id = ?", this::mapResowing, resowingId);
-  }
+  @Query("select r.checkId from PlantingResowing r where r.id = :resowingId")
+  Optional<Long> findCheckId(@Param("resowingId") Long resowingId);
 
-  private Resowing mapResowing(JpaSql.Row row) {
-    return new Resowing(row.longValue("id"), row.longValue("cycle_id"), row.longValue("check_id"), row.longValue("row_id"),
-      row.longValue("material_lot_id"), row.longValue("task_id"), row.longValue("assignee_id"), row.date("scheduled_date"),
-      row.intValue("planned_plants"), Status.valueOf(row.text("status")), row.date("executed_on"),
-      row.value("replanted_plants", Integer.class), row.date("verified_on"), row.value("established_plants", Integer.class));
-  }
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update PlantingResowing r set r.status = 'EXECUTED', r.executedOn = :executedOn, r.replantedPlants = :replantedPlants,
+      r.executedBy = :userId
+    where r.id = :resowingId
+    """)
+  int recordExecution(@Param("resowingId") Long resowingId, @Param("executedOn") LocalDate executedOn,
+                      @Param("replantedPlants") Integer replantedPlants, @Param("userId") Long userId);
 
-  PlantingMaterial.Cycle lockCycle(long cycleId) {
-    return queries.selectOne("""
-      SELECT id, status, crop_catalog_id, variety_id, crop, variety
-      FROM crop_cycle WHERE id = ? FOR UPDATE
-      """, PlantingMaterial.Cycle::fromRow, cycleId);
-  }
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update PlantingResowing r set r.status = 'VERIFIED', r.verifiedOn = :verifiedOn,
+      r.establishedPlants = :establishedPlants, r.verifiedBy = :userId
+    where r.id = :resowingId
+    """)
+  int recordVerification(@Param("resowingId") Long resowingId, @Param("verifiedOn") LocalDate verifiedOn,
+                         @Param("establishedPlants") Integer establishedPlants, @Param("userId") Long userId);
 
-  Optional<PlantingMaterial.Lot> lockMaterialLot(long lotId, long farmId) {
-    return queries.select("""
-      SELECT farm_id, cycle_id, status, crop_catalog_id, variety_id, crop, variety
-      FROM planting_material_lot WHERE id = ? AND farm_id = ? FOR UPDATE
-      """, PlantingMaterial.Lot::fromRow, lotId, farmId).stream().findFirst();
-  }
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update PlantingResowing r set r.status = 'CANCELED'
+    where r.status = 'SCHEDULED'
+      and r.checkId in (select s.id from PlantingEstablishmentCheck s where s.cycleId = :cycleId)
+    """)
+  int cancelScheduled(@Param("cycleId") Long cycleId);
 
-  long create(long checkId, long taskId, ScheduleRequest request, long userId) {
-    return queries.insert("""
-      INSERT INTO planting_resowing(check_id, task_id, material_lot_id, planned_plants, status, created_by)
-      VALUES (?, ?, ?, ?, 'SCHEDULED', ?)
-      """, checkId, taskId, request.materialLotId(), request.plannedPlants(), userId);
-  }
-
-  String lockTaskStatus(long taskId) {
-    return queries.value("SELECT status FROM farm_task WHERE id = ? FOR UPDATE", String.class, taskId);
-  }
-
-  void recordExecution(Resowing resowing, ExecutionRequest request, long userId) {
-    queries.execute("""
-      UPDATE planting_resowing SET status = 'EXECUTED', executed_on = ?, replanted_plants = ?, executed_by = ? WHERE id = ?
-      """, request.executedOn(), request.replantedPlants(), userId, resowing.id());
-    updateTaskStatus(resowing.taskId(), "review");
-  }
-
-  void recordVerification(Resowing resowing, VerificationRequest request, long userId) {
-    queries.execute("""
-      UPDATE planting_resowing SET status = 'VERIFIED', verified_on = ?, established_plants = ?, verified_by = ? WHERE id = ?
-      """, request.verifiedOn(), request.establishedPlants(), userId, resowing.id());
-    updateTaskStatus(resowing.taskId(), "completed");
-  }
-
-  private void updateTaskStatus(long taskId, String status) {
-    queries.execute("UPDATE farm_task SET status = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      status, taskId);
-  }
-
-  void cancelScheduled(long cycleId) {
-    queries.execute("""
-      UPDATE farm_task SET status = 'blocked', notes = COALESCE(NULLIF(notes, ''), 'Resiembra cancelada por cierre del ciclo.'),
-        version = version + 1, updated_at = CURRENT_TIMESTAMP
-      WHERE id IN (SELECT r.task_id FROM planting_resowing r JOIN planting_establishment_check s ON s.id = r.check_id
-        WHERE s.cycle_id = ? AND r.status = 'SCHEDULED')
-      """, cycleId);
-    queries.execute("""
-      UPDATE planting_resowing SET status = 'CANCELED'
-      WHERE status = 'SCHEDULED' AND check_id IN (SELECT id FROM planting_establishment_check WHERE cycle_id = ?)
-      """, cycleId);
+  record ResowingView(Long id, Long cycleId, Long checkId, Long rowId, Long materialLotId, Long taskId,
+                      Long responsibleId, LocalDate scheduledOn, Integer plannedPlants, String status,
+                      LocalDate executedOn, Integer replantedPlants, LocalDate verifiedOn, Integer establishedPlants) {
+    Resowing toResowing() {
+      return new Resowing(id, cycleId, checkId, rowId, materialLotId, taskId, responsibleId, scheduledOn,
+        plannedPlants, Status.valueOf(status), executedOn, replantedPlants, verifiedOn, establishedPlants);
+    }
   }
 }

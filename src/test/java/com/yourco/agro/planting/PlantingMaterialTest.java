@@ -9,7 +9,6 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,24 +30,29 @@ class PlantingMaterialTest {
 
   @Test
   void canUseLotPrefersCatalogIdsOverMatchingOrOutdatedLabels() {
-    var lot = Map.<String, Object>of("farm_id", 800L, "cycle_id", 900L, "status", "ACCEPTED",
-      "crop_catalog_id", 400L, "variety_id", 500L, "crop", "Plátano", "variety", "Hartón");
-    var cycle = Map.<String, Object>of("id", 900L, "crop_catalog_id", 400L, "variety_id", 500L,
-      "crop", "Etiqueta antigua", "variety", "Nombre anterior");
+    var lot = new PlantingMaterialLot();
+    lot.setFarmId(800L);
+    lot.setCycleId(900L);
+    lot.setStatus("ACCEPTED");
+    lot.setCropCatalogId(400L);
+    lot.setVarietyId(500L);
+    lot.setCrop("Plátano");
+    lot.setVariety("Hartón");
+    var cycle = cycle(400L, 500L, "Etiqueta antigua", "Nombre anterior");
+    cycle.setId(900L);
 
     assertThat(PlantingMaterial.canUseLot(lot, FARM_ID, cycle)).isTrue();
-    assertThat(HARTON.matchesCycle(Map.of("crop_catalog_id", 401L, "crop", "Plátano"))).isFalse();
-    assertThat(HARTON.matchesCycle(Map.of("crop_catalog_id", 400L, "variety_id", 501L, "variety", "Hartón"))).isFalse();
+    assertThat(HARTON.matchesCycle(cycle(401L, null, "Plátano", null))).isFalse();
+    assertThat(HARTON.matchesCycle(cycle(400L, 501L, null, "Hartón"))).isFalse();
   }
 
   @Test
   void matchesCycleComparesTrimmedNamesWhenAnIdIsMissingOnEitherSide() {
     var legacy = new PlantingMaterial(null, null, " PLÁTANO ", " hartón ");
 
-    assertThat(legacy.matchesCycle(Map.of("crop_catalog_id", 400L, "variety_id", 500L,
-      "crop", "Plátano", "variety", "Hartón"))).isTrue();
-    assertThat(HARTON.matchesCycle(Map.of("crop", " plátano ", "variety", " HARTÓN "))).isTrue();
-    assertThat(HARTON.matchesCycle(Map.of("crop", "Plátano", "variety", "Dominico"))).isFalse();
+    assertThat(legacy.matchesCycle(cycle(400L, 500L, "Plátano", "Hartón"))).isTrue();
+    assertThat(HARTON.matchesCycle(cycle(null, null, " plátano ", " HARTÓN "))).isTrue();
+    assertThat(HARTON.matchesCycle(cycle(null, null, "Plátano", "Dominico"))).isFalse();
   }
 
   @ParameterizedTest
@@ -76,5 +80,14 @@ class PlantingMaterialTest {
     assertThat(otherCycle.canUseFor(FARM_ID, cycle)).isFalse();
     assertThat(pending.canUseFor(FARM_ID, cycle)).isFalse();
     assertThat(rejected.canUseFor(FARM_ID, cycle)).isFalse();
+  }
+
+  private static CropCycle cycle(Long cropId, Long varietyId, String crop, String variety) {
+    var cycle = new CropCycle();
+    cycle.setCropCatalogId(cropId);
+    cycle.setVarietyId(varietyId);
+    cycle.setCrop(crop);
+    cycle.setVariety(variety);
+    return cycle;
   }
 }

@@ -14,10 +14,10 @@ public class MembershipService {
   private final FarmAccess access;
   private final FarmRepository farms;
   private final UserService users;
-  private final MembershipRepository memberships;
+  private final FarmMembershipRepository memberships;
 
   public MembershipService(FarmAccess access, FarmRepository farms, UserService users,
-                           MembershipRepository memberships) {
+                           FarmMembershipRepository memberships) {
     this.access = access;
     this.farms = farms;
     this.users = users;
@@ -27,7 +27,9 @@ public class MembershipService {
   @Transactional(readOnly = true)
   public List<AuthDtos.Member> list(Long farmId) {
     access.require(farmId, true);
-    return memberships.findMembers(farmId);
+    return memberships.findMembers(farmId).stream()
+      .map(row -> new AuthDtos.Member(row.id(), row.name(), row.email(), AuthDtos.Role.valueOf(row.role())))
+      .toList();
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -43,7 +45,7 @@ public class MembershipService {
     }
     // A different admin may have demoted the caller while we waited for the farm lock.
     access.requireAdmin(farmId);
-    memberships.assignRole(farmId, user.id(), request.role());
+    memberships.upsertRole(farmId, user.id(), request.role().name());
     return new AuthDtos.Member(user.id(), user.name(), user.email(), request.role());
   }
 }

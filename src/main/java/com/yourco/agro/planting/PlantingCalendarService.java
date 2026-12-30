@@ -2,7 +2,6 @@ package com.yourco.agro.planting;
 
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.catalog.CropCatalogService;
-import com.yourco.agro.persistence.JpaSql;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,46 +9,34 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 
 import static com.yourco.agro.planting.PlantingCalendarDtos.*;
 
 @Service
 public class PlantingCalendarService {
-  private static final String SELECT = """
-    SELECT p.id, p.farm_id, p.region, p.crop_catalog_id, p.variety_id,
-      c.name AS crop_name, v.name AS variety_name, p.season_name,
-      p.window_from_month, p.window_from_day, p.window_to_month, p.window_to_day,
-      p.perennial, p.preparation_lead_days, p.notes, p.active
-    FROM planting_calendar p
-    JOIN crop_catalog c ON c.id = p.crop_catalog_id
-    LEFT JOIN crop_variety v ON v.id = p.variety_id
-    WHERE p.id = ?
-    """;
-
-  private final JpaSql queries;
+  private final PlantingCalendarRepository calendars;
+  private final PlantingSiteRepository sites;
   private final FarmAccess access;
   private final CropCatalogService catalog;
 
-  public PlantingCalendarService(JpaSql queries, FarmAccess access, CropCatalogService catalog) {
-    this.queries = queries;
+  public PlantingCalendarService(PlantingCalendarRepository calendars, PlantingSiteRepository sites,
+                                 FarmAccess access, CropCatalogService catalog) {
+    this.calendars = calendars;
+    this.sites = sites;
     this.access = access;
     this.catalog = catalog;
   }
 
   public List<CalendarRule> list(long farmId) {
     access.require(farmId, false);
-    String query = SELECT.replace("WHERE p.id = ?", "WHERE p.farm_id = ? ORDER BY lower(p.region), p.season_name, p.id");
-    return queries.select(query, this::map, farmId);
+    return calendars.findFarmRules(farmId).stream().map(this::toRule).toList();
   }
 
   public List<Suggestion> suggestions(long farmId, long cropId, Long varietyId, Integer year) {
     access.require(farmId, false);
     var selection = catalog.resolve(farmId, cropId, varietyId);
-    String region = queries.value("SELECT region FROM farm WHERE id = ?", String.class, farmId);
+    String region = findFarmRegion(farmId);
     if (region == null || region.isBlank()) return List.of();
     int selectedYear = year == null ? LocalDate.now().getYear() : year;
     if (selectedYear < 1900 || selectedYear > 2200) throw bad("El año de consulta no es válido");
@@ -65,48 +52,49 @@ public class PlantingCalendarService {
     validateWindow(request);
     var selection = catalog.resolve(request.farmId(), request.cropId(), request.varietyId());
     ensureUnique(request, null);
-    long id = queries.insert("""
-      INSERT INTO planting_calendar(farm_id,region,crop_catalog_id,variety_id,season_name,
-        window_from_month,window_from_day,window_to_month,window_to_day,perennial,
-        preparation_lead_days,notes,created_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-      """, request.farmId(), normalizeRegion(request.region()), selection.cropId(), selection.varietyId(),
-      request.seasonName().trim(), request.windowFromMonth(), request.windowFromDay(), request.windowToMonth(),
-      request.windowToDay(), request.perennial(), request.preparationLeadDays(), request.notes(), access.userId());
-    return get(id);
+    var rule = new PlantingCalendar();
+    rule.setFarmId(request.farmId());
+    rule.setRegion(normalizeRegion(request.region()));
+    rule.setCropCatalogId(selection.cropId());
+    rule.setVarietyId(selection.varietyId());
+    rule.setSeasonName(request.seasonName().trim());
+    rule.setWindowFromMonth(toShort(request.windowFromMonth()));
+    rule.setWindowFromDay(toShort(request.windowFromDay()));
+    rule.setWindowToMonth(toShort(request.windowToMonth()));
+    rule.setWindowToDay(toShort(request.windowToDay()));
+    rule.setPerennial(request.perennial());
+    rule.setPreparationLeadDays(request.preparationLeadDays());
+    rule.setNotes(request.notes());
+    rule.setCreatedBy(access.userId());
+    return get(calendars.saveAndFlush(rule).getId());
   }
 
   @Transactional
   public CalendarRule update(long id, CalendarRequest request) {
-    var current = getRow(id);
-    long farmId = ((Number) current.get("farm_id")).longValue();
+    long farmId = requireFarmId(id);
     access.requireAgronomic(farmId);
     if (farmId != request.farmId()) throw bad("La regla no puede cambiar de finca");
     validateWindow(request);
     var selection = catalog.resolve(farmId, request.cropId(), request.varietyId());
     ensureUnique(request, id);
-    queries.execute("""
-      UPDATE planting_calendar SET region=?,crop_catalog_id=?,variety_id=?,season_name=?,
-        window_from_month=?,window_from_day=?,window_to_month=?,window_to_day=?,perennial=?,
-        preparation_lead_days=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?
-      """, normalizeRegion(request.region()), selection.cropId(), selection.varietyId(), request.seasonName().trim(),
-      request.windowFromMonth(), request.windowFromDay(), request.windowToMonth(), request.windowToDay(),
-      request.perennial(), request.preparationLeadDays(), request.notes(), id);
+    calendars.updateRule(id, normalizeRegion(request.region()), selection.cropId(), selection.varietyId(),
+      request.seasonName().trim(), toShort(request.windowFromMonth()), toShort(request.windowFromDay()),
+      toShort(request.windowToMonth()), toShort(request.windowToDay()), request.perennial(),
+      request.preparationLeadDays(), request.notes());
     return get(id);
   }
 
   @Transactional
   public void deactivate(long id) {
-    var current = getRow(id);
-    access.requireAgronomic(((Number) current.get("farm_id")).longValue());
-    queries.execute("UPDATE planting_calendar SET active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE id=?", id);
+    access.requireAgronomic(requireFarmId(id));
+    calendars.deactivate(id);
   }
 
   public void validateCycleWindow(long farmId, Long cropId, Long varietyId, LocalDate from, LocalDate to) {
     if (cropId == null) return;
     if (to.isBefore(from)) throw bad("La ventana de siembra es inválida");
     var selection = catalog.resolve(farmId, cropId, varietyId);
-    String region = queries.value("SELECT region FROM farm WHERE id = ?", String.class, farmId);
+    String region = findFarmRegion(farmId);
     if (region == null || region.isBlank()) return;
     var rules = matchingRules(farmId, region, selection.cropId(), selection.varietyId()).stream()
       .filter(CalendarRule::active).toList();
@@ -148,41 +136,19 @@ public class PlantingCalendarService {
   }
 
   private List<CalendarRule> matchingRules(long farmId, String region, long cropId, Long varietyId) {
-    String query = """
-      SELECT p.id, p.farm_id, p.region, p.crop_catalog_id, p.variety_id,
-        c.name AS crop_name, v.name AS variety_name, p.season_name,
-        p.window_from_month, p.window_from_day, p.window_to_month, p.window_to_day,
-        p.perennial, p.preparation_lead_days, p.notes, p.active
-      FROM planting_calendar p
-      JOIN crop_catalog c ON c.id = p.crop_catalog_id
-      LEFT JOIN crop_variety v ON v.id = p.variety_id
-      WHERE p.farm_id = ? AND lower(p.region) = lower(?) AND p.crop_catalog_id = ?
-      """;
-    if (varietyId == null) {
-      query += " AND p.variety_id IS NULL ORDER BY p.id";
-      return queries.select(query, this::map, farmId, region, cropId);
-    }
-    query += " AND (p.variety_id = ? OR p.variety_id IS NULL) ORDER BY CASE WHEN p.variety_id = ? THEN 0 ELSE 1 END, p.id";
-    return queries.select(query, this::map, farmId, region, cropId, varietyId, varietyId);
+    var rules = varietyId == null
+      ? calendars.findCropRules(farmId, region, cropId)
+      : calendars.findVarietyRules(farmId, region, cropId, varietyId);
+    return rules.stream().map(this::toRule).toList();
   }
 
   private void ensureUnique(CalendarRequest request, Long ignoredId) {
-    String query = "SELECT COUNT(*) FROM planting_calendar WHERE farm_id=? AND lower(region)=lower(?) AND crop_catalog_id=? AND lower(season_name)=lower(?)";
-    Object[] values;
-    if (request.varietyId() == null) {
-      query += " AND variety_id IS NULL";
-      values = new Object[]{request.farmId(), normalizeRegion(request.region()), request.cropId(), request.seasonName().trim()};
-    } else {
-      query += " AND variety_id=?";
-      values = new Object[]{request.farmId(), normalizeRegion(request.region()), request.cropId(), request.seasonName().trim(), request.varietyId()};
-    }
-    if (ignoredId != null) {
-      query += " AND id<>?";
-      var expanded = Arrays.copyOf(values, values.length + 1);
-      expanded[values.length] = ignoredId;
-      values = expanded;
-    }
-    if (queries.value(query, Integer.class, values) > 0) throw conflict("Ya existe una regla con ese nombre para la región y cultivo");
+    String region = normalizeRegion(request.region());
+    String seasonName = request.seasonName().trim();
+    long duplicates = request.varietyId() == null
+      ? calendars.countCropRules(request.farmId(), region, request.cropId(), seasonName, ignoredId)
+      : calendars.countVarietyRules(request.farmId(), region, request.cropId(), seasonName, request.varietyId(), ignoredId);
+    if (duplicates > 0) throw conflict("Ya existe una regla con ese nombre para la región y cultivo");
   }
 
   private void validateWindow(CalendarRequest request) {
@@ -198,29 +164,33 @@ public class PlantingCalendarService {
   }
 
   private CalendarRule get(long id) {
-    return queries.select(SELECT, this::map, id).stream().findFirst()
+    return calendars.findRule(id).map(this::toRule)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Regla de calendario no encontrada"));
   }
 
-  private Map<String, Object> getRow(long id) {
-    var rows = queries.rows("SELECT * FROM planting_calendar WHERE id=?", id);
-    if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Regla de calendario no encontrada");
-    return rows.get(0);
+  private long requireFarmId(long id) {
+    return calendars.findFarmId(id)
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Regla de calendario no encontrada"));
   }
 
-  private CalendarRule map(JpaSql.Row result) {
-    return new CalendarRule(result.longValue("id"), result.longValue("farm_id"), result.text("region"),
-      result.longValue("crop_catalog_id"), result.value("variety_id", Long.class), result.text("crop_name"),
-      result.text("variety_name"), result.text("season_name"), integer(result, "window_from_month"),
-      integer(result, "window_from_day"), integer(result, "window_to_month"), integer(result, "window_to_day"),
-      result.booleanValue("perennial"), integer(result, "preparation_lead_days"), result.text("notes"), result.booleanValue("active"));
+  private String findFarmRegion(long farmId) {
+    return sites.findFarmRegion(farmId).orElse(null);
   }
 
-  private Integer integer(JpaSql.Row result, String column) {
-    Number value = (Number) result.columns().get(column);
+  private CalendarRule toRule(PlantingCalendarRepository.CalendarView view) {
+    return new CalendarRule(view.id(), view.farmId(), view.region(), view.cropId(), view.varietyId(), view.crop(),
+      view.variety(), view.seasonName(), toInteger(view.windowFromMonth()), toInteger(view.windowFromDay()),
+      toInteger(view.windowToMonth()), toInteger(view.windowToDay()), Boolean.TRUE.equals(view.perennial()),
+      view.preparationLeadDays(), view.notes(), Boolean.TRUE.equals(view.active()));
+  }
+
+  private static Integer toInteger(Short value) {
     return value == null ? null : value.intValue();
   }
 
+  private static Short toShort(Integer value) {
+    return value == null ? null : value.shortValue();
+  }
 
   private String normalizeRegion(String value) { return value.trim(); }
   private ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }

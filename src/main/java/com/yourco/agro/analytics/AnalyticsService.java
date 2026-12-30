@@ -9,7 +9,6 @@ import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.monitoring.CropMonitoringRecordRepository;
-import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.telemetry.SensorDeviceRepository;
 import com.yourco.agro.telemetry.SensorReading;
 import com.yourco.agro.telemetry.SensorReadingRepository;
@@ -18,7 +17,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 
@@ -29,7 +27,8 @@ public class AnalyticsService {
     private final SensorReadingRepository readings;
     private final CropMonitoringRecordRepository monitoring;
     private final FarmAccess access;
-    private final JpaSql queries;
+    private final FarmDashboardRepository farmTotals;
+    private final WaterUsageRepository waterRecords;
     private final InspectionService inspections;
     private final FertilizationService fertilization;
     private final FertilizerUsageRepository fertilizerUsage;
@@ -38,14 +37,16 @@ public class AnalyticsService {
     private final ObjectMapper json;
 
     public AnalyticsService(BlockRepository blocks, SensorDeviceRepository devices, SensorReadingRepository readings, CropMonitoringRecordRepository monitoring,
-                            FarmAccess access, JpaSql queries, InspectionService inspections, FertilizationService fertilization,
+                            FarmAccess access, FarmDashboardRepository farmTotals, WaterUsageRepository waterRecords,
+                            InspectionService inspections, FertilizationService fertilization,
                             FertilizerUsageRepository fertilizerUsage, IrrigationService irrigation,
                             IrrigationMoistureReadingRepository irrigationMoistureReadings, ObjectMapper json) {
         this.blocks = blocks;
         this.devices = devices;
         this.readings = readings;
         this.access = access;
-        this.queries = queries;
+        this.farmTotals = farmTotals;
+        this.waterRecords = waterRecords;
         this.monitoring = monitoring;
         this.inspections = inspections;
         this.fertilization = fertilization;
@@ -96,29 +97,19 @@ public class AnalyticsService {
 
     public Map<String, Object> dashboard(Long farmId) {
         access.require(farmId, false);
-        var row = queries.row("""
-                SELECT COUNT(DISTINCT b.id) AS blocks,
-                  COALESCE(SUM(CASE WHEN r.record_type = 'IRRIGATION' THEN r.water_volume ELSE 0 END), 0) AS water_volume,
-                  COALESCE(SUM(CASE WHEN r.record_type = 'HARVEST' THEN r.harvested_quantity ELSE 0 END), 0) AS harvested_quantity,
-                  COUNT(CASE WHEN r.record_type = 'HEALTH_OBSERVATION' THEN 1 END) AS health_observations
-                FROM block b JOIN field f ON f.id = b.field_id
-                LEFT JOIN crop_monitoring_record r ON r.block_id = b.id OR (r.block_id IS NULL AND r.field_id = f.id)
-                WHERE f.farm_id = ?
-                """, farmId);
+        var totals = farmTotals.findMonitoringTotals(farmId);
         var result = new LinkedHashMap<String, Object>();
-        result.putAll(row);
+        result.put("blocks", totals.blocks());
+        // Replaced below by the metered irrigation volume; kept here so the response keeps its field order.
+        result.put("water_volume", totals.waterVolume());
+        result.put("harvested_quantity", totals.harvestedQuantity());
+        result.put("health_observations", totals.healthObservations());
         result.put("fertilizer_quantity", fertilizerUsage.sumAppliedQuantity(farmId));
-        result.put("openAlerts", queries.value("SELECT COUNT(*) FROM sensor_alert WHERE farm_id = ? AND status = 'OPEN'", Long.class, farmId));
-        result.put("connectedDevices", queries.value("SELECT COUNT(*) FROM sensor_device WHERE farm_id = ? AND active = TRUE", Long.class, farmId));
-        var water = queries.row("""
-                SELECT COALESCE(SUM(CASE WHEN e.volume_mode='METER' THEN e.volume_m3 ELSE 0 END),0) AS measured,
-                  COALESCE(SUM(CASE WHEN e.volume_mode='FLOW' THEN e.volume_m3 ELSE 0 END),0) AS estimated
-                FROM irrigation_execution e JOIN irrigation_plan p ON p.id=e.plan_id
-                JOIN irrigation_sector s ON s.id=p.sector_id JOIN block b ON b.id=s.block_id
-                JOIN field f ON f.id=b.field_id WHERE f.farm_id=?
-                """, farmId);
-        result.put("water_volume", water.get("measured"));
-        result.put("estimatedWaterVolumeM3", water.get("estimated"));
+        result.put("openAlerts", farmTotals.countOpenAlerts(farmId));
+        result.put("connectedDevices", farmTotals.countConnectedDevices(farmId));
+        var water = farmTotals.findExecutedWater(farmId);
+        result.put("water_volume", water.measuredVolumeM3());
+        result.put("estimatedWaterVolumeM3", water.estimatedVolumeM3());
         result.put("waterUsageUnit", "m³ measured");
         result.put("fertilizerQuantityUnit", "configured unit");
         result.put("yieldUnit", "configured unit");
@@ -135,19 +126,15 @@ public class AnalyticsService {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "El periodo no puede superar 366 días");
 
         var sectors = new LinkedHashMap<Long, Map<String, Object>>();
-        for (var row : queries.rows("""
-                SELECT s.id AS sector_id,s.details,b.id AS block_id,b.code AS block_code,b.area_ha
-                FROM irrigation_sector s JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id
-                WHERE f.farm_id=? ORDER BY b.code,s.id
-                """, farmId)) {
-            long sectorId = ((Number) row.get("sector_id")).longValue();
-            var details = decode(row.get("details"));
+        for (var row : waterRecords.findSectors(farmId)) {
+            long sectorId = row.sectorId();
+            var details = decode(row.details());
             var value = new LinkedHashMap<String, Object>();
             value.put("sectorId", sectorId);
             value.put("sectorName", Objects.toString(details.get("name"), "Sector " + sectorId));
-            value.put("blockId", row.get("block_id"));
-            value.put("blockCode", row.get("block_code"));
-            value.put("areaHa", row.get("area_ha"));
+            value.put("blockId", row.blockId());
+            value.put("blockCode", row.blockCode());
+            value.put("areaHa", row.areaHa());
             value.put("moistureUnit", details.get("unit"));
             value.put("plannedVolumeM3", BigDecimal.ZERO);
             value.put("actualVolumeM3", BigDecimal.ZERO);
@@ -166,14 +153,10 @@ public class AnalyticsService {
             sectors.put(sectorId, value);
         }
 
-        for (var plan : queries.rows("""
-                SELECT p.id,p.sector_id,p.details,p.status
-                FROM irrigation_plan p JOIN irrigation_sector s ON s.id=p.sector_id JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id
-                WHERE f.farm_id=?
-                """, farmId)) {
-            var value = sectors.get(((Number) plan.get("sector_id")).longValue());
-            if (value == null || !"SCHEDULED".equals(plan.get("status"))) continue;
-            var details = decode(plan.get("details"));
+        for (var plan : waterRecords.findPlans(farmId)) {
+            var value = sectors.get(plan.sectorId());
+            if (value == null || !"SCHEDULED".equals(plan.status())) continue;
+            var details = decode(plan.details());
             LocalDate scheduledOn = LocalDate.parse(Objects.toString(details.get("scheduledOn")));
             if (scheduledOn.isBefore(start) || scheduledOn.isAfter(end)) continue;
             add(value, "plannedVolumeM3", details.get("volumeM3"));
@@ -181,57 +164,46 @@ public class AnalyticsService {
         }
 
         var executedPlans = new HashMap<Long, Set<Long>>();
-        for (var execution : queries.rows("""
-                SELECT e.plan_id,e.started_at,e.volume_m3,e.volume_mode,p.sector_id
-                FROM irrigation_execution e JOIN irrigation_plan p ON p.id=e.plan_id JOIN irrigation_sector s ON s.id=p.sector_id
-                JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=?
-                """, farmId)) {
-            var value = sectors.get(((Number) execution.get("sector_id")).longValue());
+        for (var execution : waterRecords.findExecutions(farmId)) {
+            var value = sectors.get(execution.sectorId());
             if (value == null) continue;
-            LocalDate executedOn = dateOf(execution.get("started_at"));
+            LocalDate executedOn = execution.startedAt().atZone(ZoneOffset.UTC).toLocalDate();
             if (executedOn.isBefore(start) || executedOn.isAfter(end)) continue;
-            add(value, "actualVolumeM3", execution.get("volume_m3"));
-            if ("METER".equals(Objects.toString(execution.get("volume_mode")))) {
-                add(value, "measuredVolumeM3", execution.get("volume_m3"));
+            add(value, "actualVolumeM3", execution.volumeM3());
+            if ("METER".equals(execution.volumeMode())) {
+                add(value, "measuredVolumeM3", execution.volumeM3());
                 increment(value, "meteredExecutionCount");
             }
-            if ("FLOW".equals(Objects.toString(execution.get("volume_mode")))) {
-                add(value, "estimatedVolumeM3", execution.get("volume_m3"));
+            if ("FLOW".equals(execution.volumeMode())) {
+                add(value, "estimatedVolumeM3", execution.volumeM3());
                 increment(value, "estimatedExecutionCount");
             }
-            executedPlans.computeIfAbsent(((Number) execution.get("sector_id")).longValue(), ignored -> new HashSet<>()).add(((Number) execution.get("plan_id")).longValue());
+            executedPlans.computeIfAbsent(execution.sectorId(), ignored -> new HashSet<>()).add(execution.planId());
         }
         executedPlans.forEach((sectorId, planIds) -> {
             var value = sectors.get(sectorId);
             if (value != null) value.put("executedPlanCount", (long) planIds.size());
         });
 
-        for (var balance : queries.rows("""
-                SELECT b.sector_id,b.rainfall_mm,b.required_volume_m3,b.applied_volume_m3,b.deficit_mm
-                FROM irrigation_water_balance b JOIN irrigation_sector s ON s.id=b.sector_id JOIN block bl ON bl.id=s.block_id JOIN field f ON f.id=bl.field_id
-                WHERE f.farm_id=? AND b.balance_date BETWEEN ? AND ?
-                """, farmId, start, end)) {
-            var value = sectors.get(((Number) balance.get("sector_id")).longValue());
+        for (var balance : waterRecords.findBalances(farmId, start, end)) {
+            var value = sectors.get(balance.sectorId());
             if (value == null) continue;
-            add(value, "rainfallMm", balance.get("rainfall_mm"));
-            add(value, "requiredVolumeM3", balance.get("required_volume_m3"));
-            add(value, "balanceAppliedVolumeM3", balance.get("applied_volume_m3"));
-            add(value, "deficitMm", balance.get("deficit_mm"));
+            add(value, "rainfallMm", balance.rainfallMm());
+            add(value, "requiredVolumeM3", balance.requiredVolumeM3());
+            add(value, "balanceAppliedVolumeM3", balance.appliedVolumeM3());
+            add(value, "deficitMm", balance.deficitMm());
         }
 
         var moistureSums = new HashMap<Long, BigDecimal>();
         var moistureCounts = new HashMap<Long, Long>();
         var periodStart = start.atStartOfDay(ZoneOffset.UTC).toInstant();
         var periodEnd = end.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        for (var reading : queries.rows("""
-                SELECT m.sector_id,m.details FROM irrigation_measurement m JOIN irrigation_sector s ON s.id=m.sector_id JOIN block b ON b.id=s.block_id
-                JOIN field f ON f.id=b.field_id WHERE f.farm_id=? AND m.recorded_at>=? AND m.recorded_at<?
-                """, farmId, periodStart, periodEnd)) {
-            var value = sectors.get(((Number) reading.get("sector_id")).longValue());
+        for (var reading : waterRecords.findMeasurements(farmId, periodStart, periodEnd)) {
+            var value = sectors.get(reading.sectorId());
             if (value == null) continue;
-            var details = decode(reading.get("details"));
+            var details = decode(reading.details());
             if (details.get("value") == null) continue;
-            long sectorId = ((Number) reading.get("sector_id")).longValue();
+            long sectorId = reading.sectorId();
             moistureSums.merge(sectorId, decimal(details.get("value")), BigDecimal::add);
             moistureCounts.merge(sectorId, 1L, Long::sum);
         }
@@ -293,15 +265,6 @@ public class AnalyticsService {
         } catch (Exception exception) {
             throw new IllegalStateException("No se pudo leer un detalle de riego", exception);
         }
-    }
-
-    private LocalDate dateOf(Object value) {
-        if (value instanceof LocalDate date) return date;
-        if (value instanceof java.sql.Date date) return date.toLocalDate();
-        if (value instanceof Timestamp timestamp) return timestamp.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-        if (value instanceof OffsetDateTime date) return date.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
-        if (value instanceof Instant instant) return instant.atZone(ZoneOffset.UTC).toLocalDate();
-        return LocalDate.parse(value.toString().substring(0, 10));
     }
 
     private BigDecimal decimal(Object value) {

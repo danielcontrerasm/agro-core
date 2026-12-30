@@ -1,79 +1,88 @@
 package com.yourco.agro.tasks;
 
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Repository;
-import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 
-@Repository
-class FarmTaskRepository {
-  private final JpaSql queries;
-
-  FarmTaskRepository(JpaSql queries) {
-    this.queries = queries;
-  }
-
-  private static final String TASK_FROM = " FROM farm_task t JOIN app_user u ON u.id = t.assignee_id ";
-  private static final String WITH_PLANTING = """
-    SELECT t.id, t.farm_id, t.field_id, t.block_id, t.assignee_id, u.name AS assignee,
-           t.title, t.activity, t.scheduled_date, t.scheduled_time, t.priority, t.status,
-           t.instructions, t.notes, t.version, t.inspection_id, t.followup_inspection_id,
-           t.inspection_work_active, t.fertilization_canceled, mortality.cycle_id AS resowing_cycle_id,
-           r.check_id AS resowing_check_id, r.status AS resowing_status,
-           c.status IN ('CLOSED', 'CANCELED') AS planting_closed,
-           CASE WHEN p.id IS NOT NULL THEN EXISTS (
-             SELECT 1 FROM planting_execution e WHERE e.plan_id = p.id
-           ) END AS planting_has_execution
-    """ + TASK_FROM + """
-    LEFT JOIN planting_resowing r ON r.task_id = t.id
-    LEFT JOIN planting_establishment_check mortality ON mortality.id = r.check_id
-    LEFT JOIN planting_plan p ON p.task_id = t.id
-    LEFT JOIN crop_cycle c ON c.id = p.cycle_id
+interface FarmTaskRepository extends JpaRepository<FarmTask, Long> {
+  String TASK_VIEW = """
+    select new com.yourco.agro.tasks.FarmTaskRepository$TaskView(
+      t.id, t.farmId, t.fieldId, t.blockId, t.assigneeId, u.name, t.title, t.activity,
+      t.scheduledDate, t.scheduledTime, t.priority, t.status, t.instructions, t.notes, t.version,
+      mortality.cycleId, r.checkId, r.status, t.inspectionId, t.followupInspectionId,
+      t.inspectionWorkActive, t.fertilizationCanceled,
+      case when c.id is not null then (case when c.status in ('CLOSED', 'CANCELED') then true else false end) end,
+      case when p.id is not null then (
+        case when exists (select 1 from PlantingExecution e where e.planId = p.id) then true else false end
+      ) end)
+    from FarmTask t
+    join AppUser u on u.id = t.assigneeId
+    left join PlantingResowing r on r.taskId = t.id
+    left join PlantingEstablishmentCheck mortality on mortality.id = r.checkId
+    left join PlantingPlan p on p.taskId = t.id
+    left join CropCycle c on c.id = p.cycleId
     """;
+  // An OR here made PostgreSQL underestimate manager results and probe each planting table per task.
+  String VISIBLE = """
+    join FarmMembership m on m.farmId = t.farmId and m.userId = :userId
+    where case when m.role in ('ADMIN', 'SUPERVISOR', 'AGRONOMIST') then 1
+               when t.assigneeId = m.userId then 1 else 0 end = 1
+    """;
+  String ORDER = " order by t.scheduledDate, t.scheduledTime, t.id";
 
-  List<TaskDtos.Assignee> listAssignees(long farmId) {
-    return queries.select("""
-      SELECT u.id, u.name FROM farm_membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.farm_id = ? ORDER BY u.name, u.id
-      """, row -> new TaskDtos.Assignee(row.longValue("id"), row.text("name")), farmId);
-  }
+  @Query("""
+    select new com.yourco.agro.tasks.TaskDtos$Assignee(u.id, u.name)
+    from FarmMembership m join AppUser u on u.id = m.userId
+    where m.farmId = :farmId order by u.name, u.id
+    """)
+  List<TaskDtos.Assignee> findAssignees(@Param("farmId") Long farmId);
 
-  List<TaskDtos.Task> listVisibleTasks(long userId, Long farmId) {
-    // An OR here made PostgreSQL underestimate manager results and probe each planting table per task.
-    String query = WITH_PLANTING + """
-      JOIN farm_membership m ON m.farm_id = t.farm_id AND m.user_id = ?
-      WHERE CASE WHEN m.role IN ('ADMIN', 'SUPERVISOR', 'AGRONOMIST') THEN TRUE
-                 ELSE t.assignee_id = m.user_id END
-      """;
-    String order = " ORDER BY t.scheduled_date, t.scheduled_time, t.id";
-    if (farmId == null) {
-      return queries.select(query + order, this::readTask, userId);
-    }
-    return queries.select(query + " AND t.farm_id = ?" + order, this::readTask, userId, farmId);
-  }
+  @Query(TASK_VIEW + VISIBLE + ORDER)
+  List<TaskView> findVisibleTasks(@Param("userId") Long userId);
 
-  TaskDtos.Task requireTask(long taskId) {
-    return queries.select(WITH_PLANTING + " WHERE t.id = ?", this::readTask, taskId).stream().findFirst()
-      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tarea no encontrada."));
-  }
+  @Query(TASK_VIEW + VISIBLE + " and t.farmId = :farmId" + ORDER)
+  List<TaskView> findVisibleFarmTasks(@Param("userId") Long userId, @Param("farmId") Long farmId);
 
-  TaskDtos.Task readCreatedTask(long taskId) {
+  @Query(TASK_VIEW + " where t.id = :taskId")
+  Optional<TaskView> findTaskView(@Param("taskId") Long taskId);
+
+  @Query("select u.name from AppUser u where u.id = :userId")
+  String findAssigneeName(@Param("userId") Long userId);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmTask t set t.status = :status, t.notes = :notes, t.version = t.version + 1, t.updatedAt = instant
+    where t.id = :taskId and t.version = :version
+    """)
+  int updateStatus(@Param("taskId") Long taskId, @Param("version") Long version,
+                   @Param("status") String status, @Param("notes") String notes);
+
+  static TaskDtos.Task toCreatedTask(FarmTask task, String assignee) {
     // At this point the originating workflow has not yet linked the new task.
-    return queries.selectOne("SELECT t.*, u.name AS assignee" + TASK_FROM + "WHERE t.id = ?", this::readTask, taskId);
+    return new TaskView(task.getId(), task.getFarmId(), task.getFieldId(), task.getBlockId(), task.getAssigneeId(),
+      assignee, task.getTitle(), task.getActivity(), task.getScheduledDate(), task.getScheduledTime(),
+      task.getPriority(), task.getStatus(), task.getInstructions(), task.getNotes(), task.getVersion(),
+      null, null, null, null, null, null, null, null, null).toTask();
   }
 
-  private TaskDtos.Task readTask(JpaSql.Row row) {
-    return new TaskDtos.Task(row.text("id"), row.longValue("farm_id"), row.value("field_id", Long.class),
-      row.value("block_id", Long.class), row.longValue("assignee_id"), row.text("assignee"),
-      row.text("title"), TaskDtos.Activity.valueOf(row.text("activity")),
-      row.date("scheduled_date"), row.time("scheduled_time"), TaskDtos.Priority.valueOf(row.text("priority")),
-      TaskDtos.Status.valueOf(row.text("status")), row.text("instructions"), row.text("notes"), row.longValue("version"),
-      row.value("resowing_cycle_id", Long.class), row.value("resowing_check_id", Long.class), row.text("resowing_status"),
-      row.value("inspection_id", Long.class), row.value("followup_inspection_id", Long.class),
-      row.value("inspection_work_active", Boolean.class),
-      row.booleanValue("fertilization_canceled") ? Boolean.TRUE : null,
-      row.value("planting_closed", Boolean.class), row.value("planting_has_execution", Boolean.class));
+  record TaskView(Long id, Long farmId, Long fieldId, Long blockId, Long assigneeId, String assignee,
+                  String title, String activity, LocalDate scheduledDate, LocalTime scheduledTime,
+                  String priority, String status, String instructions, String notes, Long version,
+                  Long resowingCycleId, Long resowingCheckId, String resowingStatus,
+                  Long inspectionId, Long followupInspectionId, Boolean inspectionWorkActive,
+                  Boolean fertilizationCanceled, Boolean plantingClosed, Boolean plantingHasExecution) {
+    TaskDtos.Task toTask() {
+      return new TaskDtos.Task(String.valueOf(id), farmId, fieldId, blockId, assigneeId, assignee, title,
+        TaskDtos.Activity.valueOf(activity), scheduledDate, scheduledTime, TaskDtos.Priority.valueOf(priority),
+        TaskDtos.Status.valueOf(status), instructions, notes, version, resowingCycleId, resowingCheckId,
+        resowingStatus, inspectionId, followupInspectionId, inspectionWorkActive,
+        Boolean.TRUE.equals(fertilizationCanceled) ? Boolean.TRUE : null, plantingClosed, plantingHasExecution);
+    }
   }
 }

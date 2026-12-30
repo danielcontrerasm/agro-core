@@ -2,8 +2,8 @@ package com.yourco.agro.inventory;
 
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.farm.FarmBusinessDate;
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.dao.DuplicateKeyException;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -27,20 +27,18 @@ public class InventoryService {
   private static final int EXPIRY_NOTICE_DAYS = 30;
   private static final BigDecimal BALANCE_LIMIT = new BigDecimal("10000000000000");
   private static final BigDecimal COST_LIMIT = new BigDecimal("1000000000000");
-  private static final String LOT_SELECT = """
-    SELECT id, product_id, code, expires_on, balance, unit_cost_cop FROM inventory_lot WHERE farm_id = ?
-    """;
-  private static final String MOVEMENT_SELECT = """
-    SELECT m.*, u.name AS created_by
-    FROM inventory_movement m JOIN app_user u ON u.id = m.created_by_user_id
-    """;
 
   private final FarmAccess access;
-  private final JpaSql queries;
+  private final InventoryProductRepository products;
+  private final InventoryLotRepository lots;
+  private final InventoryMovementRepository movements;
 
-  public InventoryService(FarmAccess access, JpaSql queries) {
+  public InventoryService(FarmAccess access, InventoryProductRepository products, InventoryLotRepository lots,
+                          InventoryMovementRepository movements) {
     this.access = access;
-    this.queries = queries;
+    this.products = products;
+    this.lots = lots;
+    this.movements = movements;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -48,17 +46,9 @@ public class InventoryService {
     access.require(farmId, false);
     boolean viewCosts = access.canManage(farmId);
     LocalDate today = FarmBusinessDate.today();
-    var products = queries.select("""
-      SELECT p.id, p.code, p.name, p.category, p.unit, p.minimum,
-        COALESCE(SUM(l.balance), 0) AS balance,
-        COALESCE(SUM(CASE WHEN l.expires_on IS NULL OR l.expires_on >= ? THEN l.balance ELSE 0 END), 0) AS available
-      FROM inventory_product p LEFT JOIN inventory_lot l ON l.product_id = p.id AND l.farm_id = p.farm_id
-      WHERE p.farm_id = ?
-      GROUP BY p.id, p.code, p.name, p.category, p.unit, p.minimum
-      ORDER BY p.name, p.code, p.id
-      """, InventoryService::product, today, farmId);
-    var lots = queries.select(LOT_SELECT + " ORDER BY expires_on NULLS LAST, id", row -> lot(row, today, viewCosts), farmId);
-    return new Overview(products, lots, movementPage(farmId, null, viewCosts));
+    var productStock = products.findProductStock(farmId, today).stream().map(InventoryService::product).toList();
+    var farmLots = lots.findLots(farmId).stream().map(lot -> lot(lot, today, viewCosts)).toList();
+    return new Overview(productStock, farmLots, movementPage(farmId, null, viewCosts));
   }
 
   public MovementPage movements(long farmId, Long beforeId) {
@@ -73,42 +63,48 @@ public class InventoryService {
     String name = request.name().strip();
     String category = request.category().strip();
     String unit = request.unit().strip();
+    var product = new InventoryProduct();
+    product.setFarmId(request.farmId());
+    product.setCode(code);
+    product.setName(name);
+    product.setCategory(category);
+    product.setUnit(unit);
+    product.setMinimum(request.minimum());
     try {
-      long id = queries.insert("""
-        INSERT INTO inventory_product (farm_id, code, name, category, unit, minimum)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """, request.farmId(), code, name, category, unit, request.minimum());
+      long id = products.saveAndFlush(product).getId();
       return new Product(id, code, name, category, unit, request.minimum(), BigDecimal.ZERO, BigDecimal.ZERO, request.minimum().signum() > 0);
-    } catch (DuplicateKeyException failure) {
-      throw conflict("Ya existe un producto con ese código en la finca.");
+    } catch (DataIntegrityViolationException failure) {
+      throw uniqueViolation(failure, "Ya existe un producto con ese código en la finca.");
     }
   }
 
   @Transactional
   public Lot createLot(CreateLot request) {
     access.require(request.farmId(), true);
-    Long productId = queries.values("SELECT id FROM inventory_product WHERE farm_id = ? AND id = ?",
-      Long.class, request.farmId(), request.productId()).stream().findFirst()
+    Long productId = products.findProductId(request.farmId(), request.productId())
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el producto en la finca."));
     String code = normalizeCode(request.code(), 80);
+    var lot = new InventoryLot();
+    lot.setFarmId(request.farmId());
+    lot.setProductId(productId);
+    lot.setCode(code);
+    lot.setExpiresOn(request.expiresOn());
+    lot.setUnitCostCop(request.unitCostCop());
     try {
-      long id = queries.insert("""
-        INSERT INTO inventory_lot (farm_id, product_id, code, expires_on, unit_cost_cop) VALUES (?, ?, ?, ?, ?)
-        """, request.farmId(), productId, code, request.expiresOn(), request.unitCostCop());
+      long id = lots.saveAndFlush(lot).getId();
       return new Lot(id, productId, code, request.expiresOn(), BigDecimal.ZERO, LotStatus.EMPTY,
         request.unitCostCop() != null, request.unitCostCop(), request.unitCostCop() != null ? BigDecimal.ZERO : null);
-    } catch (DuplicateKeyException failure) {
-      throw conflict("Ya existe un lote con ese código para el producto.");
+    } catch (DataIntegrityViolationException failure) {
+      throw uniqueViolation(failure, "Ya existe un lote con ese código para el producto.");
     }
   }
 
   @Transactional
   public Lot updateLotCost(long lotId, UpdateLotCost request) {
     access.require(request.farmId(), true);
-    int changed = queries.execute("UPDATE inventory_lot SET unit_cost_cop = ? WHERE farm_id = ? AND id = ?",
-      request.unitCostCop(), request.farmId(), lotId);
+    int changed = lots.updateUnitCost(request.farmId(), lotId, request.unitCostCop());
     if (changed == 0) throw missingLot();
-    return queries.selectOne(LOT_SELECT + " AND id = ?", row -> lot(row, FarmBusinessDate.today(), true), request.farmId(), lotId);
+    return lot(lots.findLot(request.farmId(), lotId).orElseThrow(), FarmBusinessDate.today(), true);
   }
 
   @Transactional
@@ -122,8 +118,8 @@ public class InventoryService {
   public ApplicationProduct findApplicationProduct(long farmId, Long productId, String productName, String expectedUnit) {
     access.require(farmId, false);
     if (productId != null) {
-      var product = queries.select("SELECT id, name, unit FROM inventory_product WHERE farm_id = ? AND id = ?",
-        InventoryService::applicationProduct, farmId, productId).stream().findFirst()
+      var product = products.findApplicationProduct(farmId, productId)
+        .map(InventoryProductRepository.ApplicationProductView::toProduct)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el producto en la finca."));
       if (productName != null && !textKey(productName).equals(textKey(product.name()))) {
         throw conflict("El producto de inventario no coincide con el producto del catálogo.");
@@ -137,8 +133,8 @@ public class InventoryService {
 
     String nameKey = textKey(productName);
     String expectedUnitKey = expectedUnit == null ? null : unitKey(expectedUnit);
-    var matches = queries.select("SELECT id, name, unit FROM inventory_product WHERE farm_id = ?",
-      InventoryService::applicationProduct, farmId).stream()
+    var matches = products.findApplicationProducts(farmId).stream()
+      .map(InventoryProductRepository.ApplicationProductView::toProduct)
       .filter(product -> nameKey.equals(textKey(product.name())))
       .filter(product -> expectedUnitKey == null || expectedUnitKey.equals(unitKey(product.unit())))
       .limit(2).toList();
@@ -164,8 +160,7 @@ public class InventoryService {
     if (expectedProductId != null && expectedProductId != lot.productId()) {
       throw conflict("El producto del lote no coincide con el producto de la aplicación.");
     }
-    var product = queries.selectOne("SELECT id, name, unit FROM inventory_product WHERE farm_id = ? AND id = ?",
-      InventoryService::applicationProduct, farmId, lot.productId());
+    var product = products.findApplicationProduct(farmId, lot.productId()).orElseThrow().toProduct();
 
     var request = new CreateMovement(farmId, lotId, operationId, Direction.OUT, quantity, reference, null);
     var saved = writeMovement(request, lot, appliedOn);
@@ -174,8 +169,7 @@ public class InventoryService {
 
   private Lot lockLot(long farmId, long lotId) {
     LocalDate today = FarmBusinessDate.today();
-    return queries.select(LOT_SELECT + " AND id = ? FOR UPDATE", row -> lot(row, today, true), farmId, lotId)
-      .stream().findFirst().orElseThrow(InventoryService::missingLot);
+    return lots.lockLot(farmId, lotId).map(lot -> lot(lot, today, true)).orElseThrow(InventoryService::missingLot);
   }
 
   private Movement writeMovement(CreateMovement request, Lot lot, LocalDate appliedOn) {
@@ -183,8 +177,7 @@ public class InventoryService {
     String reference = optionalText(request.reference());
     String notes = optionalText(request.notes());
     long author = access.userId();
-    var alreadyRecorded = queries.select(MOVEMENT_SELECT + " WHERE m.farm_id = ? AND m.request_id = ?",
-      row -> movement(row, true), request.farmId(), request.requestId()).stream().findFirst();
+    var alreadyRecorded = movements.findByRequest(request.farmId(), request.requestId()).map(row -> movement(row, true));
     if (alreadyRecorded.isPresent()) {
       Movement existing = alreadyRecorded.get();
       if (existing.lotId() == request.lotId() && existing.direction() == request.direction()
@@ -206,63 +199,63 @@ public class InventoryService {
       cost = unitCost.multiply(request.quantity()).setScale(2, RoundingMode.HALF_UP);
       if (cost.compareTo(COST_LIMIT) >= 0) throw conflict("El costo de la aplicación supera el valor máximo permitido.");
     }
+    var movement = new InventoryMovement();
+    movement.setFarmId(request.farmId());
+    movement.setLotId(request.lotId());
+    movement.setRequestId(request.requestId());
+    movement.setDirection(request.direction().name());
+    movement.setQuantity(request.quantity());
+    movement.setBalanceAfter(updatedBalance);
+    movement.setReferenceLabel(reference);
+    movement.setNotes(notes);
+    movement.setCreatedByUserId(author);
+    movement.setAppliedOn(appliedOn);
+    movement.setUnitCostCop(unitCost);
+    movement.setCostCop(cost);
+    long id;
     try {
-      long id = queries.insert("""
-        INSERT INTO inventory_movement (farm_id, lot_id, request_id, direction, quantity, balance_after, reference_label, notes,
-          created_by_user_id, applied_on, unit_cost_cop, cost_cop)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, request.farmId(), request.lotId(), request.requestId(), request.direction().name(), request.quantity(), updatedBalance,
-        reference, notes, author, appliedOn, unitCost, cost);
-      queries.execute("UPDATE inventory_lot SET balance = ? WHERE farm_id = ? AND id = ?", updatedBalance, request.farmId(), request.lotId());
-      return queries.selectOne(MOVEMENT_SELECT + " WHERE m.farm_id = ? AND m.id = ?", row -> movement(row, true), request.farmId(), id);
-    } catch (DuplicateKeyException failure) {
-      throw conflict("El identificador de solicitud ya corresponde a otro movimiento.");
+      id = movements.saveAndFlush(movement).getId();
+    } catch (DataIntegrityViolationException failure) {
+      throw uniqueViolation(failure, "El identificador de solicitud ya corresponde a otro movimiento.");
     }
+    lots.updateBalance(request.farmId(), request.lotId(), updatedBalance);
+    return movement(movements.findMovement(request.farmId(), id).orElseThrow(), true);
   }
 
   private MovementPage movementPage(long farmId, Long beforeId, boolean viewCosts) {
-    var entries = beforeId == null
-      ? queries.select(MOVEMENT_SELECT + " WHERE m.farm_id = ? ORDER BY m.id DESC LIMIT ?",
-        row -> movement(row, viewCosts), farmId, MOVEMENT_PAGE_SIZE + 1)
-      : queries.select(MOVEMENT_SELECT + " WHERE m.farm_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?",
-        row -> movement(row, viewCosts), farmId, beforeId, MOVEMENT_PAGE_SIZE + 1);
+    var rows = beforeId == null
+      ? movements.findLatest(farmId, MOVEMENT_PAGE_SIZE + 1)
+      : movements.findBefore(farmId, beforeId, MOVEMENT_PAGE_SIZE + 1);
+    var entries = rows.stream().map(row -> movement(row, viewCosts)).toList();
     if (entries.size() <= MOVEMENT_PAGE_SIZE) return new MovementPage(entries, null);
     List<Movement> page = entries.subList(0, MOVEMENT_PAGE_SIZE);
     return new MovementPage(page, page.get(page.size() - 1).id());
   }
 
-  private static Product product(JpaSql.Row row) {
-    BigDecimal minimum = row.value("minimum", BigDecimal.class);
-    BigDecimal available = row.value("available", BigDecimal.class);
-    return new Product(row.longValue("id"), row.text("code"), row.text("name"), row.text("category"), row.text("unit"),
-      minimum, available, row.value("balance", BigDecimal.class), available.compareTo(minimum) < 0);
+  private static Product product(InventoryProductRepository.ProductStock row) {
+    return new Product(row.id(), row.code(), row.name(), row.category(), row.unit(), row.minimum(), row.available(),
+      row.balance(), row.available().compareTo(row.minimum()) < 0);
   }
 
-  private static ApplicationProduct applicationProduct(JpaSql.Row row) {
-    return new ApplicationProduct(row.longValue("id"), row.text("name"), row.text("unit"));
-  }
-
-  private static Lot lot(JpaSql.Row row, LocalDate today, boolean viewCosts) {
-    BigDecimal balance = row.value("balance", BigDecimal.class);
-    LocalDate expiresOn = row.date("expires_on");
+  private static Lot lot(InventoryLotRepository.LotView row, LocalDate today, boolean viewCosts) {
+    BigDecimal balance = row.balance();
+    LocalDate expiresOn = row.expiresOn();
     LotStatus status = LotStatus.AVAILABLE;
     if (balance.signum() == 0) status = LotStatus.EMPTY;
     else if (expiresOn != null) {
       if (expiresOn.isBefore(today)) status = LotStatus.EXPIRED;
       else if (!expiresOn.isAfter(today.plusDays(EXPIRY_NOTICE_DAYS))) status = LotStatus.EXPIRING;
     }
-    BigDecimal unitCost = row.value("unit_cost_cop", BigDecimal.class);
-    return new Lot(row.longValue("id"), row.longValue("product_id"), row.text("code"), expiresOn, balance, status,
+    BigDecimal unitCost = row.unitCostCop();
+    return new Lot(row.id(), row.productId(), row.code(), expiresOn, balance, status,
       unitCost != null, viewCosts ? unitCost : null,
       viewCosts && unitCost != null ? balance.multiply(unitCost).setScale(2, RoundingMode.HALF_UP) : null);
   }
 
-  private static Movement movement(JpaSql.Row row, boolean viewCosts) {
-    return new Movement(row.longValue("id"), row.longValue("lot_id"), Direction.valueOf(row.text("direction")),
-      row.value("quantity", BigDecimal.class), row.value("balance_after", BigDecimal.class), row.text("reference_label"),
-      row.text("notes"), row.instant("created_at"), row.longValue("created_by_user_id"), row.text("created_by"),
-      row.date("applied_on"), viewCosts ? row.value("unit_cost_cop", BigDecimal.class) : null,
-      viewCosts ? row.value("cost_cop", BigDecimal.class) : null);
+  private static Movement movement(InventoryMovementRepository.MovementView row, boolean viewCosts) {
+    return new Movement(row.id(), row.lotId(), Direction.valueOf(row.direction()), row.quantity(), row.balanceAfter(),
+      row.reference(), row.notes(), row.createdAt(), row.createdByUserId(), row.createdBy(), row.appliedOn(),
+      viewCosts ? row.unitCostCop() : null, viewCosts ? row.costCop() : null);
   }
 
   private static String textKey(String value) { return value.strip().replaceAll("(?U)\\s+", " ").toLowerCase(Locale.ROOT); }
@@ -291,6 +284,14 @@ public class InventoryService {
 
   private static ResponseStatusException conflict(String reason) {
     return new ResponseStatusException(HttpStatus.CONFLICT, reason);
+  }
+
+  // Only a unique violation is a duplicate; any other integrity failure stays a server error.
+  private static RuntimeException uniqueViolation(DataIntegrityViolationException failure, String reason) {
+    if (failure.getCause() instanceof ConstraintViolationException constraint && "23505".equals(constraint.getSQLState())) {
+      return conflict(reason);
+    }
+    return failure;
   }
 
   private static ResponseStatusException missingLot() {

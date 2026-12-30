@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(InspectionController.class)
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InventoryService.class, FinanceService.class, InspectionApiTest.DatabaseConfig.class})
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InventoryService.class, FinanceService.class, InspectionApiTest.DatabaseConfig.class})
 class InspectionApiTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
@@ -49,7 +49,7 @@ class InspectionApiTest {
         "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
         "db/migration/V29__inspection_treatment_followups.sql", "db/migration/V30__inventory_application_costs.sql",
         "db/migration/V32__treatment_application_inventory.sql",
-        "db/migration/V40__inspection_review_history.sql"
+        "db/migration/V40__inspection_review_history.sql", "inspection-visit-schema.sql"
       );
     }
   }

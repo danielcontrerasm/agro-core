@@ -1,6 +1,8 @@
 package com.yourco.agro;
 
 import com.yourco.agro.auth.*;
+import com.yourco.agro.events.service.EventService;
+import org.springframework.web.server.ResponseStatusException;
 import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationDtos.*;
 import com.yourco.agro.analytics.AnalyticsService;
@@ -15,11 +17,12 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest @Transactional
 class IrrigationPostgresTest {
   @Autowired IrrigationService service; @Autowired AnalyticsService analytics;
-  @Autowired UserService users; @Autowired JpaSql queries;
+  @Autowired UserService users; @Autowired JpaSql queries; @Autowired EventService events;
 
   @Test void reschedulingOneRecurringTurnMovesItsTaskAndPreservesTheOriginalOccurrence() {
     var user = users.register(new AuthDtos.RegisterRequest("Supervisor de riego", "turno-" + UUID.randomUUID() + "@test.local", "Password123!"));
@@ -70,6 +73,42 @@ class IrrigationPostgresTest {
         assertThat(change.reason()).isEqualTo(reason);
         assertThat(change.changedBy()).isEqualTo(user.id());
       });
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
+  }
+
+  @Test void reschedulingKeepsMicrosecondsInTheTaskAndTheChangeHistory() {
+    var user = users.register(new AuthDtos.RegisterRequest("Turno preciso", "precision-" + UUID.randomUUID() + "@test.local", "Password123!"));
+    SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null, List.of()));
+    try {
+      long farmId = queries.insert("INSERT INTO farm(name) VALUES ('Turnos precisos')");
+      queries.execute("INSERT INTO farm_membership VALUES (?,?,'SUPERVISOR')", farmId, user.id());
+      long fieldId = queries.insert("""
+        INSERT INTO field(farm_id,name,geom)
+        VALUES (?,'Campo QA',ST_GeomFromText('POLYGON((-75 4,-74.9 4,-74.9 4.1,-75 4.1,-75 4))',4326))
+        """, farmId);
+      long blockId = queries.insert("INSERT INTO block(field_id,code,geom,area_ha) SELECT id,'MIC',geom,2 FROM field WHERE id=?", fieldId);
+      var sector = service.createSector(new Sector(blockId, "Sector preciso", BigDecimal.ONE, "Goteo", "Reservorio", null,
+        MoistureUnit.KPA, 20, null, null, null, 24, "Turnos de prueba"));
+      long sectorId = ((Number) sector.get("id")).longValue();
+      var plan = service.schedule(new Plan(sectorId, LocalDate.now(), LocalTime.of(6, 0), BigDecimal.TEN, BigDecimal.ONE,
+        user.id(), "Revisión de humedad", "Medir caudal"));
+      long planId = ((Number) plan.get("id")).longValue();
+      service.task(planId);
+      long taskId = queries.value("SELECT task_id FROM irrigation_plan WHERE id=?", Long.class, planId);
+      LocalTime preciseTime = LocalTime.of(9, 15, 30, 123_456_000);
+
+      var change = service.reschedulePlan(planId, new ReschedulePlan(LocalDate.now().plusDays(3), preciseTime, "Lluvia", 1L));
+
+      assertThat(change.scheduledTime()).isEqualTo(preciseTime);
+      assertThat(change.previousScheduledTime()).isEqualTo(LocalTime.of(6, 0));
+      assertThat(queries.value("SELECT CAST(scheduled_time AS VARCHAR) FROM irrigation_plan_reschedule WHERE id=?", String.class, change.id()))
+        .isEqualTo("09:15:30.123456");
+      assertThat(queries.value("SELECT CAST(scheduled_time AS VARCHAR) FROM farm_task WHERE id=?", String.class, taskId))
+        .isEqualTo("09:15:30.123456");
+      assertThat(service.listPlanReschedules(planId)).singleElement()
+        .satisfies(saved -> assertThat(saved.scheduledTime()).isEqualTo(preciseTime));
     } finally {
       SecurityContextHolder.clearContext();
     }
@@ -132,6 +171,10 @@ class IrrigationPostgresTest {
       var execution=service.execute(planId,new Execution(Instant.now().minusSeconds(3600),Instant.now().minusSeconds(1800),BigDecimal.ZERO,VolumeMode.METER,VolumeUnit.L,BigDecimal.ZERO,BigDecimal.valueOf(6000),null,null,"Medido"));
       assertThat(new BigDecimal(execution.get("volumeM3").toString())).isEqualByComparingTo("6");
       assertThat(queries.value("SELECT event_type::text FROM field_event WHERE id=?",String.class,execution.get("eventId"))).isEqualTo("IRRIGATION_EVENT");
+      long executionEventId=((Number) execution.get("eventId")).longValue();
+      assertThatThrownBy(() -> events.delete(executionEventId)).isInstanceOfSatisfying(ResponseStatusException.class,
+        failure -> assertThat(failure.getStatusCode().value()).isEqualTo(409));
+      assertThat(queries.value("SELECT COUNT(*) FROM field_event WHERE id=?",Long.class,executionEventId)).isEqualTo(1L);
       assertThat(service.forBlock(block).get(0).get("condition")).isEqualTo("IN_RANGE");
       assertThat(analytics.map(farm,"moisture").get("features")).asList().hasSize(1);
       assertThat(new BigDecimal(analytics.dashboard(farm).get("water_volume").toString())).isEqualByComparingTo("6");

@@ -1,6 +1,7 @@
 package com.yourco.agro.inspections;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.auth.FarmMembershipRepository;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
@@ -23,14 +24,16 @@ public class InspectionVisitWorkService {
   private final InspectionVisitWorkRepository work;
   private final TaskService tasks;
   private final FarmAccess access;
+  private final FarmMembershipRepository memberships;
 
   InspectionVisitWorkService(InspectionService inspections, InspectionFocusRepository focuses, InspectionVisitWorkRepository work,
-    TaskService tasks, FarmAccess access) {
+    TaskService tasks, FarmAccess access, FarmMembershipRepository memberships) {
     this.inspections = inspections;
     this.focuses = focuses;
     this.work = work;
     this.tasks = tasks;
     this.access = access;
+    this.memberships = memberships;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -85,7 +88,7 @@ public class InspectionVisitWorkService {
     if (!current.pending() || (request.action() != Action.RESCHEDULE && !current.overdue())) {
       throw conflict("La visita debe estar pendiente y vencida para asignar o recordar su atención");
     }
-    if (!work.isMember(inspection.farmId(), request.assigneeId())) {
+    if (memberships.lockMember(inspection.farmId(), request.assigneeId()).isEmpty()) {
       throw invalid("Selecciona un responsable que pertenezca a la finca");
     }
     if (request.action() == Action.REMIND) {

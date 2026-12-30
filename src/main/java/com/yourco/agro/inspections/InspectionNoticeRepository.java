@@ -1,112 +1,164 @@
 package com.yourco.agro.inspections;
 
-import com.yourco.agro.persistence.JpaSql;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import static com.yourco.agro.inspections.InspectionNoticeDtos.*;
 
-@Repository
-class InspectionNoticeRepository {
-  record PreviousEvent(long version, Instant externalAt) {}
+interface InspectionNoticeRepository extends JpaRepository<InspectionFormalNotice, Long> {
+  record PreviousEvent(Long version, Instant externalAt) {}
 
-  private final JpaSql queries;
+  // The evidence kinds and identifiers are compared as text, as the notice stores and returns them.
+  @Query("""
+    with visits as (
+      select i.id as id from PhytosanitaryInspection i where i.id = :focusId
+      union all
+      select child.id as id from PhytosanitaryInspection child join visits v on child.parentInspectionId = v.id
+    ),
+    options as (
+      select 'PHOTO' as kind, p.id as sourceId, p.inspectionId as inspectionId, p.originalName as label
+      from PhotoAsset p join visits v on v.id = p.inspectionId
+      union all
+      select 'EVIDENCE' as kind, cast(e.id as String) as sourceId, e.inspectionId as inspectionId, e.s3Key as label
+      from InspectionEvidence e join visits v on v.id = e.inspectionId
+      union all
+      select 'LAB_RESULT' as kind, cast(r.id as String) as sourceId, r.inspectionId as inspectionId,
+        cast(concat_ws(' · ', r.sampleReference, r.laboratory, cast(r.resultOn as String), report.originalName)
+          as String) as label
+      from InspectionLaboratoryResult r join visits v on v.id = r.inspectionId
+      left join InspectionLaboratoryReport report on report.resultId = r.id
+    )
+    select new com.yourco.agro.inspections.InspectionNoticeRepository$EvidenceView(
+      o.kind, o.sourceId, o.inspectionId, o.label)
+    from options o order by o.inspectionId, o.kind, o.sourceId
+    """)
+  List<EvidenceView> findEvidenceOptions(@Param("focusId") Long focusId);
 
-  InspectionNoticeRepository(JpaSql queries) {
-    this.queries = queries;
+  @Query("""
+    select new com.yourco.agro.inspections.InspectionNoticeRepository$NoticeView(n.id, n.focusId, n.inspectionId,
+      n.blockId, n.rowId, n.problemCode, r.id, n.focusRevisionVersion, n.cause, n.authority, n.protocol,
+      n.protocolVersion, n.createdAt, n.createdByUserId, u.name)
+    from InspectionFormalNotice n join AppUser u on u.id = n.createdByUserId
+    left join InspectionFocusRevision r on r.focusId = n.focusId and r.version = n.focusRevisionVersion
+    where n.focusId = :focusId and (:noticeId is null or n.id = :noticeId)
+    order by n.createdAt desc, n.id desc
+    """)
+  List<NoticeView> findNoticeViews(@Param("focusId") Long focusId, @Param("noticeId") Long noticeId);
+
+  @Query("""
+    select new com.yourco.agro.inspections.InspectionNoticeRepository$NoticeEvidenceView(e.noticeId,
+      case when e.photoId is not null then 'PHOTO' when e.evidenceId is not null then 'EVIDENCE' else 'LAB_RESULT' end,
+      coalesce(e.photoId, cast(e.evidenceId as String), cast(e.resultId as String)), e.inspectionId, e.label)
+    from InspectionNoticeEvidence e join InspectionFormalNotice n on n.id = e.noticeId
+    where n.focusId = :focusId and (:noticeId is null or n.id = :noticeId)
+    order by e.noticeId, e.position
+    """)
+  List<NoticeEvidenceView> findNoticeEvidence(@Param("focusId") Long focusId, @Param("noticeId") Long noticeId);
+
+  @Query("""
+    select new com.yourco.agro.inspections.InspectionNoticeRepository$NoticeEventView(e.noticeId, e.id, e.version,
+      e.inspectionId, e.action, e.reason, e.channel, coalesce(e.externalAt, e.recordedAt), e.receiptReference,
+      e.recordedAt, e.recordedByUserId, u.name)
+    from InspectionNoticeEvent e join InspectionFormalNotice n on n.id = e.noticeId
+    join AppUser u on u.id = e.recordedByUserId
+    where n.focusId = :focusId and (:noticeId is null or n.id = :noticeId)
+    order by e.noticeId, e.version
+    """)
+  List<NoticeEventView> findNoticeEvents(@Param("focusId") Long focusId, @Param("noticeId") Long noticeId);
+
+  @Query("select n.id from InspectionFormalNotice n where n.focusId = :focusId and n.requestId = :requestId")
+  Optional<Long> findDraftId(@Param("focusId") Long focusId, @Param("requestId") UUID requestId);
+
+  @Query("select max(r.version) from InspectionFocusRevision r where r.focusId = :focusId")
+  Long findFocusRevisionVersion(@Param("focusId") Long focusId);
+
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into InspectionNoticeEvidence (noticeId, position, inspectionId, label, photoId, evidenceId, resultId)
+    values (:noticeId, :position, :inspectionId, :label, :photoId, :evidenceId, :resultId)
+    """)
+  int insertEvidence(@Param("noticeId") Long noticeId, @Param("position") Integer position,
+                     @Param("inspectionId") Long inspectionId, @Param("label") String label,
+                     @Param("photoId") String photoId, @Param("evidenceId") Long evidenceId,
+                     @Param("resultId") Long resultId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select n.id from InspectionFormalNotice n where n.focusId = :focusId and n.id = :noticeId")
+  Optional<Long> findLockedNoticeId(@Param("focusId") Long focusId, @Param("noticeId") Long noticeId);
+
+  @Query("""
+    select new com.yourco.agro.inspections.InspectionNoticeRepository$PreviousEvent(e.version, e.externalAt)
+    from InspectionNoticeEvent e where e.noticeId = :noticeId and e.requestId = :requestId
+    """)
+  Optional<PreviousEvent> findPreviousEvent(@Param("noticeId") Long noticeId, @Param("requestId") UUID requestId);
+
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into InspectionNoticeEvent (noticeId, inspectionId, requestId, version, action, reason, channel,
+      receiptReference, externalAt, recordedAt, recordedByUserId)
+    values (:noticeId, :inspectionId, :requestId, :version, :action, :reason, :channel, :receiptReference,
+      :externalAt, :recordedAt, :userId)
+    """)
+  int insertEvent(@Param("noticeId") Long noticeId, @Param("inspectionId") Long inspectionId,
+                  @Param("requestId") UUID requestId, @Param("version") Long version, @Param("action") String action,
+                  @Param("reason") String reason, @Param("channel") String channel,
+                  @Param("receiptReference") String receiptReference, @Param("externalAt") Instant externalAt,
+                  @Param("recordedAt") Instant recordedAt, @Param("userId") Long userId);
+
+  default List<Evidence> evidenceOptions(long focusId) {
+    return findEvidenceOptions(focusId).stream().map(EvidenceView::toEvidence).toList();
   }
 
-  List<Evidence> evidenceOptions(long focusId) {
-    return queries.select("""
-      WITH RECURSIVE visits AS (
-        SELECT id FROM phytosanitary_inspection WHERE id = ?
-        UNION ALL SELECT i.id FROM phytosanitary_inspection i JOIN visits v ON i.parent_inspection_id = v.id
-      )
-      SELECT 'PHOTO' AS kind, p.id AS source_id, p.inspection_id, p.original_name AS label
-      FROM photo_asset p JOIN visits v ON v.id = p.inspection_id
-      UNION ALL
-      SELECT 'EVIDENCE', CAST(e.id AS varchar), e.inspection_id, e.s3_key
-      FROM inspection_evidence e JOIN visits v ON v.id = e.inspection_id
-      UNION ALL
-      SELECT 'LAB_RESULT', CAST(r.id AS varchar), r.inspection_id,
-        concat_ws(' · ', r.sample_reference, r.laboratory, CAST(r.result_on AS varchar), report.original_name)
-      FROM inspection_laboratory_result r JOIN visits v ON v.id = r.inspection_id
-      LEFT JOIN inspection_laboratory_report report ON report.result_id = r.id
-      ORDER BY inspection_id, kind, source_id
-      """, this::readEvidence, focusId);
-  }
-
-  private Evidence readEvidence(JpaSql.Row row) {
-    return new Evidence(EvidenceKind.valueOf(row.text("kind")), row.text("source_id"),
-      row.longValue("inspection_id"), row.text("label"));
-  }
-
-  List<Notice> findNotices(long focusId, Long noticeId) {
-    String scope = " WHERE n.focus_id = ?";
-    Object[] params = {focusId};
-    if (noticeId != null) {
-      scope += " AND n.id = ?";
-      params = new Object[] {focusId, noticeId};
-    }
-    var headers = queries.select("""
-      SELECT n.*, r.id AS focus_revision_id, u.name AS author_name FROM inspection_formal_notice n
-      JOIN app_user u ON u.id = n.created_by_user_id
-      LEFT JOIN inspection_focus_revision r ON r.focus_id = n.focus_id AND r.version = n.focus_revision_version
-      """ + scope + " ORDER BY n.created_at DESC, n.id DESC", row -> row, params);
+  default List<Notice> findNotices(long focusId, Long noticeId) {
+    var headers = findNoticeViews(focusId, noticeId);
     if (headers.isEmpty()) {
       return List.of();
     }
-    var evidence = queries.select("""
-      SELECT e.notice_id, e.inspection_id, e.label,
-        CASE WHEN e.photo_id IS NOT NULL THEN 'PHOTO' WHEN e.evidence_id IS NOT NULL THEN 'EVIDENCE' ELSE 'LAB_RESULT' END AS kind,
-        COALESCE(e.photo_id, CAST(e.evidence_id AS varchar), CAST(e.result_id AS varchar)) AS source_id
-      FROM inspection_notice_evidence e JOIN inspection_formal_notice n ON n.id = e.notice_id
-      """ + scope + " ORDER BY e.notice_id, e.position", row -> row, params).stream().collect(
-        Collectors.groupingBy(row -> row.longValue("notice_id"), Collectors.mapping(this::readEvidence, Collectors.toList())));
-    var history = queries.select("""
-      SELECT e.*, u.name AS author_name, COALESCE(e.external_at, e.recorded_at) AS occurred_at
-      FROM inspection_notice_event e JOIN inspection_formal_notice n ON n.id = e.notice_id
-      JOIN app_user u ON u.id = e.recorded_by_user_id
-      """ + scope + " ORDER BY e.notice_id, e.version", row -> row, params).stream().collect(
-        Collectors.groupingBy(row -> row.longValue("notice_id"), Collectors.mapping(this::readEvent, Collectors.toList())));
-    return headers.stream().map(row -> {
-      long id = row.longValue("id");
-      var events = history.getOrDefault(id, List.of());
+    var evidence = findNoticeEvidence(focusId, noticeId).stream().collect(Collectors.groupingBy(
+      NoticeEvidenceView::noticeId, Collectors.mapping(NoticeEvidenceView::toEvidence, Collectors.toList())));
+    var history = findNoticeEvents(focusId, noticeId).stream().collect(Collectors.groupingBy(
+      NoticeEventView::noticeId, Collectors.mapping(NoticeEventView::toEvent, Collectors.toList())));
+    return headers.stream().map(header -> {
+      var events = history.getOrDefault(header.id(), List.of());
       var latest = events.isEmpty() ? null : events.get(events.size() - 1);
-      return new Notice(id, row.longValue("focus_id"), row.longValue("inspection_id"), row.longValue("block_id"),
-        row.value("row_id", Long.class), row.text("problem_code"), row.value("focus_revision_id", Long.class),
-        row.value("focus_revision_version", Long.class), row.text("cause"), row.text("authority"), row.text("protocol"),
-        row.text("protocol_version"), latest == null ? NoticeStatus.DRAFT : latest.statusAfter(),
-        latest == null ? 0 : latest.version(), row.instant("created_at"), row.longValue("created_by_user_id"),
-        row.text("author_name"), evidence.getOrDefault(id, List.of()), events);
+      return new Notice(header.id(), header.focusId(), header.inspectionId(), header.blockId(), header.rowId(),
+        header.problemCode(), header.focusRevisionId(), header.focusRevisionVersion(), header.cause(),
+        header.authority(), header.protocol(), header.protocolVersion(),
+        latest == null ? NoticeStatus.DRAFT : latest.statusAfter(), latest == null ? 0 : latest.version(),
+        header.createdAt(), header.createdByUserId(), header.createdByName(),
+        evidence.getOrDefault(header.id(), List.of()), events);
     }).toList();
   }
 
-  Optional<Long> findDraftId(long focusId, UUID requestId) {
-    return queries.values("SELECT id FROM inspection_formal_notice WHERE focus_id = ? AND request_id = ?",
-      Long.class, focusId, requestId).stream().findFirst();
-  }
-
-  long createNotice(long focusId, InspectionDtos.Inspection inspection, long userId, CreateNotice request,
-    List<Evidence> evidence, Instant recordedAt) {
-    long id = queries.insert("""
-      INSERT INTO inspection_formal_notice(focus_id, inspection_id, request_id, block_id, row_id, problem_code,
-        focus_revision_version, cause, authority, protocol, protocol_version, created_at, created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, (SELECT MAX(version) FROM inspection_focus_revision WHERE focus_id = ?),
-        ?, ?, ?, ?, ?, ?)
-      """, focusId, inspection.id(), request.requestId(), inspection.blockId(), inspection.rowId(), inspection.problemCode(),
-      focusId, request.cause().strip(), request.authority().strip(), request.protocol().strip(),
-      request.protocolVersion().strip(), recordedAt, userId);
+  default long createNotice(long focusId, InspectionDtos.Inspection inspection, long userId, CreateNotice request,
+                            List<Evidence> evidence, Instant recordedAt) {
+    var notice = new InspectionFormalNotice();
+    notice.setFocusId(focusId);
+    notice.setInspectionId(inspection.id());
+    notice.setRequestId(request.requestId());
+    notice.setBlockId(inspection.blockId());
+    notice.setRowId(inspection.rowId());
+    notice.setProblemCode(inspection.problemCode());
+    notice.setFocusRevisionVersion(findFocusRevisionVersion(focusId));
+    notice.setCause(request.cause().strip());
+    notice.setAuthority(request.authority().strip());
+    notice.setProtocol(request.protocol().strip());
+    notice.setProtocolVersion(request.protocolVersion().strip());
+    notice.setCreatedAt(recordedAt);
+    notice.setCreatedByUserId(userId);
+    long id = saveAndFlush(notice).getId();
     for (int position = 0; position < evidence.size(); position++) {
       var item = evidence.get(position);
-      queries.execute("""
-        INSERT INTO inspection_notice_evidence(notice_id, position, inspection_id, label, photo_id, evidence_id, result_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, id, position, item.inspectionId(), item.label(),
+      insertEvidence(id, position, item.inspectionId(), item.label(),
         item.kind() == EvidenceKind.PHOTO ? item.sourceId() : null,
         item.kind() == EvidenceKind.EVIDENCE ? Long.valueOf(item.sourceId()) : null,
         item.kind() == EvidenceKind.LAB_RESULT ? Long.valueOf(item.sourceId()) : null);
@@ -114,28 +166,39 @@ class InspectionNoticeRepository {
     return id;
   }
 
-  boolean lockNotice(long focusId, long noticeId) {
-    return !queries.values("SELECT id FROM inspection_formal_notice WHERE focus_id = ? AND id = ? FOR UPDATE",
-      Long.class, focusId, noticeId).isEmpty();
+  default boolean lockNotice(long focusId, long noticeId) {
+    return findLockedNoticeId(focusId, noticeId).isPresent();
   }
 
-  Optional<PreviousEvent> findPreviousEvent(long noticeId, UUID requestId) {
-    return queries.select("SELECT version, external_at FROM inspection_notice_event WHERE notice_id = ? AND request_id = ?",
-      row -> new PreviousEvent(row.longValue("version"), row.instant("external_at")), noticeId, requestId).stream().findFirst();
-  }
-
-  void appendEvent(long noticeId, long inspectionId, long userId, RecordNoticeEvent request, Instant recordedAt) {
-    queries.execute("""
-      INSERT INTO inspection_notice_event(notice_id, inspection_id, request_id, version, action, reason,
-        channel, receipt_reference, external_at, recorded_at, recorded_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, noticeId, inspectionId, request.requestId(), request.version() + 1, request.action().name(),
+  default void appendEvent(long noticeId, long inspectionId, long userId, RecordNoticeEvent request,
+                           Instant recordedAt) {
+    insertEvent(noticeId, inspectionId, request.requestId(), request.version() + 1, request.action().name(),
       request.reason(), request.channel(), request.receiptReference(), request.occurredAt(), recordedAt, userId);
   }
 
-  private NoticeEvent readEvent(JpaSql.Row row) {
-    return new NoticeEvent(row.longValue("id"), row.longValue("version"), row.longValue("inspection_id"),
-      NoticeAction.valueOf(row.text("action")), row.text("reason"), row.text("channel"), row.instant("occurred_at"),
-      row.text("receipt_reference"), row.instant("recorded_at"), row.longValue("recorded_by_user_id"), row.text("author_name"));
+  record EvidenceView(String kind, String sourceId, Long inspectionId, String label) {
+    Evidence toEvidence() {
+      return new Evidence(EvidenceKind.valueOf(kind), sourceId, inspectionId, label);
+    }
+  }
+
+  record NoticeView(Long id, Long focusId, Long inspectionId, Long blockId, Long rowId, String problemCode,
+                    Long focusRevisionId, Long focusRevisionVersion, String cause, String authority,
+                    String protocol, String protocolVersion, Instant createdAt, Long createdByUserId,
+                    String createdByName) {}
+
+  record NoticeEvidenceView(Long noticeId, String kind, String sourceId, Long inspectionId, String label) {
+    Evidence toEvidence() {
+      return new Evidence(EvidenceKind.valueOf(kind), sourceId, inspectionId, label);
+    }
+  }
+
+  record NoticeEventView(Long noticeId, Long id, Long version, Long inspectionId, String action, String reason,
+                         String channel, Instant occurredAt, String receiptReference, Instant recordedAt,
+                         Long recordedByUserId, String recordedByName) {
+    NoticeEvent toEvent() {
+      return new NoticeEvent(id, version, inspectionId, NoticeAction.valueOf(action), reason, channel, occurredAt,
+        receiptReference, recordedAt, recordedByUserId, recordedByName);
+    }
   }
 }

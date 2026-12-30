@@ -1,82 +1,98 @@
 package com.yourco.agro.fertilization;
 
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.util.Optional;
 
-@Repository
-public class FertilizationCoverageRepository {
+interface FertilizationCoverageRepository extends Repository<FertilizationPlan, Long> {
   enum PolygonStatus { VALID, INVALID, OUTSIDE_BLOCK }
 
   record CoverageResult(String coveredGeoJson, String pendingGeoJson, BigDecimal coveredHectares,
     BigDecimal pendingHectares, BigDecimal blockHectares, long unmappedApplicationCount) {}
 
-  private final JpaSql queries;
+  record CoverageRow(String coveredGeoJson, String pendingGeoJson, Double coveredHectares, Double pendingHectares,
+    Double blockHectares, Long unmappedApplicationCount) {}
 
-  FertilizationCoverageRepository(JpaSql queries) {
-    this.queries = queries;
+  @Query("select p.blockId from FertilizationPlan p where p.id = :planId")
+  Optional<Long> findBlockId(@Param("planId") long planId);
+
+  @Query("""
+    select count(o) > 0 from FertilizationPlanTask o where o.planId = :planId and o.taskId = :taskId
+    """)
+  boolean hasTask(@Param("planId") long planId, @Param("taskId") long taskId);
+
+  @Query("""
+    with footprint as (
+      select st_setsrid(st_geomfromgeojson(cast(:geoJson as String)), 4326) as geom,
+        st_unaryunion(st_collectionextract(st_makevalid(b.geom), 3)) as blockGeom
+      from Block b where b.id = :blockId
+    )
+    select case
+      when st_isempty(f.geom) or cast(st_isvalid(f.geom) as Boolean) = false then 'INVALID'
+      when cast(st_covers(f.blockGeom, f.geom) as Boolean) = false then 'OUTSIDE_BLOCK'
+      else 'VALID'
+    end
+    from footprint f
+    """)
+  String findPolygonStatus(@Param("blockId") long blockId, @Param("geoJson") String geoJson);
+
+  default PolygonStatus validatePolygon(long blockId, String geoJson) {
+    return PolygonStatus.valueOf(findPolygonStatus(blockId, geoJson));
   }
 
-  Optional<Long> findBlockId(long planId) {
-    return Optional.ofNullable(queries.value("SELECT block_id FROM fertilization_plan WHERE id = ?", Long.class, planId));
+  // Hibernate Spatial registers st_union only with two arguments, so st_unaryunion(st_collect(...)) is the aggregate union.
+  @Query("""
+    with target as (
+      select st_unaryunion(st_collectionextract(st_makevalid(b.geom), 3)) as geom
+      from Block b where b.id = :blockId
+    ), recorded as (
+      select st_unaryunion(st_collect(a.coverageGeom)) as geom,
+        count(*) filter (where a.coverageGeom is null) as unmappedCount
+      from FertilizationApplication a
+      where a.planId = :planId and (cast(:taskId as Long) is null or a.taskId = :taskId)
+    ), parts as (
+      select t.geom as blockGeom, r.unmappedCount as unmappedCount,
+        st_collectionextract(st_intersection(t.geom, r.geom), 3) as coveredGeom
+      from target t, recorded r
+    ), zones as (
+      select p.blockGeom as blockGeom, p.unmappedCount as unmappedCount, p.coveredGeom as coveredGeom,
+        case when p.coveredGeom is null then p.blockGeom
+          else st_collectionextract(st_difference(p.blockGeom, p.coveredGeom), 3)
+        end as pendingGeom
+      from parts p
+    )
+    select new com.yourco.agro.fertilization.FertilizationCoverageRepository$CoverageRow(
+      case when not st_isempty(z.coveredGeom)
+        then cast(st_asgeojson(st_forcepolygonccw(st_multi(z.coveredGeom)), 15, 0) as String) end,
+      case when not st_isempty(z.pendingGeom)
+        then cast(st_asgeojson(st_forcepolygonccw(st_multi(z.pendingGeom)), 15, 0) as String) end,
+      coalesce(cast(st_area(geography(z.coveredGeom)) as Double), 0) / 10000,
+      cast(st_area(geography(z.pendingGeom)) as Double) / 10000,
+      cast(st_area(geography(z.blockGeom)) as Double) / 10000,
+      z.unmappedCount)
+    from zones z
+    """)
+  CoverageRow findCoverage(@Param("planId") long planId, @Param("taskId") Long taskId, @Param("blockId") long blockId);
+
+  default CoverageResult calculateCoverage(long planId, Long taskId, long blockId) {
+    var row = findCoverage(planId, taskId, blockId);
+    return new CoverageResult(row.coveredGeoJson(), row.pendingGeoJson(), toHectares(row.coveredHectares()),
+      toHectares(row.pendingHectares()), toHectares(row.blockHectares()), row.unmappedApplicationCount());
   }
 
-  boolean hasTask(long planId, long taskId) {
-    return Boolean.TRUE.equals(queries.value("""
-      SELECT EXISTS (SELECT 1 FROM fertilization_plan_task WHERE plan_id = ? AND task_id = ?)
-      """, Boolean.class, planId, taskId));
-  }
-
-  PolygonStatus validatePolygon(long blockId, String geoJson) {
-    String status = queries.value("""
-      WITH footprint AS (
-        SELECT ST_SetSRID(ST_GeomFromGeoJSON(CAST(? AS jsonb)), 4326) AS geom
-      )
-      SELECT CASE
-        WHEN ST_IsEmpty(footprint.geom) OR NOT ST_IsValid(footprint.geom) THEN 'INVALID'
-        WHEN NOT ST_Covers(ST_UnaryUnion(ST_CollectionExtract(ST_MakeValid(block.geom), 3)), footprint.geom)
-          THEN 'OUTSIDE_BLOCK'
-        ELSE 'VALID'
-      END
-      FROM footprint CROSS JOIN block WHERE block.id = ?
-      """, String.class, geoJson, blockId);
-    return PolygonStatus.valueOf(status);
-  }
-
-  CoverageResult calculateCoverage(long planId, Long taskId, long blockId) {
-    return queries.selectOne("""
-      WITH target AS (
-        SELECT ST_UnaryUnion(ST_CollectionExtract(ST_MakeValid(geom), 3)) AS geom
-        FROM block WHERE id = ?
-      ), recorded AS (
-        SELECT ST_Union(coverage_geom) AS geom,
-          COUNT(*) FILTER (WHERE coverage_geom IS NULL) AS unmapped_count
-        FROM fertilization_application
-        WHERE plan_id = ? AND (CAST(? AS bigint) IS NULL OR task_id = ?)
-      ), parts AS (
-        SELECT target.geom AS block_geom, recorded.unmapped_count,
-          ST_CollectionExtract(ST_Intersection(target.geom, recorded.geom), 3) AS covered_geom
-        FROM target CROSS JOIN recorded
-      ), zones AS (
-        SELECT block_geom, unmapped_count, covered_geom,
-          CASE WHEN covered_geom IS NULL THEN block_geom
-            ELSE ST_CollectionExtract(ST_Difference(block_geom, covered_geom), 3)
-          END AS pending_geom
-        FROM parts
-      )
-      SELECT CASE WHEN NOT ST_IsEmpty(covered_geom)
-          THEN ST_AsGeoJSON(ST_ForcePolygonCCW(ST_Multi(covered_geom)), 15, 0) END AS covered_json,
-        CASE WHEN NOT ST_IsEmpty(pending_geom)
-          THEN ST_AsGeoJSON(ST_ForcePolygonCCW(ST_Multi(pending_geom)), 15, 0) END AS pending_json,
-        ROUND(CAST(COALESCE(ST_Area(CAST(covered_geom AS geography)), 0) / 10000 AS numeric), 6) AS covered_ha,
-        ROUND(CAST(ST_Area(CAST(pending_geom AS geography)) / 10000 AS numeric), 6) AS pending_ha,
-        ROUND(CAST(ST_Area(CAST(block_geom AS geography)) / 10000 AS numeric), 6) AS block_ha,
-        unmapped_count
-      FROM zones
-      """, row -> new CoverageResult(row.text("covered_json"), row.text("pending_json"),
-      row.value("covered_ha", BigDecimal.class), row.value("pending_ha", BigDecimal.class),
-      row.value("block_ha", BigDecimal.class), row.longValue("unmapped_count")), blockId, planId, taskId, taskId);
+  /**
+   * Reproduces PostgreSQL's ROUND(CAST(area AS numeric), 6): HQL casts to BigDecimal as numeric(38,2), so the
+   * conversion happens here with the 15 significant digits PostgreSQL uses for double precision values.
+   */
+  private static BigDecimal toHectares(Double hectares) {
+    if (hectares == null) {
+      return null;
+    }
+    return new BigDecimal(hectares).round(new MathContext(15, RoundingMode.HALF_EVEN)).setScale(6, RoundingMode.HALF_UP);
   }
 }

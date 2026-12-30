@@ -10,7 +10,6 @@ import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionMonitoringController;
 import com.yourco.agro.inspections.InspectionMonitoringService;
 import com.yourco.agro.inspections.InspectionService;
-import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest({InspectionController.class, InspectionMonitoringController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class, InspectionMonitoringService.class, InventoryService.class, FinanceService.class,
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionMonitoringService.class, InventoryService.class, FinanceService.class,
   InspectionMonitoringApiTest.DatabaseConfig.class})
 @Transactional
 class InspectionMonitoringApiTest {
@@ -53,7 +52,7 @@ class InspectionMonitoringApiTest {
       return JpaTestConfig.database("auth-schema.sql", "db/migration/V2__users_and_memberships.sql",
         "db/migration/V6__phytosanitary_inspections.sql", "db/migration/V7__inspection_treatments_and_evidence.sql",
         "db/migration/V22__phytosanitary_catalog_and_inspection_area.sql",
-        "db/migration/V28__phytosanitary_monitoring.sql");
+        "db/migration/V28__phytosanitary_monitoring.sql", "inspection-visit-schema.sql");
     }
   }
 

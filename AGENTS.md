@@ -36,7 +36,7 @@ Estas reglas se aplican a los cambios del backend Java y sus pruebas. Para ubica
 ## Persistencia con JPA
 
 - Usa JPA para el acceso a la base de datos. Prefiere repositorios Spring Data JPA, métodos de consulta derivados, JPQL y proyecciones tipadas.
-- Si necesitas PostGIS u otra operación específica de PostgreSQL, ejecuta SQL nativo parametrizado mediante un repositorio JPA o el adaptador `JpaSql`, respaldado por `EntityManager`. Mantén la consulta en la capa de persistencia. Conserva el SQL nativo que ya resuelve un requisito concreto al moverlo a esa capa.
+- No uses SQL nativo en el código de producción. Expresa también PostGIS y las operaciones específicas de PostgreSQL en JPQL/HQL dentro de un repositorio: Hibernate Spatial y HQL admiten funciones `st_*`, `on conflict`, CTE y bloqueos con `@Lock`. `JpaSql` solo existe en `src/test` para sembrar datos de prueba.
 - Evita introducir accesos paralelos con JDBC directo, `JdbcTemplate` o `JdbcClient`. Conserva Flyway como mecanismo de evolución del esquema. Para cambiarlo, añade una migración con versión nueva y conserva las migraciones aplicadas.
 
 ## Diseño de API REST

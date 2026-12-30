@@ -2,6 +2,8 @@ package com.yourco.agro;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.*;
+import com.yourco.agro.catalog.CropCatalogRepository;
+import com.yourco.agro.catalog.CropVarietyRepository;
 import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.events.controller.EventController;
 import com.yourco.agro.events.controller.MapLayerController;
@@ -24,7 +26,6 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -45,11 +46,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
   FieldController.class, BlockController.class, RowController.class, EventController.class,
   MapLayerController.class, MediaController.class})
 @Import({SecurityConfig.class, UserService.class, FarmAccess.class, EventService.class,
-  MembershipService.class, MembershipRepository.class, AuthIntegrationTest.DatabaseConfig.class})
+  MembershipService.class, AuthIntegrationTest.DatabaseConfig.class})
 class AuthIntegrationTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
-  @EnableJpaRepositories(basePackageClasses = AppUserRepository.class)
   static class DatabaseConfig {
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
@@ -67,6 +67,9 @@ class AuthIntegrationTest {
   @Autowired PasswordEncoder passwords;
   @Autowired UserService users;
   @Autowired FarmAccess access;
+  @Autowired FarmMembershipRepository memberships;
+  @Autowired CropCatalogRepository crops;
+  @Autowired CropVarietyRepository varieties;
   @MockBean FarmRepository farmRepo;
   @MockBean FieldRepository fieldRepo;
   @MockBean BlockRepository blockRepo;
@@ -209,7 +212,7 @@ class AuthIntegrationTest {
         return farm;
       });
       FarmDtos.CreateFarmRequest request = new FarmDtos.CreateFarmRequest(); request.name = "New Farm";
-      new FarmService(farmRepo, access, queries).create(request);
+      new FarmService(farmRepo, access, memberships, crops, varieties).create(request);
       assertThat(users.profile(user).memberships()).anyMatch(membership ->
         membership.farmId().equals(30L) && membership.role() == AuthDtos.Role.ADMIN);
     } finally {

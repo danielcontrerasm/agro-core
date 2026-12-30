@@ -1,6 +1,5 @@
 package com.yourco.agro.auth;
 
-import com.yourco.agro.persistence.JpaSql;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -13,13 +12,13 @@ import java.util.Locale;
 @Service
 public class UserService {
   private final AppUserRepository users;
-  private final JpaSql queries;
+  private final FarmMembershipRepository memberships;
   private final PasswordEncoder passwords;
   private final String dummyHash;
 
-  public UserService(AppUserRepository users, JpaSql queries, PasswordEncoder passwords) {
+  public UserService(AppUserRepository users, FarmMembershipRepository memberships, PasswordEncoder passwords) {
     this.users = users;
-    this.queries = queries;
+    this.memberships = memberships;
     this.passwords = passwords;
     this.dummyHash = passwords.encode("unused-password-for-timing");
   }
@@ -54,12 +53,10 @@ public class UserService {
   }
 
   public AuthDtos.Profile profile(AuthDtos.User user) {
-    var memberships = queries.select("""
-      SELECT m.farm_id, f.name, m.role FROM farm_membership m
-      JOIN farm f ON f.id = m.farm_id WHERE m.user_id = ? ORDER BY f.name, f.id
-      """, result -> new AuthDtos.Membership(result.longValue("farm_id"),
-        result.text("name"), AuthDtos.Role.valueOf(result.text("role"))), user.id());
-    return new AuthDtos.Profile(user, memberships);
+    var farmRoles = memberships.findFarmRoles(user.id()).stream()
+      .map(row -> new AuthDtos.Membership(row.farmId(), row.farmName(), AuthDtos.Role.valueOf(row.role())))
+      .toList();
+    return new AuthDtos.Profile(user, farmRoles);
   }
 
   private String normalizeEmail(String email) {

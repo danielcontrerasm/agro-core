@@ -4,10 +4,12 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.events.entity.EventType;
+import com.yourco.agro.events.entity.FieldEvent;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.ManualReading;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.MoistureReading;
-import com.yourco.agro.persistence.JpaSql;
+import com.yourco.agro.tasks.FarmTask;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
 import org.springframework.http.HttpStatus;
@@ -21,52 +23,55 @@ import static com.yourco.agro.irrigation.IrrigationDtos.*;
 
 @Service
 public class IrrigationService {
-  private final JpaSql queries;
   private final FarmAccess access;
   private final TaskService tasks;
   private final ObjectMapper json;
   private final IrrigationMoistureReadingRepository moistureReadings;
-  private final IrrigationPlanRescheduleRepository reschedules;
-  public IrrigationService(JpaSql queries, FarmAccess access, TaskService tasks, ObjectMapper json,
-                           IrrigationMoistureReadingRepository moistureReadings, IrrigationPlanRescheduleRepository reschedules) {
-    this.queries=queries; this.access=access; this.tasks=tasks; this.json=json;
+  private final IrrigationRepositories records;
+
+  public IrrigationService(FarmAccess access, TaskService tasks, ObjectMapper json,
+                           IrrigationMoistureReadingRepository moistureReadings, IrrigationRepositories records) {
+    this.access=access; this.tasks=tasks; this.json=json;
     this.moistureReadings = moistureReadings;
-    this.reschedules = reschedules;
+    this.records = records;
   }
   private ResponseStatusException bad(String detail) { return new ResponseStatusException(HttpStatus.BAD_REQUEST,detail); }
   private ResponseStatusException conflict(String detail) { return new ResponseStatusException(HttpStatus.CONFLICT,detail); }
-  private void requireVersion(Map<String,Object> row,Long version,String message) {
-    if (number(row,"version")!=version) throw conflict(message);
+  private ResponseStatusException notFound() { return new ResponseStatusException(HttpStatus.NOT_FOUND,"Registro de riego no encontrado"); }
+  private void requireVersion(Long currentVersion,Long version,String message) {
+    if (currentVersion.longValue()!=version) throw conflict(message);
   }
   private String encode(Object value) {
     try { return json.writeValueAsString(value); } catch (Exception exception) { throw new IllegalStateException(exception); }
   }
-  private Map<String,Object> decode(Object value) {
+  private Map<String,Object> decode(String value) {
     try {
       return json.readerFor(new TypeReference<LinkedHashMap<String,Object>>() {})
-        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue((String) value);
+        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(value);
     }
     catch (Exception exception) { throw new IllegalStateException(exception); }
   }
-  private long number(Map<String,Object> row,String key) { return ((Number) row.get(key)).longValue(); }
   private BigDecimal decimal(Object value) { return new BigDecimal(value.toString()); }
-  private Map<String,Object> row(String table,long id) {
-    var rows=queries.rows("SELECT * FROM "+table+" WHERE id=?",id);
-    if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Registro de riego no encontrado"); return rows.get(0);
+  // Checks access with a scalar read so the sector is loaded, and locked when asked, only afterwards.
+  private void requireSectorAccess(long id,boolean manage) {
+    long blockId=records.sectors().findBlockId(id).orElseThrow(this::notFound);
+    access.require(access.blockFarm(blockId),manage);
   }
-  private Map<String,Object> sector(long id,boolean manage,boolean lock) {
-    var row=row("irrigation_sector",id); access.require(access.blockFarm(number(row,"block_id")),manage);
-    return lock ? queries.row("SELECT * FROM irrigation_sector WHERE id=? FOR UPDATE",id) : row;
+  private IrrigationSector sector(long id,boolean manage,boolean lock) {
+    requireSectorAccess(id,manage);
+    var sectors=records.sectors();
+    return (lock ? sectors.lockById(id) : sectors.findById(id)).orElseThrow(this::notFound);
   }
-  private Map<String,Object> plan(long id,boolean manage,boolean lock) {
-    var row=row("irrigation_plan",id); sector(number(row,"sector_id"),manage,false);
-    return lock ? queries.row("SELECT * FROM irrigation_plan WHERE id=? FOR UPDATE",id) : row;
+  private IrrigationPlan plan(long id,boolean manage,boolean lock) {
+    long sectorId=records.plans().findSectorId(id).orElseThrow(this::notFound); requireSectorAccess(sectorId,manage);
+    var plans=records.plans();
+    return (lock ? plans.lockById(id) : plans.findById(id)).orElseThrow(this::notFound);
   }
-  private Map<String,Object> present(Map<String,Object> row) {
-    var value=decode(row.get("details")); value.put("id",row.get("id")); value.put("createdBy",row.get("created_by")); value.put("createdAt",row.get("created_at").toString()); return value;
+  private Map<String,Object> present(String details,Long id,Long createdBy,Instant createdAt) {
+    var value=decode(details); value.put("id",id); value.put("createdBy",createdBy); value.put("createdAt",createdAt.toString()); return value;
   }
-  private Map<String,Object> presentSector(Map<String,Object> row) {
-    var value=present(row); value.put("version",row.get("version")); return value;
+  private Map<String,Object> presentSector(IrrigationSector sector) {
+    var value=present(sector.getDetails(),sector.getId(),sector.getCreatedBy(),sector.getCreatedAt()); value.put("version",sector.getVersion()); return value;
   }
   private Map<String,Object> presentManualMeasurement(ManualReading reading) {
     var measurement = decode(reading.details());
@@ -94,14 +99,14 @@ public class IrrigationService {
     }
     return measurement;
   }
-  private List<Map<String,Object>> measurements(Map<String,Object> sectorRow) {
-    long id=number(sectorRow,"id");
+  private List<Map<String,Object>> measurements(IrrigationSector sector) {
+    long id=sector.getId();
     var result=new ArrayList<Map<String,Object>>();
     for (var row : moistureReadings.findRecentManual(id, 200)) {
       result.add(presentManualMeasurement(row));
     }
-    if (sectorRow.get("sensor_device_id")!=null) {
-      var config=decode(sectorRow.get("details"));
+    if (sector.getSensorDeviceId()!=null) {
+      var config=decode(sector.getDetails());
       for (var reading : moistureReadings.findRecent(id, maxSensorMoisture(config))) {
         result.add(presentSensorMeasurement(reading, config));
       }
@@ -115,17 +120,17 @@ public class IrrigationService {
     BigDecimal value=new BigDecimal(latest.get("value").toString());
     return value.compareTo(new BigDecimal(config.get("lowerBound").toString()))<0 ? "BELOW_RANGE" : value.compareTo(new BigDecimal(config.get("upperBound").toString()))>0 ? "ABOVE_RANGE" : "IN_RANGE";
   }
-  private Map<String,Object> sectorStatus(Map<String,Object> row) {
-    var config = presentSector(row);
-    long sectorId = number(row, "id");
+  private Map<String,Object> sectorStatus(IrrigationSector sector) {
+    var config = presentSector(sector);
+    long sectorId = sector.getId();
     var latest = moistureReadings.findRecentManual(sectorId, 1)
       .stream().findFirst().map(this::presentManualMeasurement).orElse(null);
     Instant now = Instant.now();
-    if (row.get("sensor_device_id") != null) {
-      var sensor = moistureReadings.findLatestReliable(sectorId, maxSensorMoisture(config));
-      var sensorMeasurement = sensor.map(reading -> presentSensorMeasurement(reading, config)).orElse(null);
+    if (sector.getSensorDeviceId() != null) {
+      var reliable = moistureReadings.findLatestReliable(sectorId, maxSensorMoisture(config));
+      var sensorMeasurement = reliable.map(reading -> presentSensorMeasurement(reading, config)).orElse(null);
       config.put("sensorCondition", condition(config, sensorMeasurement, now));
-      if (sensor.isPresent() && (latest == null || sensor.get().recordedAt().isAfter(Instant.parse(latest.get("recordedAt").toString())))) {
+      if (reliable.isPresent() && (latest == null || reliable.get().recordedAt().isAfter(Instant.parse(latest.get("recordedAt").toString())))) {
         latest = sensorMeasurement;
       }
     }
@@ -135,32 +140,35 @@ public class IrrigationService {
   }
   public List<Map<String,Object>> forBlock(long blockId) {
     access.require(access.blockFarm(blockId),false);
-    return queries.rows("SELECT * FROM irrigation_sector WHERE block_id=? ORDER BY id",blockId).stream().map(this::sectorStatus).toList();
+    return records.sectors().findByBlockIdOrderByIdAsc(blockId).stream().map(this::sectorStatus).toList();
   }
-  private Map<String,Object> presentPlan(Map<String,Object> row) {
-    var value=present(row); value.put("version",row.get("version")); value.put("taskId",row.get("task_id")); value.put("status",row.get("status"));
-    value.put("recurringScheduleId",row.get("recurring_schedule_id")); value.put("occurrenceOn",row.get("occurrence_on"));
-    value.put("canceledBy",row.get("canceled_by")); value.put("cancelReason",row.get("cancel_reason")); value.put("canceledAt",row.get("canceled_at"));
-    value.put("actualVolumeM3",queries.value("SELECT COALESCE(SUM(volume_m3),0) FROM irrigation_execution WHERE plan_id=?",BigDecimal.class,row.get("id")));
-    value.put("actualDurationMinutes",queries.value("SELECT COALESCE(SUM(duration_minutes),0) FROM irrigation_execution WHERE plan_id=?",BigDecimal.class,row.get("id")));
-    if (row.get("task_id")!=null) value.put("taskStatus",queries.value("SELECT status FROM farm_task WHERE id=?",String.class,row.get("task_id")));
+  private Map<String,Object> presentPlan(IrrigationPlan plan) {
+    var value=present(plan.getDetails(),plan.getId(),plan.getCreatedBy(),plan.getCreatedAt()); value.put("version",plan.getVersion()); value.put("taskId",plan.getTaskId()); value.put("status",plan.getStatus());
+    value.put("recurringScheduleId",plan.getRecurringScheduleId()); value.put("occurrenceOn",plan.getOccurrenceOn());
+    value.put("canceledBy",plan.getCanceledBy()); value.put("cancelReason",plan.getCancelReason()); value.put("canceledAt",plan.getCanceledAt());
+    value.put("actualVolumeM3",records.plans().sumExecutedVolumeM3(plan.getId()));
+    value.put("actualDurationMinutes",records.plans().sumExecutedDurationMinutes(plan.getId()));
+    if (plan.getTaskId()!=null) value.put("taskStatus",records.tasks().findStatus(plan.getTaskId()).orElse(null));
     return value;
   }
-  private long scheduleFarm(Map<String,Object> row) {
-    return queries.value("SELECT f.farm_id FROM irrigation_sector s JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE s.id=?",Long.class,row.get("sector_id"));
+  private long scheduleFarm(IrrigationRecurringSchedule schedule) {
+    return records.sectors().findFarmId(schedule.getSectorId()).orElseThrow(this::notFound);
   }
-  private Map<String,Object> recurringSchedule(long id,boolean manage,boolean lock) {
-    var current=row("irrigation_recurring_schedule",id); access.require(scheduleFarm(current),manage);
-    return lock ? queries.row("SELECT * FROM irrigation_recurring_schedule WHERE id=? FOR UPDATE",id) : current;
+  private IrrigationRecurringSchedule recurringSchedule(long id,boolean manage,boolean lock) {
+    var schedules=records.recurringSchedules();
+    long sectorId=schedules.findSectorId(id).orElseThrow(this::notFound);
+    access.require(records.sectors().findFarmId(sectorId).orElseThrow(this::notFound),manage);
+    return (lock ? schedules.lockById(id) : schedules.findById(id)).orElseThrow(this::notFound);
+  }
+  private IrrigationRecurringSchedule requireRecurringSchedule(long id) {
+    return records.recurringSchedules().findById(id).orElseThrow(this::notFound);
   }
   private LocalDate localDate(Object value) {
     if (value instanceof LocalDate date) return date;
-    if (value instanceof java.sql.Date date) return date.toLocalDate();
     return LocalDate.parse(value.toString());
   }
   private LocalTime localTime(Object value) {
     if (value instanceof LocalTime time) return time;
-    if (value instanceof java.sql.Time time) return time.toLocalTime();
     return LocalTime.parse(value.toString());
   }
   private void validateRecurringDates(LocalDate startDate,LocalDate endDate) {
@@ -172,192 +180,219 @@ public class IrrigationService {
     if (from.plusDays(366).isBefore(until)) throw bad("La ventana de generación no puede superar 366 días");
   }
   private void validateAssignee(long farmId,long assigneeId) {
-    if (queries.value("SELECT COUNT(*) FROM farm_membership WHERE farm_id=? AND user_id=?",Integer.class,farmId,assigneeId)!=1) throw bad("El responsable debe pertenecer a la finca");
+    if (records.memberships().findRole(farmId,assigneeId).isEmpty()) throw bad("El responsable debe pertenecer a la finca");
   }
-  private LocalDate nextDate(Map<String,Object> schedule,LocalDate date) {
-    int interval=((Number) schedule.get("recurrence_interval")).intValue();
-    return "WEEKLY".equals(schedule.get("recurrence_unit")) ? date.plusWeeks(interval) : date.plusDays(interval);
+  private LocalDate nextDate(IrrigationRecurringSchedule schedule,LocalDate date) {
+    int interval=schedule.getRecurrenceInterval();
+    return "WEEKLY".equals(schedule.getRecurrenceUnit()) ? date.plusWeeks(interval) : date.plusDays(interval);
   }
-  private List<LocalDate> occurrenceDates(Map<String,Object> schedule,LocalDate from,LocalDate until) {
+  private List<LocalDate> occurrenceDates(IrrigationRecurringSchedule schedule,LocalDate from,LocalDate until) {
     if (until.isBefore(from)) return List.of();
-    LocalDate start=localDate(schedule.get("start_date")); LocalDate end=localDate(schedule.get("end_date"));
+    LocalDate start=schedule.getStartDate(); LocalDate end=schedule.getEndDate();
     LocalDate cursor=start; while (cursor.isBefore(from) && !cursor.isAfter(end)) cursor=nextDate(schedule,cursor);
     var dates=new ArrayList<LocalDate>();
     while (!cursor.isAfter(until) && !cursor.isAfter(end)) { if (!cursor.isBefore(from)) dates.add(cursor); cursor=nextDate(schedule,cursor); }
     return dates;
   }
-  private List<Map<String,Object>> preview(Map<String,Object> schedule,LocalDate from,LocalDate until) {
+  private List<Map<String,Object>> preview(IrrigationRecurringSchedule schedule,LocalDate from,LocalDate until) {
     var result=new ArrayList<Map<String,Object>>();
     for (var date: occurrenceDates(schedule,from,until)) {
       var value=new LinkedHashMap<String,Object>(); value.put("date",date.toString());
-      var generated=queries.rows("SELECT id,task_id,status FROM irrigation_plan WHERE recurring_schedule_id=? AND occurrence_on=?",schedule.get("id"),date).stream().findFirst().orElse(null);
-      value.put("generated",generated!=null); value.put("planId",generated==null?null:generated.get("id")); value.put("taskId",generated==null?null:generated.get("task_id")); value.put("status",generated==null?null:generated.get("status")); result.add(value);
+      var generated=records.plans().findOccurrences(schedule.getId(),date).stream().findFirst().orElse(null);
+      value.put("generated",generated!=null); value.put("planId",generated==null?null:generated.id()); value.put("taskId",generated==null?null:generated.taskId()); value.put("status",generated==null?null:generated.status()); result.add(value);
     }
     return result;
   }
-  private Map<String,Object> presentRecurringSchedule(Map<String,Object> row) {
+  private Map<String,Object> presentRecurringSchedule(IrrigationRecurringSchedule schedule) {
     var value=new LinkedHashMap<String,Object>();
-    value.put("id",row.get("id")); value.put("sectorId",row.get("sector_id")); value.put("startDate",row.get("start_date")); value.put("endDate",row.get("end_date"));
-    value.put("scheduledTime",row.get("scheduled_time")); value.put("recurrenceUnit",row.get("recurrence_unit")); value.put("recurrenceInterval",row.get("recurrence_interval"));
-    value.put("durationMinutes",row.get("duration_minutes")); value.put("volumeM3",row.get("volume_m3")); value.put("assigneeId",row.get("assignee_id"));
-    value.put("justification",row.get("justification")); value.put("instructions",row.get("instructions")); value.put("status",row.get("status")); value.put("version",row.get("version"));
-    value.put("createdBy",row.get("created_by")); value.put("createdAt",row.get("created_at")); value.put("cancelReason",row.get("cancel_reason")); value.put("canceledAt",row.get("canceled_at"));
-    var upcoming=preview(row,LocalDate.now(),LocalDate.now().plusDays(30)); value.put("upcoming",upcoming);
+    value.put("id",schedule.getId()); value.put("sectorId",schedule.getSectorId()); value.put("startDate",schedule.getStartDate()); value.put("endDate",schedule.getEndDate());
+    value.put("scheduledTime",schedule.getScheduledTime()); value.put("recurrenceUnit",schedule.getRecurrenceUnit()); value.put("recurrenceInterval",schedule.getRecurrenceInterval());
+    value.put("durationMinutes",schedule.getDurationMinutes()); value.put("volumeM3",schedule.getVolumeM3()); value.put("assigneeId",schedule.getAssigneeId());
+    value.put("justification",schedule.getJustification()); value.put("instructions",schedule.getInstructions()); value.put("status",schedule.getStatus()); value.put("version",schedule.getVersion());
+    value.put("createdBy",schedule.getCreatedBy()); value.put("createdAt",schedule.getCreatedAt()); value.put("cancelReason",schedule.getCancelReason()); value.put("canceledAt",schedule.getCanceledAt());
+    var upcoming=preview(schedule,LocalDate.now(),LocalDate.now().plusDays(30)); value.put("upcoming",upcoming);
     value.put("nextOccurrence",upcoming.stream().filter(item -> !Boolean.TRUE.equals(item.get("generated"))).map(item -> item.get("date")).findFirst().orElse(null));
-    value.put("generatedCount",queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE recurring_schedule_id=?",Integer.class,row.get("id")));
-    value.put("taskCount",queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE recurring_schedule_id=? AND task_id IS NOT NULL",Integer.class,row.get("id")));
-    value.put("historyCount",queries.value("SELECT COUNT(*) FROM irrigation_recurring_schedule_history WHERE schedule_id=?",Integer.class,row.get("id")));
+    value.put("generatedCount",Math.toIntExact(records.plans().countByRecurringScheduleId(schedule.getId())));
+    value.put("taskCount",Math.toIntExact(records.plans().countByRecurringScheduleIdAndTaskIdIsNotNull(schedule.getId())));
+    value.put("historyCount",Math.toIntExact(records.scheduleHistory().countByScheduleId(schedule.getId())));
     return value;
   }
   private void history(long scheduleId,String action,String details,long userId) {
-    queries.execute("INSERT INTO irrigation_recurring_schedule_history(schedule_id,action,details,created_by) VALUES (?,?,?,?)",scheduleId,action,details,userId);
+    var entry=new IrrigationRecurringScheduleHistory();
+    entry.setScheduleId(scheduleId); entry.setAction(action); entry.setDetails(details); entry.setCreatedBy(userId);
+    records.scheduleHistory().save(entry);
   }
-  private long recurringTask(Map<String,Object> schedule,Map<String,Object> sector,LocalDate date) {
-    long farmId=scheduleFarm(schedule); long blockId=number(sector,"block_id"); validateAssignee(farmId,number(schedule,"assignee_id"));
-    var config=decode(sector.get("details")); String name=Objects.toString(config.get("name"),"Sector "+blockId);
-    String title="Riego recurrente #"+schedule.get("id")+" · "+name; String instructions="Programación recurrente #"+schedule.get("id")+". Duración: "+schedule.get("duration_minutes")+" min. Volumen: "+schedule.get("volume_m3")+" m³. "+schedule.get("instructions")+". Justificación: "+schedule.get("justification");
-    return queries.insert("INSERT INTO farm_task(farm_id,field_id,block_id,assignee_id,title,activity,scheduled_date,scheduled_time,priority,instructions,created_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",farmId,null,blockId,number(schedule,"assignee_id"),title,"irrigation",date,localTime(schedule.get("scheduled_time")),"Media",instructions,number(schedule,"created_by"));
+  private long recurringTask(IrrigationRecurringSchedule schedule,IrrigationSector sector,LocalDate date) {
+    long farmId=scheduleFarm(schedule); long blockId=sector.getBlockId(); validateAssignee(farmId,schedule.getAssigneeId());
+    var config=decode(sector.getDetails()); String name=Objects.toString(config.get("name"),"Sector "+blockId);
+    String title="Riego recurrente #"+schedule.getId()+" · "+name; String instructions="Programación recurrente #"+schedule.getId()+". Duración: "+schedule.getDurationMinutes()+" min. Volumen: "+schedule.getVolumeM3()+" m³. "+schedule.getInstructions()+". Justificación: "+schedule.getJustification();
+    // Generated turns run without a signed-in user, so the task belongs to the schedule author.
+    var task=new FarmTask();
+    task.setFarmId(farmId); task.setBlockId(blockId); task.setAssigneeId(schedule.getAssigneeId()); task.setTitle(title);
+    task.setActivity("irrigation"); task.setScheduledDate(date); task.setScheduledTime(schedule.getScheduledTime()); task.setPriority("Media");
+    task.setInstructions(instructions); task.setCreatedByUserId(schedule.getCreatedBy());
+    return records.tasks().save(task).getId();
   }
-  private int generateLocked(Map<String,Object> schedule,LocalDate from,LocalDate until,long actorId) {
-    if (!"ACTIVE".equals(schedule.get("status"))) throw bad("La recurrencia debe estar activa para generar tareas");
+  private int generateLocked(IrrigationRecurringSchedule schedule,LocalDate from,LocalDate until,long actorId) {
+    if (!"ACTIVE".equals(schedule.getStatus())) throw bad("La recurrencia debe estar activa para generar tareas");
     validateRecurringWindow(from,until); int created=0; var planIds=new ArrayList<Long>();
     for (var date: occurrenceDates(schedule,from,until)) {
-      if (queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE recurring_schedule_id=? AND occurrence_on=?",Integer.class,schedule.get("id"),date)>0) continue;
-      var sector=queries.row("SELECT * FROM irrigation_sector WHERE id=?",schedule.get("sector_id"));
-      var plan=new Plan(number(sector,"id"),date,localTime(schedule.get("scheduled_time")),decimal(schedule.get("duration_minutes")),decimal(schedule.get("volume_m3")),number(schedule,"assignee_id"),Objects.toString(schedule.get("justification")),Objects.toString(schedule.get("instructions")));
+      if (records.plans().countByRecurringScheduleIdAndOccurrenceOn(schedule.getId(),date)>0) continue;
+      var sector=records.sectors().findById(schedule.getSectorId()).orElseThrow(this::notFound);
+      var plan=new Plan(sector.getId(),date,schedule.getScheduledTime(),decimal(schedule.getDurationMinutes()),decimal(schedule.getVolumeM3()),schedule.getAssigneeId(),Objects.toString(schedule.getJustification()),Objects.toString(schedule.getInstructions()));
       var details=json.convertValue(plan,new TypeReference<LinkedHashMap<String,Object>>() {}); details.put("sectorSnapshot",sectorStatus(sector));
-      long planId=queries.insert("INSERT INTO irrigation_plan(sector_id,details,recurring_schedule_id,occurrence_on,created_by) VALUES (?,?,?,?,?)",number(sector,"id"),encode(details),schedule.get("id"),date,schedule.get("created_by"));
-      long taskId=recurringTask(schedule,sector,date); queries.execute("UPDATE irrigation_plan SET task_id=?,version=version+1 WHERE id=?",taskId,planId);
-      planIds.add(planId); created++;
+      var generated=new IrrigationPlan();
+      generated.setSectorId(sector.getId()); generated.setDetails(encode(details)); generated.setRecurringScheduleId(schedule.getId()); generated.setOccurrenceOn(date); generated.setCreatedBy(schedule.getCreatedBy());
+      generated=records.plans().save(generated);
+      long taskId=recurringTask(schedule,sector,date); generated.setTaskId(taskId); generated.setVersion(generated.getVersion()+1);
+      planIds.add(generated.getId()); created++;
     }
-    if (created>0) { var details=new LinkedHashMap<String,Object>(); details.put("from",from); details.put("until",until); details.put("planIds",planIds); history(number(schedule,"id"),"GENERATED",encode(details),actorId); }
+    if (created>0) { var details=new LinkedHashMap<String,Object>(); details.put("from",from); details.put("until",until); details.put("planIds",planIds); history(schedule.getId(),"GENERATED",encode(details),actorId); }
     return created;
   }
-  private Map<String,Object> presentExecution(Map<String,Object> row) {
-    var value=present(row); value.put("planId",row.get("plan_id")); value.put("eventId",row.get("event_id")); value.put("volumeM3",row.get("volume_m3")); value.put("durationMinutes",row.get("duration_minutes")); return value;
+  private Map<String,Object> presentExecution(IrrigationExecution execution) {
+    var value=present(execution.getDetails(),execution.getId(),execution.getCreatedBy(),execution.getCreatedAt()); value.put("planId",execution.getPlanId()); value.put("eventId",execution.getEventId()); value.put("volumeM3",execution.getVolumeM3()); value.put("durationMinutes",execution.getDurationMinutes()); return value;
+  }
+  private List<Map<String,Object>> listing(List<Map<String,Object>> rows,List<String> columns) {
+    return rows.stream().map(row -> IrrigationRecordColumns.listing(row,columns)).toList();
   }
   public Map<String,Object> list(long farmId) {
     access.require(farmId,false);
-    var sectors=queries.rows("SELECT s.* FROM irrigation_sector s JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY s.id",farmId);
-    var plans=queries.rows("SELECT p.* FROM irrigation_plan p JOIN irrigation_sector s ON s.id=p.sector_id JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY p.id DESC",farmId).stream().map(this::presentPlan).toList();
-    var executions=queries.rows("SELECT e.* FROM irrigation_execution e JOIN irrigation_plan p ON p.id=e.plan_id JOIN irrigation_sector s ON s.id=p.sector_id JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY e.started_at DESC,e.id DESC",farmId).stream().map(this::presentExecution).toList();
-    var sources=queries.rows("SELECT id,farm_id AS \"farmId\",name,source_type AS \"sourceType\",latitude,longitude,capacity_m3 AS \"capacityM3\",active,notes,version,created_by AS \"createdBy\",created_at AS \"createdAt\" FROM irrigation_water_source WHERE farm_id=? ORDER BY name",farmId);
-    var quality=queries.rows("SELECT q.id,q.source_id AS \"sourceId\",q.sampled_on AS \"sampledOn\",q.ph,q.conductivity_ds_m AS \"conductivityDsM\",q.salinity_ppm AS \"salinityPpm\",q.suspended_solids_mg_l AS \"suspendedSolidsMgL\",q.laboratory_reference AS \"laboratoryReference\",q.notes,q.version,q.created_by AS \"createdBy\",q.created_at AS \"createdAt\" FROM irrigation_water_quality q JOIN irrigation_water_source s ON s.id=q.source_id WHERE s.farm_id=? ORDER BY q.sampled_on DESC,q.id DESC",farmId);
-    var infrastructure=queries.rows("SELECT id,farm_id AS \"farmId\",block_id AS \"blockId\",source_id AS \"sourceId\",asset_type AS \"assetType\",code,latitude,longitude,status,notes,version,created_by AS \"createdBy\",created_at AS \"createdAt\" FROM irrigation_infrastructure WHERE farm_id=? ORDER BY code",farmId);
-    var balances=queries.rows("SELECT b.id,b.sector_id AS \"sectorId\",b.balance_date AS \"balanceDate\",b.rainfall_mm AS \"rainfallMm\",b.et0_mm AS \"et0Mm\",b.crop_coefficient AS \"cropCoefficient\",b.root_depth_cm AS \"rootDepthCm\",b.available_water_mm AS \"availableWaterMm\",b.required_volume_m3 AS \"requiredVolumeM3\",b.applied_volume_m3 AS \"appliedVolumeM3\",b.deficit_mm AS \"deficitMm\",b.notes,b.version,b.created_by AS \"createdBy\",b.created_at AS \"createdAt\" FROM irrigation_water_balance b JOIN irrigation_sector s ON s.id=b.sector_id JOIN block bl ON bl.id=s.block_id JOIN field f ON f.id=bl.field_id WHERE f.farm_id=? ORDER BY b.balance_date DESC,b.id DESC",farmId);
-    var maintenance=queries.rows("SELECT m.id,m.sector_id AS \"sectorId\",m.infrastructure_id AS \"infrastructureId\",m.maintenance_type AS \"maintenanceType\",m.scheduled_on AS \"scheduledOn\",m.completed_on AS \"completedOn\",m.status,m.pressure_kpa AS \"pressureKpa\",m.flow_m3h AS \"flowM3h\",m.notes,m.task_id AS \"taskId\",m.version,m.created_by AS \"createdBy\",m.created_at AS \"createdAt\" FROM irrigation_maintenance m LEFT JOIN irrigation_sector s ON s.id=m.sector_id LEFT JOIN block bl ON bl.id=s.block_id LEFT JOIN field f ON f.id=bl.field_id LEFT JOIN irrigation_infrastructure i ON i.id=m.infrastructure_id WHERE COALESCE(f.farm_id,i.farm_id)=? ORDER BY m.scheduled_on DESC,m.id DESC",farmId);
-    var sensorChecks=queries.rows("SELECT c.id,c.sector_id AS \"sectorId\",c.sensor_device_id AS \"sensorDeviceId\",c.checked_on AS \"checkedOn\",c.calibration_status AS \"calibrationStatus\",c.reference_value AS \"referenceValue\",c.observed_value AS \"observedValue\",c.technician,c.notes,c.version,c.created_by AS \"createdBy\",c.created_at AS \"createdAt\" FROM irrigation_sensor_check c JOIN irrigation_sector s ON s.id=c.sector_id JOIN block bl ON bl.id=s.block_id JOIN field f ON f.id=bl.field_id WHERE f.farm_id=? ORDER BY c.checked_on DESC,c.id DESC",farmId);
-    var recurringSchedules=queries.rows("SELECT r.* FROM irrigation_recurring_schedule r JOIN irrigation_sector s ON s.id=r.sector_id JOIN block b ON b.id=s.block_id JOIN field f ON f.id=b.field_id WHERE f.farm_id=? ORDER BY CASE r.status WHEN 'ACTIVE' THEN 0 WHEN 'PAUSED' THEN 1 ELSE 2 END,r.start_date,r.id",farmId).stream().map(this::presentRecurringSchedule).toList();
+    var sectors=records.sectors().findFarmSectors(farmId);
+    var plans=records.plans().findFarmPlans(farmId).stream().map(this::presentPlan).toList();
+    var executions=records.executions().findFarmExecutions(farmId).stream().map(this::presentExecution).toList();
+    var sources=listing(records.waterSources().findByFarmIdOrderByNameAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_SOURCE_LISTING);
+    var quality=listing(records.waterQuality().findFarmQuality(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_QUALITY_LISTING);
+    var infrastructure=listing(records.infrastructure().findByFarmIdOrderByCodeAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.INFRASTRUCTURE_LISTING);
+    var balances=listing(records.waterBalances().findFarmBalances(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_BALANCE_LISTING);
+    var maintenance=listing(records.maintenance().findFarmMaintenance(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.MAINTENANCE_LISTING);
+    var sensorChecks=listing(records.sensorChecks().findFarmChecks(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SENSOR_CHECK_LISTING);
+    var recurringSchedules=records.recurringSchedules().findFarmSchedules(farmId).stream().map(this::presentRecurringSchedule).toList();
     var result=new LinkedHashMap<String,Object>(); result.put("sectors",sectors.stream().map(this::sectorStatus).toList()); result.put("measurements",sectors.stream().flatMap(row -> measurements(row).stream()).toList()); result.put("plans",plans); result.put("executions",executions); result.put("recurringSchedules",recurringSchedules); result.put("waterSources",sources); result.put("waterQuality",quality); result.put("infrastructure",infrastructure); result.put("waterBalances",balances); result.put("maintenance",maintenance); result.put("sensorChecks",sensorChecks); return result;
   }
 
   @Transactional public Map<String,Object> createRecurringSchedule(RecurringSchedule request) {
-    var sector=sector(request.sectorId(),true,false); long farmId=access.blockFarm(number(sector,"block_id")); validateRecurringDates(request.startDate(),request.endDate()); validateAssignee(farmId,request.assigneeId());
-    long id=queries.insert("INSERT INTO irrigation_recurring_schedule(sector_id,start_date,end_date,scheduled_time,recurrence_unit,recurrence_interval,duration_minutes,volume_m3,assignee_id,justification,instructions,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",request.sectorId(),request.startDate(),request.endDate(),request.scheduledTime(),request.recurrenceUnit().name(),request.recurrenceInterval(),request.durationMinutes(),request.volumeM3(),request.assigneeId(),request.justification().trim(),request.instructions().trim(),access.userId());
-    var current=row("irrigation_recurring_schedule",id); history(id,"CREATED",encode(request),access.userId());
+    var sector=sector(request.sectorId(),true,false); long farmId=access.blockFarm(sector.getBlockId()); validateRecurringDates(request.startDate(),request.endDate()); validateAssignee(farmId,request.assigneeId());
+    var schedule=new IrrigationRecurringSchedule();
+    schedule.setSectorId(request.sectorId()); schedule.setStartDate(request.startDate()); schedule.setEndDate(request.endDate()); schedule.setScheduledTime(request.scheduledTime());
+    schedule.setRecurrenceUnit(request.recurrenceUnit().name()); schedule.setRecurrenceInterval(request.recurrenceInterval()); schedule.setDurationMinutes(request.durationMinutes()); schedule.setVolumeM3(request.volumeM3());
+    schedule.setAssigneeId(request.assigneeId()); schedule.setJustification(request.justification().trim()); schedule.setInstructions(request.instructions().trim()); schedule.setCreatedBy(access.userId());
+    var current=records.recurringSchedules().insertAndReload(schedule); long id=current.getId(); history(id,"CREATED",encode(request),access.userId());
     if (!request.endDate().isBefore(LocalDate.now())) generateLocked(current,LocalDate.now(),LocalDate.now().plusDays(30),access.userId());
-    return presentRecurringSchedule(row("irrigation_recurring_schedule",id));
+    return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   @Transactional public Map<String,Object> updateRecurringSchedule(long id,RecurringScheduleUpdate request) {
-    var current=recurringSchedule(id,true,true); if ("CANCELED".equals(current.get("status"))) throw bad("La recurrencia está anulada");
-    var target=sector(request.sectorId(),true,false); long currentFarm=scheduleFarm(current); if (access.blockFarm(number(target,"block_id"))!=currentFarm) throw bad("El sector no pertenece a la finca");
-    validateRecurringDates(request.startDate(),request.endDate()); validateAssignee(currentFarm,request.assigneeId()); requireVersion(current,request.version(),"La recurrencia cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_recurring_schedule SET sector_id=?,start_date=?,end_date=?,scheduled_time=?,recurrence_unit=?,recurrence_interval=?,duration_minutes=?,volume_m3=?,assignee_id=?,justification=?,instructions=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND version=?",request.sectorId(),request.startDate(),request.endDate(),request.scheduledTime(),request.recurrenceUnit().name(),request.recurrenceInterval(),request.durationMinutes(),request.volumeM3(),request.assigneeId(),request.justification().trim(),request.instructions().trim(),id,request.version());
-    if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"UPDATED",encode(request),access.userId()); return presentRecurringSchedule(row("irrigation_recurring_schedule",id));
+    var current=recurringSchedule(id,true,true); if ("CANCELED".equals(current.getStatus())) throw bad("La recurrencia está anulada");
+    var target=sector(request.sectorId(),true,false); long currentFarm=scheduleFarm(current); if (access.blockFarm(target.getBlockId())!=currentFarm) throw bad("El sector no pertenece a la finca");
+    validateRecurringDates(request.startDate(),request.endDate()); validateAssignee(currentFarm,request.assigneeId()); requireVersion(current.getVersion(),request.version(),"La recurrencia cambió; actualiza la vista");
+    int changed=records.recurringSchedules().updateDefinition(id,request.version(),request.sectorId(),request.startDate(),request.endDate(),request.scheduledTime(),request.recurrenceUnit().name(),request.recurrenceInterval(),request.durationMinutes(),request.volumeM3(),request.assigneeId(),request.justification().trim(),request.instructions().trim());
+    if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"UPDATED",encode(request),access.userId()); return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   @Transactional public Map<String,Object> generateRecurringSchedule(long id,LocalDate from,LocalDate until) {
     var current=recurringSchedule(id,true,true); LocalDate start=from==null?LocalDate.now():from; LocalDate end=until==null?start.plusDays(30):until; int created=generateLocked(current,start,end,access.userId());
-    var result=presentRecurringSchedule(row("irrigation_recurring_schedule",id)); result.put("generatedNow",created); return result;
+    var result=presentRecurringSchedule(requireRecurringSchedule(id)); result.put("generatedNow",created); return result;
   }
   @Transactional public Map<String,Object> changeRecurringScheduleStatus(long id,String status,RecurringScheduleAction request) {
-    var current=recurringSchedule(id,true,true); requireVersion(current,request.version(),"La recurrencia cambió; actualiza la vista"); String previous=Objects.toString(current.get("status"));
+    var current=recurringSchedule(id,true,true); requireVersion(current.getVersion(),request.version(),"La recurrencia cambió; actualiza la vista"); String previous=Objects.toString(current.getStatus());
     if ("CANCELED".equals(previous) || previous.equals(status)) throw bad("El estado de la recurrencia no permite ese cambio");
     if ("CANCELED".equals(status) && (request.reason()==null || request.reason().isBlank())) throw bad("Documenta el motivo de anulación");
-    String reason="CANCELED".equals(status)?request.reason().trim():null; int changed=queries.execute("UPDATE irrigation_recurring_schedule SET status=?,version=version+1,cancel_reason=?,canceled_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND version=?",status,reason,"CANCELED".equals(status)?Instant.now():null,id,request.version());
-    if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"PAUSED".equals(status)?"PAUSED":"ACTIVE".equals(status)?"RESUMED":"CANCELED",encode(request),access.userId()); return presentRecurringSchedule(row("irrigation_recurring_schedule",id));
+    String reason="CANCELED".equals(status)?request.reason().trim():null; int changed=records.recurringSchedules().updateStatus(id,request.version(),status,reason,"CANCELED".equals(status)?Instant.now():null);
+    if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"PAUSED".equals(status)?"PAUSED":"ACTIVE".equals(status)?"RESUMED":"CANCELED",encode(request),access.userId()); return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   public List<Map<String,Object>> previewRecurringSchedule(long id,LocalDate from,LocalDate until) {
     var current=recurringSchedule(id,false,false); LocalDate start=from==null?LocalDate.now():from; LocalDate end=until==null?start.plusDays(30):until; validateRecurringWindow(start,end); return preview(current,start,end);
   }
   public List<Map<String,Object>> recurringScheduleHistory(long id) {
-    recurringSchedule(id,false,false); return queries.rows("SELECT id,schedule_id AS \"scheduleId\",action,details,created_by AS \"createdBy\",created_at AS \"createdAt\" FROM irrigation_recurring_schedule_history WHERE schedule_id=? ORDER BY created_at DESC,id DESC",id);
+    recurringSchedule(id,false,false);
+    return listing(records.scheduleHistory().findByScheduleIdOrderByCreatedAtDescIdDesc(id).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SCHEDULE_HISTORY_LISTING);
   }
-  public List<Long> activeRecurringScheduleIds() { return queries.values("SELECT id FROM irrigation_recurring_schedule WHERE status='ACTIVE' AND end_date>=? ORDER BY id",Long.class,LocalDate.now()); }
+  public List<Long> activeRecurringScheduleIds() { return records.recurringSchedules().findActiveIds(LocalDate.now()); }
   @Transactional public void generateRecurringAutomatically(long id,LocalDate from,LocalDate until) {
-    var current=queries.row("SELECT * FROM irrigation_recurring_schedule WHERE id=? FOR UPDATE",id); if ("ACTIVE".equals(current.get("status"))) generateLocked(current,from,until,number(current,"created_by"));
+    var current=records.recurringSchedules().lockById(id).orElseThrow(this::notFound); if ("ACTIVE".equals(current.getStatus())) generateLocked(current,from,until,current.getCreatedBy());
   }
 
+  private IrrigationWaterSource waterSource(long id) { return records.waterSources().findById(id).orElseThrow(this::notFound); }
+  private IrrigationInfrastructure infrastructure(long id) { return records.infrastructure().findById(id).orElseThrow(this::notFound); }
   @Transactional public Map<String,Object> createWaterSource(WaterSource request) {
     access.require(request.farmId(),true);
-    long id=queries.insert("INSERT INTO irrigation_water_source(farm_id,name,source_type,latitude,longitude,capacity_m3,notes,created_by) VALUES (?,?,?,?,?,?,?,?)",request.farmId(),request.name().trim(),request.sourceType().name(),request.latitude(),request.longitude(),request.capacityM3(),request.notes(),access.userId());
-    return row("irrigation_water_source",id);
+    var source=new IrrigationWaterSource();
+    source.setFarmId(request.farmId()); source.setName(request.name().trim()); source.setSourceType(request.sourceType().name()); source.setLatitude(request.latitude());
+    source.setLongitude(request.longitude()); source.setCapacityM3(request.capacityM3()); source.setNotes(request.notes()); source.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.waterSources().insertAndReload(source));
   }
   @Transactional public Map<String,Object> updateWaterSource(long id,WaterSourceUpdate request) {
-    var current=row("irrigation_water_source",id); access.require(number(current,"farm_id"),true);
-    requireVersion(current,request.version(),"La fuente de agua cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_water_source SET name=?,source_type=?,latitude=?,longitude=?,capacity_m3=?,active=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.name().trim(),request.sourceType().name(),request.latitude(),request.longitude(),request.capacityM3(),request.active(),request.notes(),id,request.version());
+    var current=waterSource(id); access.require(current.getFarmId(),true);
+    requireVersion(current.getVersion(),request.version(),"La fuente de agua cambió; actualiza la vista");
+    int changed=records.waterSources().updateSource(id,request.version(),
+      request.name().trim(),request.sourceType().name(),request.latitude(),request.longitude(),request.capacityM3(),request.active(),request.notes());
     if (changed==0) throw conflict("La fuente de agua cambió; actualiza la vista");
-    return row("irrigation_water_source",id);
+    return IrrigationRecordColumns.of(waterSource(id));
   }
   @Transactional public Map<String,Object> addWaterQuality(long sourceId,WaterQuality request) {
-    var source=row("irrigation_water_source",sourceId); access.require(number(source,"farm_id"),true);
-    long id=queries.insert("INSERT INTO irrigation_water_quality(source_id,sampled_on,ph,conductivity_ds_m,salinity_ppm,suspended_solids_mg_l,laboratory_reference,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?)",sourceId,request.sampledOn(),request.ph(),request.conductivityDsM(),request.salinityPpm(),request.suspendedSolidsMgL(),request.laboratoryReference(),request.notes(),access.userId());
-    return row("irrigation_water_quality",id);
+    var source=waterSource(sourceId); access.require(source.getFarmId(),true);
+    var quality=new IrrigationWaterQuality();
+    quality.setSourceId(sourceId); quality.setSampledOn(request.sampledOn()); quality.setPh(request.ph()); quality.setConductivityDsM(request.conductivityDsM()); quality.setSalinityPpm(request.salinityPpm());
+    quality.setSuspendedSolidsMgL(request.suspendedSolidsMgL()); quality.setLaboratoryReference(request.laboratoryReference()); quality.setNotes(request.notes()); quality.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.waterQuality().insertAndReload(quality));
   }
   @Transactional public Map<String,Object> updateWaterQuality(long id,WaterQualityUpdate request) {
-    var current=row("irrigation_water_quality",id); var currentSource=row("irrigation_water_source",number(current,"source_id"));
-    access.require(number(currentSource,"farm_id"),true);
-    var source=row("irrigation_water_source",request.sourceId());
-    if (number(source,"farm_id")!=number(currentSource,"farm_id")) throw bad("La fuente no pertenece a la finca");
-    requireVersion(current,request.version(),"El análisis de calidad cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_water_quality SET source_id=?,sampled_on=?,ph=?,conductivity_ds_m=?,salinity_ppm=?,suspended_solids_mg_l=?,laboratory_reference=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.sourceId(),request.sampledOn(),request.ph(),request.conductivityDsM(),request.salinityPpm(),request.suspendedSolidsMgL(),request.laboratoryReference(),request.notes(),id,request.version());
+    var current=records.waterQuality().findById(id).orElseThrow(this::notFound); var currentSource=waterSource(current.getSourceId());
+    access.require(currentSource.getFarmId(),true);
+    var source=waterSource(request.sourceId());
+    if (source.getFarmId().longValue()!=currentSource.getFarmId()) throw bad("La fuente no pertenece a la finca");
+    requireVersion(current.getVersion(),request.version(),"El análisis de calidad cambió; actualiza la vista");
+    int changed=records.waterQuality().updateQuality(id,request.version(),
+      request.sourceId(),request.sampledOn(),request.ph(),request.conductivityDsM(),request.salinityPpm(),request.suspendedSolidsMgL(),request.laboratoryReference(),request.notes());
     if (changed==0) throw conflict("El análisis de calidad cambió; actualiza la vista");
-    return row("irrigation_water_quality",id);
+    return IrrigationRecordColumns.of(records.waterQuality().findById(id).orElseThrow(this::notFound));
   }
   @Transactional public Map<String,Object> createInfrastructure(Infrastructure request) {
     access.require(request.farmId(),true);
-    if (request.blockId()!=null && access.blockFarm(request.blockId())!=request.farmId()) throw bad("El bloque no pertenece a la finca");
-    if (request.sourceId()!=null && number(row("irrigation_water_source",request.sourceId()),"farm_id")!=request.farmId()) throw bad("La fuente no pertenece a la finca");
-    long id=queries.insert("INSERT INTO irrigation_infrastructure(farm_id,block_id,source_id,asset_type,code,latitude,longitude,status,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",request.farmId(),request.blockId(),request.sourceId(),request.assetType().name(),request.code().trim(),request.latitude(),request.longitude(),request.status().name(),request.notes(),access.userId());
-    return row("irrigation_infrastructure",id);
+    if (request.blockId()!=null && !Objects.equals(access.blockFarm(request.blockId()),request.farmId())) throw bad("El bloque no pertenece a la finca");
+    if (request.sourceId()!=null && waterSource(request.sourceId()).getFarmId().longValue()!=request.farmId()) throw bad("La fuente no pertenece a la finca");
+    var asset=new IrrigationInfrastructure();
+    asset.setFarmId(request.farmId()); asset.setBlockId(request.blockId()); asset.setSourceId(request.sourceId()); asset.setAssetType(request.assetType().name()); asset.setCode(request.code().trim());
+    asset.setLatitude(request.latitude()); asset.setLongitude(request.longitude()); asset.setStatus(request.status().name()); asset.setNotes(request.notes()); asset.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.infrastructure().insertAndReload(asset));
   }
   @Transactional public Map<String,Object> updateInfrastructure(long id,InfrastructureUpdate request) {
-    var current=row("irrigation_infrastructure",id); long farmId=number(current,"farm_id"); access.require(farmId,true);
+    var current=infrastructure(id); long farmId=current.getFarmId(); access.require(farmId,true);
     if (request.blockId()!=null && access.blockFarm(request.blockId())!=farmId) throw bad("El bloque no pertenece a la finca");
-    if (request.sourceId()!=null && number(row("irrigation_water_source",request.sourceId()),"farm_id")!=farmId) throw bad("La fuente no pertenece a la finca");
-    if (queries.value("SELECT COUNT(*) FROM irrigation_infrastructure WHERE farm_id=? AND code=? AND id<>?",Integer.class,farmId,request.code().trim(),id)>0) throw conflict("Ya existe otro activo con ese código en la finca");
-    requireVersion(current,request.version(),"La infraestructura cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_infrastructure SET block_id=?,source_id=?,asset_type=?,code=?,latitude=?,longitude=?,status=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.blockId(),request.sourceId(),request.assetType().name(),request.code().trim(),request.latitude(),request.longitude(),request.status().name(),request.notes(),id,request.version());
+    if (request.sourceId()!=null && waterSource(request.sourceId()).getFarmId()!=farmId) throw bad("La fuente no pertenece a la finca");
+    if (records.infrastructure().existsByFarmIdAndCodeAndIdNot(farmId,request.code().trim(),id)) throw conflict("Ya existe otro activo con ese código en la finca");
+    requireVersion(current.getVersion(),request.version(),"La infraestructura cambió; actualiza la vista");
+    int changed=records.infrastructure().updateInfrastructure(id,request.version(),
+      request.blockId(),request.sourceId(),request.assetType().name(),request.code().trim(),request.latitude(),request.longitude(),request.status().name(),request.notes());
     if (changed==0) throw conflict("La infraestructura cambió; actualiza la vista");
-    return row("irrigation_infrastructure",id);
+    return IrrigationRecordColumns.of(infrastructure(id));
   }
   @Transactional public Map<String,Object> addBalance(WaterBalance request) {
     var sector=sector(request.sectorId(),true,false);
     BigDecimal deficitMm = resolveDeficitMm(sector, request.deficitMm(), request.requiredVolumeM3(), request.appliedVolumeM3());
-    long id=queries.insert("INSERT INTO irrigation_water_balance(sector_id,balance_date,rainfall_mm,et0_mm,crop_coefficient,root_depth_cm,available_water_mm,required_volume_m3,applied_volume_m3,deficit_mm,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes(),access.userId());
-    return row("irrigation_water_balance",id);
+    var balance=new IrrigationWaterBalance();
+    balance.setSectorId(request.sectorId()); balance.setBalanceDate(request.balanceDate()); balance.setRainfallMm(request.rainfallMm()); balance.setEt0Mm(request.et0Mm()); balance.setCropCoefficient(request.cropCoefficient());
+    balance.setRootDepthCm(request.rootDepthCm()); balance.setAvailableWaterMm(request.availableWaterMm()); balance.setRequiredVolumeM3(request.requiredVolumeM3()); balance.setAppliedVolumeM3(request.appliedVolumeM3());
+    balance.setDeficitMm(deficitMm); balance.setNotes(request.notes()); balance.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.waterBalances().insertAndReload(balance));
   }
   @Transactional public Map<String,Object> updateBalance(long id,WaterBalanceUpdate request) {
-    var current=row("irrigation_water_balance",id); var currentSector=sector(number(current,"sector_id"),true,false);
+    var current=records.waterBalances().findById(id).orElseThrow(this::notFound); var currentSector=sector(current.getSectorId(),true,false);
     var targetSector=sector(request.sectorId(),true,false);
-    if (access.blockFarm(number(currentSector,"block_id"))!=access.blockFarm(number(targetSector,"block_id"))) throw bad("El sector no pertenece a la finca");
-    if (queries.value("SELECT COUNT(*) FROM irrigation_water_balance WHERE sector_id=? AND balance_date=? AND id<>?",Integer.class,request.sectorId(),request.balanceDate(),id)>0) throw conflict("Ya existe un balance para ese sector y fecha");
-    requireVersion(current,request.version(),"El balance hídrico cambió; actualiza la vista");
+    if (!Objects.equals(access.blockFarm(currentSector.getBlockId()),access.blockFarm(targetSector.getBlockId()))) throw bad("El sector no pertenece a la finca");
+    if (records.waterBalances().existsBySectorIdAndBalanceDateAndIdNot(request.sectorId(),request.balanceDate(),id)) throw conflict("Ya existe un balance para ese sector y fecha");
+    requireVersion(current.getVersion(),request.version(),"El balance hídrico cambió; actualiza la vista");
     BigDecimal deficitMm = resolveDeficitMm(targetSector, request.deficitMm(), request.requiredVolumeM3(), request.appliedVolumeM3());
-    int changed=queries.execute("UPDATE irrigation_water_balance SET sector_id=?,balance_date=?,rainfall_mm=?,et0_mm=?,crop_coefficient=?,root_depth_cm=?,available_water_mm=?,required_volume_m3=?,applied_volume_m3=?,deficit_mm=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes(),id,request.version());
+    int changed=records.waterBalances().updateBalance(id,request.version(),
+      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes());
     if (changed==0) throw conflict("El balance hídrico cambió; actualiza la vista");
-    return row("irrigation_water_balance",id);
+    return IrrigationRecordColumns.of(records.waterBalances().findById(id).orElseThrow(this::notFound));
   }
-  private BigDecimal resolveDeficitMm(Map<String,Object> sector, BigDecimal deficitMm,
+  private BigDecimal resolveDeficitMm(IrrigationSector sector, BigDecimal deficitMm,
                                       BigDecimal requiredVolumeM3, BigDecimal appliedVolumeM3) {
     if (deficitMm != null || requiredVolumeM3 == null || appliedVolumeM3 == null) {
       return deficitMm;
     }
-    BigDecimal areaHa = decimal(decode(sector.get("details")).get("areaHa"));
+    BigDecimal areaHa = decimal(decode(sector.getDetails()).get("areaHa"));
     // One millimetre spread over a hectare equals ten cubic metres.
     BigDecimal volumePerMm = areaHa.multiply(BigDecimal.TEN);
     BigDecimal calculatedMm = requiredVolumeM3.subtract(appliedVolumeM3).divide(volumePerMm, 3, RoundingMode.HALF_UP);
@@ -366,112 +401,135 @@ public class IrrigationService {
     }
     return calculatedMm;
   }
+  private long sectorFarm(long sectorId) {
+    return access.blockFarm(records.sectors().findBlockId(sectorId).orElseThrow(this::notFound));
+  }
   @Transactional public Map<String,Object> addMaintenance(Maintenance request) {
     if ((request.sectorId()==null)==(request.infrastructureId()==null)) throw bad("Selecciona un sector o una infraestructura");
     long farmId;
-    if (request.sectorId()!=null) farmId=access.blockFarm(number(row("irrigation_sector",request.sectorId()),"block_id"));
-    else farmId=number(row("irrigation_infrastructure",request.infrastructureId()),"farm_id");
+    if (request.sectorId()!=null) farmId=sectorFarm(request.sectorId());
+    else farmId=infrastructure(request.infrastructureId()).getFarmId();
     access.require(farmId,true);
     if (request.completedOn()!=null && request.completedOn().isBefore(request.scheduledOn())) throw bad("La fecha de finalización no puede ser anterior a la programada");
-    long id=queries.insert("INSERT INTO irrigation_maintenance(sector_id,infrastructure_id,maintenance_type,scheduled_on,completed_on,status,pressure_kpa,flow_m3h,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",request.sectorId(),request.infrastructureId(),request.maintenanceType().name(),request.scheduledOn(),request.completedOn(),request.status().name(),request.pressureKpa(),request.flowM3h(),request.notes(),access.userId());
-    return row("irrigation_maintenance",id);
+    var maintenance=new IrrigationMaintenance();
+    maintenance.setSectorId(request.sectorId()); maintenance.setInfrastructureId(request.infrastructureId()); maintenance.setMaintenanceType(request.maintenanceType().name()); maintenance.setScheduledOn(request.scheduledOn());
+    maintenance.setCompletedOn(request.completedOn()); maintenance.setStatus(request.status().name()); maintenance.setPressureKpa(request.pressureKpa()); maintenance.setFlowM3h(request.flowM3h());
+    maintenance.setNotes(request.notes()); maintenance.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.maintenance().insertAndReload(maintenance));
   }
   @Transactional public Map<String,Object> updateMaintenance(long id,MaintenanceUpdate request) {
     if ((request.sectorId()==null)==(request.infrastructureId()==null)) throw bad("Selecciona un sector o una infraestructura");
-    var current=row("irrigation_maintenance",id); long currentFarm;
-    if (current.get("sector_id")!=null) currentFarm=access.blockFarm(number(row("irrigation_sector",number(current,"sector_id")),"block_id"));
-    else currentFarm=number(row("irrigation_infrastructure",number(current,"infrastructure_id")),"farm_id");
+    var current=records.maintenance().findById(id).orElseThrow(this::notFound); long currentFarm;
+    if (current.getSectorId()!=null) currentFarm=sectorFarm(current.getSectorId());
+    else currentFarm=infrastructure(current.getInfrastructureId()).getFarmId();
     access.require(currentFarm,true);
     if (request.sectorId()!=null) {
       var targetSector=sector(request.sectorId(),true,false);
-      if (access.blockFarm(number(targetSector,"block_id"))!=currentFarm) throw bad("El sector no pertenece a la finca");
-    } else if (number(row("irrigation_infrastructure",request.infrastructureId()),"farm_id")!=currentFarm) throw bad("La infraestructura no pertenece a la finca");
+      if (access.blockFarm(targetSector.getBlockId())!=currentFarm) throw bad("El sector no pertenece a la finca");
+    } else if (infrastructure(request.infrastructureId()).getFarmId()!=currentFarm) throw bad("La infraestructura no pertenece a la finca");
     if (request.completedOn()!=null && request.completedOn().isBefore(request.scheduledOn())) throw bad("La fecha de finalización no puede ser anterior a la programada");
-    requireVersion(current,request.version(),"El mantenimiento cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_maintenance SET sector_id=?,infrastructure_id=?,maintenance_type=?,scheduled_on=?,completed_on=?,status=?,pressure_kpa=?,flow_m3h=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.sectorId(),request.infrastructureId(),request.maintenanceType().name(),request.scheduledOn(),request.completedOn(),request.status().name(),request.pressureKpa(),request.flowM3h(),request.notes(),id,request.version());
+    requireVersion(current.getVersion(),request.version(),"El mantenimiento cambió; actualiza la vista");
+    int changed=records.maintenance().updateMaintenance(id,request.version(),
+      request.sectorId(),request.infrastructureId(),request.maintenanceType().name(),request.scheduledOn(),request.completedOn(),request.status().name(),request.pressureKpa(),request.flowM3h(),request.notes());
     if (changed==0) throw conflict("El mantenimiento cambió; actualiza la vista");
-    return row("irrigation_maintenance",id);
+    return IrrigationRecordColumns.of(records.maintenance().findById(id).orElseThrow(this::notFound));
+  }
+  private IrrigationSectorRepository.SensorDeviceScope sensorDevice(long id) {
+    return records.sectors().findSensorDevice(id).orElseThrow(this::notFound);
   }
   @Transactional public Map<String,Object> addSensorCheck(SensorCheck request) {
     var sector=sector(request.sectorId(),true,false);
-    var sensor=row("sensor_device",request.sensorDeviceId());
-    if (!request.sensorDeviceId().equals(sector.get("sensor_device_id")) || number(sensor,"farm_id")!=access.blockFarm(number(sector,"block_id"))) throw bad("El sensor no está asociado al sector y finca");
-    long id=queries.insert("INSERT INTO irrigation_sensor_check(sector_id,sensor_device_id,checked_on,calibration_status,reference_value,observed_value,technician,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?)",request.sectorId(),request.sensorDeviceId(),request.checkedOn(),request.calibrationStatus().name(),request.referenceValue(),request.observedValue(),request.technician(),request.notes(),access.userId());
-    return row("irrigation_sensor_check",id);
+    var sensor=sensorDevice(request.sensorDeviceId());
+    if (!request.sensorDeviceId().equals(sector.getSensorDeviceId()) || sensor.farmId().longValue()!=access.blockFarm(sector.getBlockId())) throw bad("El sensor no está asociado al sector y finca");
+    var check=new IrrigationSensorCheck();
+    check.setSectorId(request.sectorId()); check.setSensorDeviceId(request.sensorDeviceId()); check.setCheckedOn(request.checkedOn()); check.setCalibrationStatus(request.calibrationStatus().name());
+    check.setReferenceValue(request.referenceValue()); check.setObservedValue(request.observedValue()); check.setTechnician(request.technician()); check.setNotes(request.notes()); check.setCreatedBy(access.userId());
+    return IrrigationRecordColumns.of(records.sensorChecks().insertAndReload(check));
   }
   @Transactional public Map<String,Object> updateSensorCheck(long id,SensorCheckUpdate request) {
-    var current=row("irrigation_sensor_check",id); var currentSector=sector(number(current,"sector_id"),true,false);
-    var targetSector=sector(request.sectorId(),true,false); var sensor=row("sensor_device",request.sensorDeviceId());
-    if (access.blockFarm(number(currentSector,"block_id"))!=access.blockFarm(number(targetSector,"block_id"))) throw bad("El sector no pertenece a la finca");
-    if (!request.sensorDeviceId().equals(targetSector.get("sensor_device_id")) || number(sensor,"farm_id")!=access.blockFarm(number(targetSector,"block_id"))) throw bad("El sensor no está asociado al sector y finca");
-    requireVersion(current,request.version(),"La verificación del sensor cambió; actualiza la vista");
-    int changed=queries.execute("UPDATE irrigation_sensor_check SET sector_id=?,sensor_device_id=?,checked_on=?,calibration_status=?,reference_value=?,observed_value=?,technician=?,notes=?,version=version+1 WHERE id=? AND version=?",
-      request.sectorId(),request.sensorDeviceId(),request.checkedOn(),request.calibrationStatus().name(),request.referenceValue(),request.observedValue(),request.technician(),request.notes(),id,request.version());
+    var current=records.sensorChecks().findById(id).orElseThrow(this::notFound); var currentSector=sector(current.getSectorId(),true,false);
+    var targetSector=sector(request.sectorId(),true,false); var sensor=sensorDevice(request.sensorDeviceId());
+    if (!Objects.equals(access.blockFarm(currentSector.getBlockId()),access.blockFarm(targetSector.getBlockId()))) throw bad("El sector no pertenece a la finca");
+    if (!request.sensorDeviceId().equals(targetSector.getSensorDeviceId()) || sensor.farmId().longValue()!=access.blockFarm(targetSector.getBlockId())) throw bad("El sensor no está asociado al sector y finca");
+    requireVersion(current.getVersion(),request.version(),"La verificación del sensor cambió; actualiza la vista");
+    int changed=records.sensorChecks().updateCheck(id,request.version(),
+      request.sectorId(),request.sensorDeviceId(),request.checkedOn(),request.calibrationStatus().name(),request.referenceValue(),request.observedValue(),request.technician(),request.notes());
     if (changed==0) throw conflict("La verificación del sensor cambió; actualiza la vista");
-    return row("irrigation_sensor_check",id);
+    return IrrigationRecordColumns.of(records.sensorChecks().findById(id).orElseThrow(this::notFound));
   }
   private void bounds(MoistureUnit unit,BigDecimal lower,BigDecimal upper) {
     if ((lower==null)!=(upper==null) || (lower!=null && (lower.compareTo(upper)>=0 || (unit!=MoistureUnit.KPA && upper.compareTo(BigDecimal.valueOf(100))>0)))) throw bad("Define ambos límites en orden creciente y en la unidad del sector");
   }
   @Transactional public Map<String,Object> createSector(Sector request) {
     long farmId=access.blockFarm(request.blockId()); access.require(farmId,true); bounds(request.unit(),request.lowerBound(),request.upperBound());
-    var area=queries.value("SELECT area_ha FROM block WHERE id=?",BigDecimal.class,request.blockId());
+    Double blockArea=records.sectors().findBlockAreaHa(request.blockId());
+    var area=blockArea==null ? null : new BigDecimal(blockArea.toString());
     if (area!=null && request.areaHa().compareTo(area)>0) throw bad("El área del sector supera el bloque");
     if (request.sensorDeviceId()!=null) {
-      var device=row("sensor_device",request.sensorDeviceId());
-      if (number(device,"farm_id")!=farmId || device.get("block_id")==null || number(device,"block_id")!=request.blockId() || !Boolean.TRUE.equals(device.get("active"))) throw bad("El sensor debe estar activo y pertenecer al bloque y finca");
-      if (queries.value("SELECT COUNT(*) FROM irrigation_sector WHERE sensor_device_id=?",Integer.class,request.sensorDeviceId())>0) throw new ResponseStatusException(HttpStatus.CONFLICT,"El sensor ya está asociado a otro sector");
+      var device=sensorDevice(request.sensorDeviceId());
+      if (device.farmId()!=farmId || device.blockId()==null || device.blockId().longValue()!=request.blockId() || !Boolean.TRUE.equals(device.active())) throw bad("El sensor debe estar activo y pertenecer al bloque y finca");
+      if (records.sectors().existsBySensorDeviceId(request.sensorDeviceId())) throw new ResponseStatusException(HttpStatus.CONFLICT,"El sensor ya está asociado a otro sector");
     }
-    long id=queries.insert("INSERT INTO irrigation_sector(block_id,sensor_device_id,details,created_by) VALUES (?,?,?,?)",request.blockId(),request.sensorDeviceId(),encode(request),access.userId()); return sectorStatus(sector(id,true,false));
+    var sector=new IrrigationSector();
+    sector.setBlockId(request.blockId()); sector.setSensorDeviceId(request.sensorDeviceId()); sector.setDetails(encode(request)); sector.setCreatedBy(access.userId());
+    long id=records.sectors().insertAndReload(sector).getId(); return sectorStatus(sector(id,true,false));
   }
   @Transactional public Map<String,Object> thresholds(long id,Thresholds request) {
-    var row=sector(id,true,true); var config=decode(row.get("details"));
-    if (number(row,"version")!=request.version()) throw new ResponseStatusException(HttpStatus.CONFLICT,"La configuración cambió; actualiza la vista");
+    var sector=sector(id,true,true); var config=decode(sector.getDetails());
+    if (sector.getVersion().longValue()!=request.version()) throw new ResponseStatusException(HttpStatus.CONFLICT,"La configuración cambió; actualiza la vista");
     bounds(MoistureUnit.valueOf(config.get("unit").toString()),request.lowerBound(),request.upperBound());
-    queries.execute("INSERT INTO irrigation_sector_revision(sector_id,details,reason,created_by) VALUES (?,?,?,?)",id,encode(config),request.technicalBasis(),access.userId());
+    var revision=new IrrigationSectorRevision();
+    revision.setSectorId(id); revision.setDetails(encode(config)); revision.setReason(request.technicalBasis()); revision.setCreatedBy(access.userId());
+    records.sectorRevisions().save(revision);
     config.put("lowerBound",request.lowerBound()); config.put("upperBound",request.upperBound()); config.put("maxAgeHours",request.maxAgeHours()); config.put("technicalBasis",request.technicalBasis());
-    queries.execute("UPDATE irrigation_sector SET details=?,version=version+1 WHERE id=?",encode(config),id); return sectorStatus(sector(id,true,false));
+    // The sector row is locked, so the managed entity carries the update.
+    sector.setDetails(encode(config)); sector.setVersion(sector.getVersion()+1);
+    return sectorStatus(sector(id,true,false));
   }
   @Transactional public Map<String,Object> measure(Measurement request) {
-    var row=sector(request.sectorId(),false,false); var config=decode(row.get("details"));
+    var sector=sector(request.sectorId(),false,false); var config=decode(sector.getDetails());
     if (!request.unit().name().equals(config.get("unit")) || request.depthCm()!=((Number) config.get("depthCm")).intValue()) throw bad("La unidad y profundidad deben coincidir con el sector");
     if (request.unit()!=MoistureUnit.KPA && request.value().compareTo(BigDecimal.valueOf(100))>0) throw bad("El porcentaje debe estar entre 0 y 100");
-    long id=queries.insert("INSERT INTO irrigation_measurement(sector_id,recorded_at,details,created_by) VALUES (?,?,?,?)",request.sectorId(),request.recordedAt(),encode(request),access.userId());
-    var result=present(row("irrigation_measurement",id)); result.put("source","MANUAL"); return result;
+    var measurement=new IrrigationMeasurement();
+    measurement.setSectorId(request.sectorId()); measurement.setRecordedAt(request.recordedAt()); measurement.setDetails(encode(request)); measurement.setCreatedBy(access.userId());
+    var stored=records.measurements().insertAndReload(measurement);
+    var result=present(stored.getDetails(),stored.getId(),stored.getCreatedBy(),stored.getCreatedAt()); result.put("source","MANUAL"); return result;
   }
   @Transactional public Map<String,Object> schedule(Plan request) {
-    var row=sector(request.sectorId(),true,false); long farmId=access.blockFarm(number(row,"block_id"));
-    if (queries.value("SELECT COUNT(*) FROM farm_membership WHERE farm_id=? AND user_id=?",Integer.class,farmId,request.assigneeId())!=1) throw bad("El responsable debe pertenecer a la finca");
-    var details=json.convertValue(request,new TypeReference<LinkedHashMap<String,Object>>() {}); details.put("sectorSnapshot",sectorStatus(row));
-    long id=queries.insert("INSERT INTO irrigation_plan(sector_id,details,created_by) VALUES (?,?,?)",request.sectorId(),encode(details),access.userId()); return presentPlan(plan(id,true,false));
+    var sector=sector(request.sectorId(),true,false); long farmId=access.blockFarm(sector.getBlockId());
+    if (records.memberships().findRole(farmId,request.assigneeId()).isEmpty()) throw bad("El responsable debe pertenecer a la finca");
+    var details=json.convertValue(request,new TypeReference<LinkedHashMap<String,Object>>() {}); details.put("sectorSnapshot",sectorStatus(sector));
+    var plan=new IrrigationPlan();
+    plan.setSectorId(request.sectorId()); plan.setDetails(encode(details)); plan.setCreatedBy(access.userId());
+    long id=records.plans().insertAndReload(plan).getId(); return presentPlan(plan(id,true,false));
   }
   @Transactional public Map<String,Object> task(long id) {
-    var row=plan(id,true,true);
-    if (!"SCHEDULED".equals(row.get("status"))) throw bad("La programación está anulada");
-    if (row.get("task_id")==null) {
-      var plan=json.convertValue(decode(row.get("details")),Plan.class); var sector=sector(plan.sectorId(),true,false); var config=decode(sector.get("details"));
-      var created=tasks.create(new TaskDtos.CreateRequest(access.blockFarm(number(sector,"block_id")),null,number(sector,"block_id"),plan.assigneeId(),"Riego #"+id+" · "+config.get("name"),TaskDtos.Activity.irrigation,plan.scheduledOn(),plan.scheduledTime(),TaskDtos.Priority.Media,
+    var current=plan(id,true,true);
+    if (!"SCHEDULED".equals(current.getStatus())) throw bad("La programación está anulada");
+    if (current.getTaskId()==null) {
+      var plan=json.convertValue(decode(current.getDetails()),Plan.class); var sector=sector(plan.sectorId(),true,false); var config=decode(sector.getDetails());
+      var created=tasks.create(new TaskDtos.CreateRequest(access.blockFarm(sector.getBlockId()),null,sector.getBlockId(),plan.assigneeId(),"Riego #"+id+" · "+config.get("name"),TaskDtos.Activity.irrigation,plan.scheduledOn(),plan.scheduledTime(),TaskDtos.Priority.Media,
         "Programación #"+id+". Sector: "+config.get("name")+". Duración: "+plan.durationMinutes()+" min. Volumen: "+plan.volumeM3()+" m³. "+plan.instructions()+". Justificación: "+plan.justification()));
-      queries.execute("UPDATE irrigation_plan SET task_id=?,version=version+1 WHERE id=?",Long.valueOf(created.id()),id);
+      // The plan row is locked, so the managed entity carries the link to the new task.
+      current.setTaskId(Long.valueOf(created.id())); current.setVersion(current.getVersion()+1);
     }
     return presentPlan(plan(id,true,false));
   }
   @Transactional public Map<String,Object> cancel(long id,Cancel request) {
-    var row=plan(id,true,true);
-    if (number(row,"version")!=request.version() || !"SCHEDULED".equals(row.get("status"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"La programación cambió");
-    if (row.get("task_id")!=null) throw bad("Con una tarea generada, bloquéala y documenta la novedad sin borrar la programación");
-    queries.execute("UPDATE irrigation_plan SET status='CANCELED',version=version+1,canceled_by=?,cancel_reason=?,canceled_at=CURRENT_TIMESTAMP WHERE id=?",access.userId(),request.reason(),id); return presentPlan(plan(id,true,false));
+    var current=plan(id,true,true);
+    if (current.getVersion().longValue()!=request.version() || !"SCHEDULED".equals(current.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT,"La programación cambió");
+    if (current.getTaskId()!=null) throw bad("Con una tarea generada, bloquéala y documenta la novedad sin borrar la programación");
+    records.plans().cancelPlan(id,access.userId(),request.reason()); return presentPlan(plan(id,true,false));
   }
 
   @Transactional
   public PlanReschedule reschedulePlan(long planId, ReschedulePlan request) {
     var current = plan(planId, true, true);
-    requireVersion(current, request.version(), "El turno cambió. Actualiza la programación.");
-    if (!"SCHEDULED".equals(current.get("status")) || reschedules.hasExecution(planId)) {
+    requireVersion(current.getVersion(), request.version(), "El turno cambió. Actualiza la programación.");
+    if (!"SCHEDULED".equals(current.getStatus()) || records.executions().existsByPlanId(planId)) {
       throw conflict("Solo se puede reprogramar un turno vigente sin ejecuciones.");
     }
-    var details = decode(current.get("details"));
+    var details = decode(current.getDetails());
     LocalDate previousDate = localDate(details.get("scheduledOn"));
     LocalTime previousTime = localTime(details.get("scheduledTime"));
     var newTurn = LocalDateTime.of(request.scheduledOn(), request.scheduledTime());
@@ -484,19 +542,30 @@ public class IrrigationService {
     if (request.scheduledTime().getNano() % 1000 != 0) {
       throw bad("La hora admite hasta seis decimales de segundo.");
     }
-    if (current.get("task_id") != null && !reschedules.rescheduleOpenTask(number(current, "task_id"), request)) {
+    if (current.getTaskId() != null
+      && records.tasks().rescheduleOpenTask(current.getTaskId(), request.scheduledOn(), request.scheduledTime().toString()) != 1) {
       throw conflict("La tarea debe estar pendiente, en progreso o bloqueada para reprogramar el turno.");
     }
     details.put("scheduledOn", request.scheduledOn());
     details.put("scheduledTime", request.scheduledTime());
-    reschedules.updatePlan(planId, encode(details));
-    return reschedules.recordChange(planId, previousDate, previousTime, request, access.userId());
+    // occurrence_on keeps identifying the generated turn when the recurring schedule runs again.
+    current.setDetails(encode(details));
+    current.setVersion(current.getVersion() + 1);
+    var change = new IrrigationPlanReschedule();
+    change.setPlanId(planId);
+    change.setPreviousScheduledOn(previousDate);
+    change.setPreviousScheduledTime(previousTime);
+    change.setScheduledOn(request.scheduledOn());
+    change.setScheduledTime(request.scheduledTime());
+    change.setReason(request.reason().strip());
+    change.setChangedBy(access.userId());
+    return records.reschedules().findChange(records.reschedules().saveAndFlush(change).getId());
   }
 
   @Transactional(readOnly = true)
   public List<PlanReschedule> listPlanReschedules(long planId) {
     plan(planId, false, false);
-    return reschedules.listChanges(planId);
+    return records.reschedules().findChanges(planId);
   }
   public static BigDecimal duration(Execution request) {
     return BigDecimal.valueOf(Duration.between(request.startedAt(),request.endedAt()).toMillis()).divide(BigDecimal.valueOf(60000),6,RoundingMode.HALF_UP).subtract(request.interruptionMinutes());
@@ -505,22 +574,28 @@ public class IrrigationService {
     return (request.volumeMode()==VolumeMode.METER ? request.meterEnd().subtract(request.meterStart()).divide(request.meterUnit()==VolumeUnit.L?BigDecimal.valueOf(1000):BigDecimal.ONE,6,RoundingMode.HALF_UP) : request.flowM3h().multiply(duration(request)).divide(BigDecimal.valueOf(60),6,RoundingMode.HALF_UP));
   }
   @Transactional public Map<String,Object> execute(long id,Execution request) {
-    var row=plan(id,false,true); var sector=sector(number(row,"sector_id"),false,true);
-    if (!"SCHEDULED".equals(row.get("status")) || row.get("task_id")==null) throw bad("Genera una tarea desde una programación vigente");
-    var planned=json.convertValue(decode(row.get("details")),Plan.class);
-    var task=queries.row("SELECT assignee_id,status FROM farm_task WHERE id=? FOR UPDATE",row.get("task_id"));
-    if (number(task,"assignee_id")!=access.userId()) access.require(access.blockFarm(number(sector,"block_id")),true);
-    if (!Set.of("pending","progress").contains(task.get("status"))) throw bad("La tarea debe estar pendiente o en progreso");
+    var current=plan(id,false,true); var sector=sector(current.getSectorId(),false,true);
+    if (!"SCHEDULED".equals(current.getStatus()) || current.getTaskId()==null) throw bad("Genera una tarea desde una programación vigente");
+    var planned=json.convertValue(decode(current.getDetails()),Plan.class);
+    var task=records.tasks().lockAssignment(current.getTaskId()).orElseThrow(this::notFound);
+    if (task.assigneeId().longValue()!=access.userId()) access.require(access.blockFarm(sector.getBlockId()),true);
+    if (!Set.of("pending","progress").contains(task.status())) throw bad("La tarea debe estar pendiente o en progreso");
     if (!request.endedAt().isAfter(request.startedAt()) || Duration.between(request.startedAt(),request.endedAt()).compareTo(Duration.ofDays(30))>0 || duration(request).signum()<=0) throw bad("Revisa inicio, fin e interrupciones; cada ejecución admite un máximo de 30 días");
     if (request.volumeMode()==VolumeMode.METER) {
       if (request.meterStart()==null || request.meterEnd()==null || request.meterUnit()==null || request.flowM3h()!=null || request.meterEnd().compareTo(request.meterStart())<0) throw bad("El contador requiere unidad y lecturas crecientes, sin caudal estimado");
     } else if (request.flowM3h()==null || request.meterStart()!=null || request.meterEnd()!=null || request.meterUnit()!=null) throw bad("La estimación requiere caudal y no debe incluir lecturas de contador");
     BigDecimal volume=volume(request); if (volume.compareTo(BigDecimal.valueOf(1000000000))>0) throw bad("Volumen fuera de rango");
-    if (queries.value("SELECT COUNT(*) FROM irrigation_execution e JOIN irrigation_plan p ON p.id=e.plan_id WHERE p.sector_id=? AND e.started_at<? AND e.ended_at>?",Integer.class,planned.sectorId(),request.endedAt(),request.startedAt())>0) throw bad("Ya existe una ejecución en ese intervalo para el sector");
-    var summary=presentPlan(row);
+    if (records.executions().countOverlapping(planned.sectorId(),request.startedAt(),request.endedAt())>0) throw bad("Ya existe una ejecución en ese intervalo para el sector");
+    var summary=presentPlan(current);
     if ((decimal(summary.get("actualVolumeM3")).add(volume).compareTo(planned.volumeM3())>0 || decimal(summary.get("actualDurationMinutes")).add(duration(request)).compareTo(planned.durationMinutes())>0) && (request.varianceReason()==null || request.varianceReason().isBlank())) throw bad("Documenta la razón de superar el volumen o duración programados");
-    long eventId=queries.insert("INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id,notes) VALUES ('IRRIGATION_EVENT',?,?,?,?)",request.startedAt(),access.userId(),number(sector,"block_id"),"Riego #"+id+" · "+volume+" m³ · "+request.volumeMode()+" · "+Objects.toString(request.notes(),""));
-    long executionId=queries.insert("INSERT INTO irrigation_execution(plan_id,event_id,started_at,ended_at,volume_m3,duration_minutes,volume_mode,details,created_by) VALUES (?,?,?,?,?,?,?,?,?)",id,eventId,request.startedAt(),request.endedAt(),volume,duration(request),request.volumeMode().name(),encode(request),access.userId());
-    queries.execute("UPDATE farm_task SET status='progress',version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",row.get("task_id")); return presentExecution(row("irrigation_execution",executionId));
+    var event=new FieldEvent();
+    event.setEventType(EventType.IRRIGATION_EVENT); event.setOccurredAt(request.startedAt()); event.setCreatedByUserId(access.userId()); event.setBlock(records.blocks().getReferenceById(sector.getBlockId()));
+    event.setNotes("Riego #"+id+" · "+volume+" m³ · "+request.volumeMode()+" · "+Objects.toString(request.notes(),""));
+    long eventId=records.events().save(event).getId();
+    var execution=new IrrigationExecution();
+    execution.setPlanId(id); execution.setEventId(eventId); execution.setStartedAt(request.startedAt()); execution.setEndedAt(request.endedAt()); execution.setVolumeM3(volume);
+    execution.setDurationMinutes(duration(request)); execution.setVolumeMode(request.volumeMode().name()); execution.setDetails(encode(request)); execution.setCreatedBy(access.userId());
+    var stored=records.executions().insertAndReload(execution);
+    records.tasks().startPendingTask(current.getTaskId()); return presentExecution(stored);
   }
 }

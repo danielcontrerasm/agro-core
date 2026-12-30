@@ -7,7 +7,6 @@ import com.yourco.agro.farm.entity.Field;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
 import com.yourco.agro.farm.repo.RowRepository;
-import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
@@ -32,7 +31,7 @@ class CropMonitoringRecordServiceTest {
   private final CropMonitoringRecordRepository records = mock(CropMonitoringRecordRepository.class);
   private final FieldRepository fields = mock(FieldRepository.class);
   private final CropMonitoringRecordService service = new CropMonitoringRecordService(records, fields,
-    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(JpaSql.class));
+    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(MonitoringCycleRepository.class));
 
   @BeforeEach
   void createField() {

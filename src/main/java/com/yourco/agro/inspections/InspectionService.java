@@ -6,7 +6,6 @@ import com.yourco.agro.finances.FinanceDtos.Category;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryDtos.ApplicationConsumption;
 import com.yourco.agro.inventory.InventoryService;
-import com.yourco.agro.persistence.JpaSql;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,52 +18,27 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.function.Function;
 
 @Service
 public class InspectionService {
-  private final JpaSql queries;
+  private final PhytosanitaryInspectionRepository inspections;
+  private final PhytosanitaryProblemRepository problems;
+  private final InspectionTreatmentRepository treatments;
+  private final InspectionEvidenceRepository evidence;
   private final FarmAccess access;
   private final ApplicationEventPublisher events;
   private final InspectionReviewRepository reviews;
   private final InventoryService inventory;
   private final FinanceService finance;
-  private static final String TREATMENTS = """
-    SELECT t.*, u.name AS author_name, m.quantity AS inventory_quantity, fu.id AS followup_id
-    FROM inspection_treatment t JOIN app_user u ON u.id = t.created_by_user_id
-    LEFT JOIN inventory_movement m ON m.id = t.inventory_movement_id
-    LEFT JOIN inspection_treatment_followup fu ON fu.treatment_id = t.id
-    """;
-  private static final String SELECT = """
-    SELECT i.*, f.farm_id, p.name AS problem_name, u.name AS inspector_name
-    FROM phytosanitary_inspection i JOIN block b ON b.id = i.block_id
-    JOIN field f ON f.id = b.field_id JOIN phytosanitary_problem p ON p.code = i.problem_code
-    JOIN app_user u ON u.id = i.created_by_user_id
-    """;
-  private static final Function<JpaSql.Row, InspectionDtos.Inspection> MAPPER = result -> {
-    var reviewedAt = result.instant("reviewed_at");
-    var canceledAt = result.instant("canceled_at");
-    LocalDate scheduledVisit = result.date("scheduled_visit_date");
-    int inspected = result.intValue("inspected_plants");
-    int affected = result.intValue("affected_plants");
-    return new InspectionDtos.Inspection(result.longValue("id"), result.longValue("farm_id"),
-      result.longValue("block_id"), result.value("row_id", Long.class), result.text("problem_code"),
-      result.text("problem_name"), result.instant("inspected_at"), inspected,
-      affected, result.value("affected_area_ha", Double.class), InspectionDtos.calculateIncidencePercent(inspected, affected), result.text("symptoms"),
-      result.doubleValue("severity_percent"), result.text("severity_method"),
-      InspectionDtos.AssessmentStatus.valueOf(result.text("assessment_status")),
-      result.booleanValue("resolved"), result.date("next_visit"),
-      result.longValue("created_by_user_id"), result.text("inspector_name"),
-      result.value("reviewed_by_user_id", Long.class), result.text("review_notes"),
-      reviewedAt, result.longValue("version"),
-      canceledAt, result.value("canceled_by_user_id", Long.class),
-      result.text("cancellation_reason"), result.value("parent_inspection_id", Long.class),
-      scheduledVisit == null ? result.date("next_visit") : scheduledVisit);
-  };
 
-  public InspectionService(JpaSql queries, FarmAccess access, ApplicationEventPublisher events,
-                           InventoryService inventory, FinanceService finance, InspectionReviewRepository reviews) {
-    this.queries = queries;
+  public InspectionService(PhytosanitaryInspectionRepository inspections, PhytosanitaryProblemRepository problems,
+                           InspectionTreatmentRepository treatments, InspectionEvidenceRepository evidence,
+                           FarmAccess access, ApplicationEventPublisher events, InventoryService inventory,
+                           FinanceService finance, InspectionReviewRepository reviews) {
+    this.inspections = inspections;
+    this.problems = problems;
+    this.treatments = treatments;
+    this.evidence = evidence;
     this.access = access;
     this.events = events;
     this.inventory = inventory;
@@ -79,11 +53,10 @@ public class InspectionService {
   public List<InspectionDtos.Problem> problems(Long farmId, boolean includeInactive) {
     if (farmId == null) throw badRequest("La finca es obligatoria");
     access.require(farmId, false);
-    String sql = "SELECT code, name, category, active FROM phytosanitary_problem";
-    if (!includeInactive) sql += " WHERE active = TRUE";
-    sql += " ORDER BY active DESC, name, code";
-    return queries.select(sql, result -> new InspectionDtos.Problem(result.text("code"),
-      result.text("name"), result.text("category"), result.booleanValue("active")));
+    var catalog = includeInactive
+      ? problems.findAllByOrderByActiveDescNameAscCodeAsc()
+      : problems.findByActiveTrueOrderByNameAscCodeAsc();
+    return catalog.stream().map(InspectionService::problem).toList();
   }
 
   @Transactional
@@ -91,11 +64,15 @@ public class InspectionService {
     access.requireAgronomic(request.farmId());
     String code = normalizeCode(request.code());
     String category = normalizeCategory(request.category());
-    if (queries.value("SELECT COUNT(*) FROM phytosanitary_problem WHERE code = ?", Integer.class, code) > 0) {
+    if (problems.existsById(code)) {
       throw conflict("Ya existe una plaga o enfermedad con ese código");
     }
-    queries.execute("INSERT INTO phytosanitary_problem(code, name, category, active) VALUES (?, ?, ?, TRUE)",
-      code, request.name().trim(), category);
+    var problem = new PhytosanitaryProblem();
+    problem.setCode(code);
+    problem.setName(request.name().trim());
+    problem.setCategory(category);
+    problem.setActive(true);
+    problems.saveAndFlush(problem);
     return problem(code);
   }
 
@@ -104,11 +81,10 @@ public class InspectionService {
     access.requireAgronomic(request.farmId());
     String normalized = normalizeCode(code);
     String category = normalizeCategory(request.category());
-    if (queries.value("SELECT COUNT(*) FROM phytosanitary_problem WHERE code = ?", Integer.class, normalized) == 0) {
+    if (!problems.existsById(normalized)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problema sanitario no encontrado");
     }
-    queries.execute("UPDATE phytosanitary_problem SET name = ?, category = ?, active = ? WHERE code = ?",
-      request.name().trim(), category, request.active(), normalized);
+    problems.update(normalized, request.name().trim(), category, request.active());
     events.publishEvent(new ProblemChanged(normalized));
     return problem(normalized);
   }
@@ -117,7 +93,7 @@ public class InspectionService {
   public InspectionDtos.Problem deactivateProblem(String code, long farmId) {
     access.requireAgronomic(farmId);
     String normalized = normalizeCode(code);
-    if (queries.execute("UPDATE phytosanitary_problem SET active = FALSE WHERE code = ?", normalized) == 0) {
+    if (problems.deactivate(normalized) == 0) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Problema sanitario no encontrado");
     }
     events.publishEvent(new ProblemChanged(normalized));
@@ -125,10 +101,13 @@ public class InspectionService {
   }
 
   private InspectionDtos.Problem problem(String code) {
-    return queries.select("SELECT code, name, category, active FROM phytosanitary_problem WHERE code = ?",
-      result -> new InspectionDtos.Problem(result.text("code"), result.text("name"),
-        result.text("category"), result.booleanValue("active")), code).stream().findFirst()
+    return problems.findById(code).map(InspectionService::problem)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Problema sanitario no encontrado"));
+  }
+
+  private static InspectionDtos.Problem problem(PhytosanitaryProblem problem) {
+    return new InspectionDtos.Problem(problem.getCode(), problem.getName(), problem.getCategory(),
+      Boolean.TRUE.equals(problem.getActive()));
   }
 
   @Transactional
@@ -137,18 +116,18 @@ public class InspectionService {
     String problemCode = normalizeCode(request.problemCode());
     if (request.rowId() != null) {
       access.require(access.rowFarm(request.rowId()), false);
-      if (!request.blockId().equals(queries.value("SELECT block_id FROM row_line WHERE id = ?", Long.class, request.rowId()))) {
+      if (!request.blockId().equals(inspections.findRowBlockId(request.rowId()).orElse(null))) {
         throw badRequest("El surco debe pertenecer al bloque seleccionado");
       }
     }
     if (request.affectedPlants() > request.inspectedPlants()) throw badRequest("Las plantas afectadas no pueden superar las inspeccionadas");
     if (request.affectedAreaHa() == null || request.affectedAreaHa() < 0) throw badRequest("El área afectada no puede ser negativa");
     if (request.affectedPlants() == 0 && request.affectedAreaHa() != 0) throw badRequest("Sin plantas afectadas el área afectada debe ser cero");
-    var blockArea = queries.value("SELECT area_ha FROM block WHERE id = ?", Double.class, request.blockId());
+    var blockArea = inspections.findBlockAreaHa(request.blockId()).orElse(null);
     if (blockArea != null && request.affectedAreaHa() > blockArea) throw badRequest("El área afectada no puede superar el área del bloque");
     if (request.affectedPlants() == 0 && request.severityPercent() != 0) throw badRequest("Sin plantas afectadas la severidad debe ser cero");
     if (request.nextVisit().isBefore(request.inspectedAt().atZone(ZoneOffset.UTC).toLocalDate())) throw badRequest("La próxima visita no puede ser anterior a la inspección");
-    if (queries.value("SELECT COUNT(*) FROM phytosanitary_problem WHERE code = ? AND active = TRUE", Integer.class, problemCode) == 0) throw badRequest("Problema sanitario desconocido o inactivo");
+    if (!problems.existsByCodeAndActiveTrue(problemCode)) throw badRequest("Problema sanitario desconocido o inactivo");
     if (request.parentInspectionId() != null) {
       var parent = writable(request.parentInspectionId());
       if (!parent.blockId().equals(request.blockId()) || !Objects.equals(parent.rowId(), request.rowId())
@@ -156,21 +135,28 @@ public class InspectionService {
         throw badRequest("El seguimiento debe corresponder al mismo problema y ubicación, con fecha posterior");
       }
     }
-    long id = queries.insert("""
-      INSERT INTO phytosanitary_inspection (block_id, row_id, problem_code, inspected_at, inspected_plants,
-        affected_plants, affected_area_ha, symptoms, severity_percent, severity_method, next_visit,
-        created_by_user_id, parent_inspection_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, request.blockId(), request.rowId(), problemCode, request.inspectedAt(), request.inspectedPlants(),
-      request.affectedPlants(), request.affectedAreaHa(), request.symptoms(), request.severityPercent(),
-      request.severityMethod(), request.nextVisit(), access.userId(), request.parentInspectionId());
+    var recorded = new PhytosanitaryInspection();
+    recorded.setBlockId(request.blockId());
+    recorded.setRowId(request.rowId());
+    recorded.setProblemCode(problemCode);
+    recorded.setInspectedAt(request.inspectedAt());
+    recorded.setInspectedPlants(request.inspectedPlants());
+    recorded.setAffectedPlants(request.affectedPlants());
+    recorded.setAffectedAreaHa(request.affectedAreaHa());
+    recorded.setSymptoms(request.symptoms());
+    recorded.setSeverityPercent(request.severityPercent());
+    recorded.setSeverityMethod(request.severityMethod());
+    recorded.setNextVisit(request.nextVisit());
+    recorded.setCreatedByUserId(access.userId());
+    recorded.setParentInspectionId(request.parentInspectionId());
+    long id = inspections.saveAndFlush(recorded).getId();
     var inspection = get(id);
     events.publishEvent(new Recorded(inspection));
     return inspection;
   }
 
   public InspectionDtos.Inspection get(Long id) {
-    var inspection = queries.select(SELECT + " WHERE i.id = ?", MAPPER, id).stream().findFirst()
+    var inspection = inspections.findView(id).map(PhytosanitaryInspectionRepository.InspectionView::toInspection)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Inspección no encontrada"));
     access.require(inspection.farmId(), false);
     return inspection;
@@ -181,17 +167,10 @@ public class InspectionService {
     if (blockId != null) access.require(access.blockFarm(blockId), false);
     if (from != null && to != null && from.isAfter(to)) throw badRequest("El rango de fechas no es válido");
     var farmIds = farmId == null ? access.farmIds() : List.of(farmId);
-    var sql = new StringBuilder(SELECT + " WHERE f.farm_id = ?");
-    var filters = new ArrayList<Object>();
-    if (blockId != null) { sql.append(" AND i.block_id = ?"); filters.add(blockId); }
-    if (problemCode != null) { sql.append(" AND i.problem_code = ?"); filters.add(problemCode); }
-    if (from != null) { sql.append(" AND i.inspected_at >= ?"); filters.add(from); }
-    if (to != null) { sql.append(" AND i.inspected_at <= ?"); filters.add(to); }
-    sql.append(" ORDER BY i.inspected_at DESC, i.id DESC");
-    return farmIds.stream().flatMap(id -> {
-      var parameters = new ArrayList<Object>(); parameters.add(id); parameters.addAll(filters);
-      return queries.select(sql.toString(), MAPPER, parameters.toArray()).stream();
-    }).sorted(Comparator.comparing(InspectionDtos.Inspection::inspectedAt).reversed()).toList();
+    return farmIds.stream()
+      .flatMap(id -> inspections.findFarmViews(id, blockId, problemCode, from, to).stream())
+      .map(PhytosanitaryInspectionRepository.InspectionView::toInspection)
+      .sorted(Comparator.comparing(InspectionDtos.Inspection::inspectedAt).reversed()).toList();
   }
 
   @Transactional
@@ -260,7 +239,7 @@ public class InspectionService {
 
   InspectionDtos.Inspection lockedInspection(Long id) {
     get(id);
-    queries.value("SELECT id FROM phytosanitary_inspection WHERE id = ? FOR UPDATE", Long.class, id);
+    inspections.lockInspection(id);
     return get(id);
   }
 
@@ -278,10 +257,7 @@ public class InspectionService {
   public InspectionDtos.Inspection cancel(Long id, InspectionDtos.CancelRequest request) {
     var inspection = writable(id);
     access.requireAgronomic(inspection.farmId());
-    int changed = queries.execute("""
-      UPDATE phytosanitary_inspection SET canceled_at = ?, canceled_by_user_id = ?, cancellation_reason = ?,
-      version = version + 1 WHERE id = ? AND version = ? AND canceled_at IS NULL
-      """, Instant.now(), access.userId(), request.reason().trim(), id, request.version());
+    int changed = inspections.cancel(id, request.version(), Instant.now(), access.userId(), request.reason().trim());
     if (changed == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "La inspección cambió; actualiza antes de anular");
     events.publishEvent(new VisitChanged(id));
     return get(id);
@@ -289,8 +265,7 @@ public class InspectionService {
 
   public List<InspectionDtos.Treatment> treatments(Long id) {
     get(id);
-    return queries.select(TREATMENTS + " WHERE t.inspection_id = ? ORDER BY t.occurred_at DESC, t.id DESC",
-      InspectionService::treatment, id);
+    return treatments.findViews(id).stream().map(InspectionTreatmentRepository.TreatmentView::toTreatment).toList();
   }
 
   @Transactional
@@ -302,12 +277,11 @@ public class InspectionService {
 
   InspectionDtos.Treatment replayedTreatment(long inspectionId, InspectionDtos.TreatmentRequest request, Long followupId) {
     if (request.operationId() == null) return null;
-    var result = queries.select(TREATMENTS + " WHERE t.inspection_id = ? AND t.operation_id = ?", row -> row,
-      inspectionId, request.operationId()).stream().findFirst();
+    var result = treatments.findOperationView(inspectionId, request.operationId());
     if (result.isEmpty()) return null;
-    var row = result.get();
-    var saved = treatment(row);
-    if (!Objects.equals(row.value("followup_id", Long.class), followupId) || saved.createdByUserId() != access.userId().longValue()
+    var view = result.get();
+    var saved = view.toTreatment();
+    if (!Objects.equals(view.followupId(), followupId) || saved.createdByUserId() != access.userId().longValue()
         || !saved.occurredAt().equals(request.occurredAt().truncatedTo(ChronoUnit.MICROS))
         || !saved.description().equals(request.description().strip()) || !Objects.equals(saved.inventoryLotId(), request.inventoryLotId())
         || !sameQuantity(saved.quantity(), request.quantity()) || hasText(request.product()) || hasText(request.unit())) {
@@ -335,33 +309,30 @@ public class InspectionService {
         request.quantity(), expectedProductId, appliedOn, reference);
       if (consumption.costCop() == null) throw badRequest("Registra el costo unitario del lote antes de aplicar el producto");
     }
-    long treatmentId = queries.insert("""
-      INSERT INTO inspection_treatment (inspection_id, occurred_at, description, product, quantity, unit, created_by_user_id, operation_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      """, inspection.id(), occurredAt, request.description().strip(), consumption == null ? null : consumption.productName(),
-      request.quantity(), consumption == null ? null : consumption.unit(), access.userId(), request.operationId());
+    var treatment = new InspectionTreatment();
+    treatment.setInspectionId(inspection.id());
+    treatment.setOccurredAt(occurredAt);
+    treatment.setDescription(request.description().strip());
+    treatment.setProduct(consumption == null ? null : consumption.productName());
+    treatment.setQuantity(request.quantity() == null ? null : request.quantity().doubleValue());
+    treatment.setUnit(consumption == null ? null : consumption.unit());
+    treatment.setCreatedByUserId(access.userId());
+    treatment.setOperationId(request.operationId());
+    long treatmentId = treatments.saveAndFlush(treatment).getId();
     if (consumption != null) {
       long expenseId = finance.recordApplicationExpense(inspection.farmId(), inspection.blockId(), request.operationId(), appliedOn,
         Category.PHYTOSANITARY, consumption.costCop(), "Tratamiento #" + treatmentId + " · " + consumption.productName(),
         "PHYTOSANITARY_TREATMENT", treatmentId);
-      queries.execute("""
-        UPDATE inspection_treatment SET inventory_lot_id = ?, inventory_lot_code = ?, inventory_movement_id = ?, financial_entry_id = ?
-        WHERE id = ?
-        """, request.inventoryLotId(), consumption.lotCode(), consumption.movementId(), expenseId, treatmentId);
+      treatments.linkApplication(treatmentId, request.inventoryLotId(), consumption.lotCode(), consumption.movementId(),
+        expenseId);
     }
-    return queries.selectOne(TREATMENTS + " WHERE t.id = ?", InspectionService::treatment, treatmentId);
+    return treatments.findView(treatmentId).orElseThrow().toTreatment();
   }
 
-  static BigDecimal treatmentQuantity(JpaSql.Row row) {
-    BigDecimal consumed = row.value("inventory_quantity", BigDecimal.class);
-    return consumed == null ? row.value("quantity", BigDecimal.class) : consumed;
-  }
-
-  private static InspectionDtos.Treatment treatment(JpaSql.Row row) {
-    return new InspectionDtos.Treatment(row.longValue("id"), row.longValue("inspection_id"), row.instant("occurred_at"),
-      row.text("description"), row.text("product"), treatmentQuantity(row), row.text("unit"), row.longValue("created_by_user_id"),
-      row.text("author_name"), row.value("inventory_lot_id", Long.class), row.text("inventory_lot_code"),
-      row.value("inventory_movement_id", Long.class));
+  static BigDecimal treatmentQuantity(BigDecimal inventoryQuantity, Double recordedQuantity) {
+    if (inventoryQuantity != null) return inventoryQuantity;
+    // The recorded quantity is DOUBLE PRECISION; its decimal text keeps the value the API has always returned.
+    return recordedQuantity == null ? null : new BigDecimal(recordedQuantity.toString());
   }
 
   private static boolean sameQuantity(BigDecimal saved, BigDecimal request) {
@@ -374,13 +345,7 @@ public class InspectionService {
 
   public List<InspectionDtos.Evidence> evidence(Long id) {
     get(id);
-    return queries.select("""
-      SELECT e.*, u.name AS author_name FROM inspection_evidence e JOIN app_user u ON u.id = e.created_by_user_id
-      WHERE e.inspection_id = ? ORDER BY e.created_at DESC, e.id DESC
-      """, result -> new InspectionDtos.Evidence(result.longValue("id"), result.longValue("inspection_id"),
-      result.value("treatment_id", Long.class), InspectionDtos.EvidenceKind.valueOf(result.text("kind")),
-      result.text("s3_key"), result.text("content_type"), result.longValue("created_by_user_id"),
-      result.text("author_name"), result.instant("created_at")), id);
+    return evidence.findViews(id).stream().map(InspectionEvidenceRepository.EvidenceView::toEvidence).toList();
   }
 
   @Transactional
@@ -389,10 +354,14 @@ public class InspectionService {
     if (request.treatmentId() != null && treatments(id).stream().noneMatch(treatment -> treatment.id().equals(request.treatmentId()))) {
       throw badRequest("El tratamiento debe pertenecer a esta inspección");
     }
-    long evidenceId = queries.insert("""
-      INSERT INTO inspection_evidence (inspection_id, treatment_id, kind, s3_key, content_type, created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?)
-      """, id, request.treatmentId(), request.kind().name(), request.s3Key().trim(), request.contentType(), access.userId());
+    var attachment = new InspectionEvidence();
+    attachment.setInspectionId(id);
+    attachment.setTreatmentId(request.treatmentId());
+    attachment.setKind(request.kind().name());
+    attachment.setS3Key(request.s3Key().trim());
+    attachment.setContentType(request.contentType());
+    attachment.setCreatedByUserId(access.userId());
+    long evidenceId = evidence.saveAndFlush(attachment).getId();
     return evidence(id).stream().filter(item -> item.id().equals(evidenceId)).findFirst().orElseThrow();
   }
 

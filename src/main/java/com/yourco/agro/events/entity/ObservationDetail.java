@@ -24,6 +24,9 @@ public class ObservationDetail {
   @Column(columnDefinition = "text")
   private String symptoms;
 
+  @Column(name="problem_code", length = 40)
+  private String problemCode;
+
   @Column(name="ai_diagnosis_json", columnDefinition = "jsonb")
   @JdbcTypeCode(SqlTypes.JSON)
   private String aiDiagnosisJson;
@@ -42,6 +45,9 @@ public class ObservationDetail {
 
   public String getSymptoms() { return symptoms; }
   public void setSymptoms(String symptoms) { this.symptoms = symptoms; }
+
+  public String getProblemCode() { return problemCode; }
+  public void setProblemCode(String problemCode) { this.problemCode = problemCode; }
 
   public String getAiDiagnosisJson() { return aiDiagnosisJson; }
   public void setAiDiagnosisJson(String aiDiagnosisJson) { this.aiDiagnosisJson = aiDiagnosisJson; }

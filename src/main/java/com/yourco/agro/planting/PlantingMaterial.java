@@ -1,10 +1,7 @@
 package com.yourco.agro.planting;
 
 import com.yourco.agro.catalog.CropCatalogDtos.Selection;
-import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.planting.PlantingDtos.MaterialLotRequest;
-
-import java.util.Map;
 
 record PlantingMaterial(Long cropId, Long varietyId, String crop, String variety) {
   static PlantingMaterial fromReceipt(MaterialLotRequest request, Selection selection) {
@@ -15,20 +12,20 @@ record PlantingMaterial(Long cropId, Long varietyId, String crop, String variety
     return new PlantingMaterial(selection.cropId(), selection.varietyId(), selection.crop(), variety);
   }
 
-  static boolean canUseLot(Map<String, Object> lot, long farmId, Map<String, Object> cycle) {
-    return Lot.fromRow(new JpaSql.Row(lot)).canUseFor(farmId, Cycle.fromRow(new JpaSql.Row(cycle)));
+  static boolean canUseLot(PlantingMaterialLot lot, long farmId, CropCycle cycle) {
+    return Lot.from(lot).canUseFor(farmId, Cycle.from(cycle));
   }
 
   record Cycle(long id, String status, PlantingMaterial required) {
-    static Cycle fromRow(JpaSql.Row row) {
-      return new Cycle(row.longValue("id"), row.text("status"), PlantingMaterial.fromRow(row));
+    static Cycle from(CropCycle cycle) {
+      return new Cycle(cycle.getId(), cycle.getStatus(), PlantingMaterial.requiredBy(cycle));
     }
   }
 
   record Lot(long farmId, Long cycleId, String status, PlantingMaterial material) {
-    static Lot fromRow(JpaSql.Row row) {
-      return new Lot(row.longValue("farm_id"), row.value("cycle_id", Long.class), row.text("status"),
-        PlantingMaterial.fromRow(row));
+    static Lot from(PlantingMaterialLot lot) {
+      return new Lot(lot.getFarmId(), lot.getCycleId(), lot.getStatus(), new PlantingMaterial(lot.getCropCatalogId(),
+        lot.getVarietyId(), lot.getCrop(), lot.getVariety()));
     }
 
     boolean canUseFor(long cycleFarmId, Cycle cycle) {
@@ -38,9 +35,8 @@ record PlantingMaterial(Long cropId, Long varietyId, String crop, String variety
     }
   }
 
-  private static PlantingMaterial fromRow(JpaSql.Row row) {
-    return new PlantingMaterial(row.value("crop_catalog_id", Long.class), row.value("variety_id", Long.class),
-      row.text("crop"), row.text("variety"));
+  private static PlantingMaterial requiredBy(CropCycle cycle) {
+    return new PlantingMaterial(cycle.getCropCatalogId(), cycle.getVarietyId(), cycle.getCrop(), cycle.getVariety());
   }
 
   boolean hasKnownVariety() {
@@ -48,8 +44,8 @@ record PlantingMaterial(Long cropId, Long varietyId, String crop, String variety
       && !"Variedad por definir".equalsIgnoreCase(variety.trim()));
   }
 
-  boolean matchesCycle(Map<String, Object> cycle) {
-    return matchesCycle(fromRow(new JpaSql.Row(cycle)));
+  boolean matchesCycle(CropCycle cycle) {
+    return matchesCycle(requiredBy(cycle));
   }
 
   private boolean matchesCycle(PlantingMaterial required) {

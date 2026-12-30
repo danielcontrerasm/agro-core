@@ -8,6 +8,12 @@ import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.irrigation.*;
 import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.tasks.FarmTaskTestConfiguration;
+import org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.jpa.boot.internal.EntityManagerFactoryBuilderImpl;
+import org.hibernate.jpa.boot.spi.TypeContributorList;
+import org.hibernate.type.SqlTypes;
+import org.hibernate.type.descriptor.jdbc.VarcharJdbcType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,14 +33,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(IrrigationController.class)
-@Import({SecurityConfig.class,FarmAccess.class,FarmTaskTestConfiguration.class,IrrigationService.class,IrrigationMoistureReadingRepository.class,IrrigationPlanRescheduleRepository.class,IrrigationApiTest.Database.class})
+@Import({SecurityConfig.class,FarmAccess.class,FarmTaskTestConfiguration.class,IrrigationTestConfiguration.class,IrrigationApiTest.Database.class})
 class IrrigationApiTest {
   @TestConfiguration
   @Import(JpaTestConfig.class)
   static class Database {
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
-      return JpaTestConfig.database(
+      var factory = JpaTestConfig.database(
         "fertilization-schema.sql",
         "db/migration/V2__users_and_memberships.sql",
         "db/migration/V3__farm_tasks.sql",
@@ -46,6 +52,14 @@ class IrrigationApiTest {
         "db/migration/V23__irrigation_management_updates.sql",
         "db/migration/V50__irrigation_plan_reschedules.sql"
       );
+      // Map implicit column names like the application does (soilMoisture -> soil_moisture).
+      factory.getJpaPropertyMap().put(AvailableSettings.PHYSICAL_NAMING_STRATEGY, CamelCaseToUnderscoresNamingStrategy.class.getName());
+      // H2 has no PostgreSQL enum types: store FieldEvent.eventType as text, like the H2 field_event table.
+      factory.getJpaPropertyMap().put(EntityManagerFactoryBuilderImpl.TYPE_CONTRIBUTORS,
+        (TypeContributorList) () -> List.of((contributions, services) -> contributions.contributeJdbcType(new VarcharJdbcType() {
+          @Override public int getJdbcTypeCode() { return SqlTypes.NAMED_ENUM; }
+        })));
+      return factory;
     }
   }
   @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired JpaSql queries;
@@ -318,6 +332,28 @@ class IrrigationApiTest {
     assertThat(queries.value("SELECT active FROM irrigation_water_source WHERE id=?",Boolean.class,sourceId)).isFalse();
     assertThat(queries.value("SELECT status FROM irrigation_maintenance WHERE id=?",String.class,maintenanceId)).isEqualTo("COMPLETED");
     assertThat(queries.value("SELECT version FROM irrigation_sensor_check WHERE id=?",Long.class,checkId)).isEqualTo(1L);
+  }
+  @Test void managementRecordsAcceptFarmIdsAboveTheIntegerCacheAndListInCamelCase() throws Exception {
+    // Boxed Long ids above 127 are distinct objects, so the farm checks must compare values.
+    queries.execute("INSERT INTO farm VALUES(500,'Large ids')"); queries.execute("INSERT INTO field VALUES(501,500)");
+    queries.execute("INSERT INTO block(id,field_id,area_ha) VALUES(502,501,30),(503,501,30)");
+    queries.execute("INSERT INTO farm_membership VALUES(500,2,'ADMIN')");
+    queries.execute("INSERT INTO sensor_device(id,farm_id,block_id,name,device_key) VALUES(504,500,503,'Moisture large','sensor-500')");
+    created("infrastructure",Map.of("farmId",500,"blockId",502,"assetType","PUMP","code","P-500","status","ACTIVE"),2);
+    var first=new HashMap<>(sector()); first.put("blockId",502);
+    var second=new HashMap<>(sector()); second.put("blockId",503); second.put("name","Sector B"); second.put("sensorDeviceId",504);
+    long firstId=created("sectors",first,2).get("id").asLong(); long secondId=created("sectors",second,2).get("id").asLong();
+    created("water-balances",Map.of("sectorId",firstId,"balanceDate","2026-01-10","rainfallMm",4),2);
+    long balanceId=queries.value("SELECT MAX(id) FROM irrigation_water_balance",Long.class);
+    patchAs("water-balances/"+balanceId,Map.of("sectorId",secondId,"balanceDate","2026-01-10","rainfallMm",5,"version",0),2).andExpect(status().isOk());
+    created("sensor-checks",Map.of("sectorId",secondId,"sensorDeviceId",504,"checkedOn","2026-01-10","calibrationStatus","DUE"),2);
+    long checkId=queries.value("SELECT MAX(id) FROM irrigation_sensor_check",Long.class);
+    patchAs("sensor-checks/"+checkId,Map.of("sectorId",secondId,"sensorDeviceId",504,"checkedOn","2026-01-11","calibrationStatus","VALID","version",0),2).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/irrigation?farmId=500").with(authentication(login(2)))).andExpect(status().isOk())
+      .andExpect(jsonPath("$.infrastructure[0].assetType").value("PUMP")).andExpect(jsonPath("$.infrastructure[0].farmId").value(500))
+      .andExpect(jsonPath("$.infrastructure[0].blockId").value(502)).andExpect(jsonPath("$.infrastructure[0].assettype").doesNotExist())
+      .andExpect(jsonPath("$.waterBalances[0].balanceDate").value("2026-01-10")).andExpect(jsonPath("$.waterBalances[0].sectorId").value(secondId))
+      .andExpect(jsonPath("$.sensorChecks[0].calibrationStatus").value("VALID")).andExpect(jsonPath("$.sensorChecks[0].sensorDeviceId").value(504));
   }
   @Test void recurringSchedulesGenerateIdempotentPlansAndSupportStateChanges() throws Exception {
     long sectorId=created("sectors",sector(),2).get("id").asLong(); LocalDate today=LocalDate.now();
