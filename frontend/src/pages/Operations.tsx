@@ -14,6 +14,7 @@ import PhotoGallery from '../components/PhotoGallery';
 import LegacyObservationEditor from '../components/LegacyObservationEditor';
 import FarmMap from '../components/FarmMap';
 import HarvestForecastPanel from '../components/HarvestForecastPanel';
+import FarmAlertsPanel from '../components/FarmAlertsPanel';
 import Fertilization from './Fertilization';
 import Irrigation from './Irrigation';
 import PreventiveMeasures from './PreventiveMeasures';
@@ -506,6 +507,7 @@ function AgronomicCenter() {
         </>}
       </Panel>
     </div>
+    <FarmAlertsPanel selectedBlockId={selected} />
     <div className="insights-grid">{guides.map(guide => <Panel key={guide.title}>
       <span className={`stat-icon ${guide.color}`}><guide.icon size={24} /></span>
       <h3 className="insight-title">{guide.title}</h3><p className="insight-description">{guide.description}</p>

@@ -109,3 +109,51 @@ La diferencia entre
 los tres modelos requiere más periodos de evaluación para juzgar su estabilidad.
 Antes de usar un modelo en una finca se necesita medirlo con sus registros,
 su unidad de producción y sus fechas reales de disponibilidad.
+
+## Rendimiento municipal anual · EVA 2007–2025
+
+[`municipal.py`](municipal.py) compara pronósticos del rendimiento del año
+siguiente, en t/ha, para cada municipio con banano o plátano. Lee
+`eva_municipal_2007_2025.csv` del paquete AgroCore-Datos-CO, que agrega la EVA
+de MinAgricultura (2007–2018, [2pnw-mmge](https://www.datos.gov.co/d/2pnw-mmge))
+y de UPRA (2019–2025, [uejq-wxrr](https://www.datos.gov.co/d/uejq-wxrr)) con
+licencia CC BY-SA 4.0. El repositorio no redistribuye el archivo.
+
+```sh
+python3 -B -m unittest test_municipal -v
+DYLD_LIBRARY_PATH="${omp_dir:-}" python -B ml/harvest/municipal.py ruta/eva_municipal_2007_2025.csv
+```
+
+- El rendimiento se recalcula como producción entre área cosechada. Se omiten
+  las filas sin área cosechada y se rechazan duplicados y valores negativos.
+- Cada ejemplo exige el año anterior del mismo municipio. Las entradas son los
+  rendimientos de los tres años previos (los ausentes quedan como `NaN`), el
+  área cosechada y la relación sembrada/cosechada del año previo, los sistemas
+  productivos, la mediana del departamento en el año previo, los años con
+  registro y la fuente del año objetivo.
+- Cada año evaluado entrena con todos los objetivos anteriores: 2024 valida y
+  2025 prueba el modelo reentrenado con 2024. Se supone que la EVA del año
+  previo está publicada al emitir el pronóstico. Los hiperparámetros se fijaron
+  antes de evaluar.
+
+### Resultados
+
+Una ejecución local con Python 3.9.6 en macOS ARM64. MAE en t/ha.
+
+| Método | Banano 2024 | Banano 2025 | Plátano 2024 | Plátano 2025 |
+| --- | ---: | ---: | ---: | ---: |
+| Persistencia (año anterior) | **0,547** | **0,573** | **0,385** | **0,475** |
+| CatBoost | 0,798 | 0,910 | 0,504 | 0,600 |
+| XGBoost | 0,900 | 0,952 | 0,532 | 0,612 |
+| Random Forest | 1,282 | 1,220 | 0,853 | 0,794 |
+| Media de tres años | 1,353 | 1,134 | 0,899 | 0,821 |
+| Mediana del departamento | 3,814 | 3,929 | 2,576 | 2,656 |
+| Municipios evaluados | 274 | 285 | 797 | 808 |
+
+Ningún modelo superó a la persistencia. La EVA repite exactamente el
+rendimiento del año anterior en el 84 % y 68 % de los municipios con banano en
+2024 y 2025, y en el 87 % y 70 % con plátano. Un modelo entrenado sobre estas
+cifras aprende esa repetición, no la respuesta del cultivo. La EVA sirve como
+referencia regional del rendimiento esperado, pero no como etiqueta para
+pronosticar la cosecha de una finca. Para eso se necesitan registros semanales
+propios con la plantilla `captura_semanal_CO.csv`.
