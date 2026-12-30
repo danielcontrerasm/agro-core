@@ -78,6 +78,8 @@ layouts, a sidebar, global view search, farm selection, and these screens:
 - Pest/disease inspections, periodic monitoring, incidence alerts, treatment
   authorization and verification, preventive assignments, and event history.
 - Structured crop-cycle harvest records alongside legacy harvest events.
+- [Harvest AI](docs/harvest-management.md#harvest-ai) projects weekly banana and plantain quantities from a farm's own records. The [offline comparison](ml/harvest/README.md) uses the public Colombian banana sample.
+- **Probar CatBoost** opens the [V1 and V2 comparison](ml/harvest/SIMULACION_V2.md) for both crops, with synthetic weather, soil, irrigation, nitrogen, bunch age and disease data. The [original simulation](ml/harvest/SIMULACION.md) remains available.
 - Event creation and detail, authenticated photo uploads, legacy media references,
   filtered CSV export, and authorized deletion.
 - Agronomic center, account details, farm information, and team role assignment.
@@ -779,6 +781,7 @@ Override Spring settings with environment properties such as
 | Analytics map | `/api/v1/analytics/map` | GET | None |
 | Analytics dashboard | `/api/v1/analytics/dashboard` | GET | None |
 | Water-use analytics | `/api/v1/analytics/water-usage` | GET | None |
+| Harvest AI | `/api/v1/analytics/harvest-forecasts?farmId=1&crop=Banano&yieldUnit=kg` | GET | None |
 | Media | `/api/v1/media` | POST, GET (requires `eventId`) | None |
 | Disease map | `/api/v1/map/rows/disease` | GET | None |
 

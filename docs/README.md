@@ -22,7 +22,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Análisis, planes y aplicaciones de fertilizantes | [Fertilización](fertilization.md) |
 | Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) |
 | Medidas preventivas | [Prevención](preventive-management.md) |
-| Cosecha y producción | [Cosecha](harvest-management.md) |
+| Cosecha y producción | [Cosecha](harvest-management.md) y [Harvest AI](harvest-management.md#harvest-ai) |
 | Trabajadores, inventario y costos | [Administración de finca](operations-and-reporting.md#trabajadores-y-cuadrillas) |
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
 
@@ -32,7 +32,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | --- | --- |
 | Plagas y enfermedades | Para la guía agronómica v2 quedan los protocolos versionados, las métricas por unidad de observación y las fichas de síntomas por órgano. |
 | Prevención | Programación recurrente, asignaciones a partir de riesgos, verificación de eficacia y alertas de vencimiento. |
-| Cosecha | Planificar ventanas y cuadrillas, estimar producción, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
+| Cosecha | Planificar ventanas y cuadrillas, validar las proyecciones con fincas nuevas, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |
 | Riego | Conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
 | Fertilización | Validar rangos por método y contexto, ampliar la trazabilidad de laboratorio y vincular aplicaciones aprobadas con movimientos de existencias y costos. |
