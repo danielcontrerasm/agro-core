@@ -1,96 +1,127 @@
 package com.yourco.agro.inspections;
 
-import com.yourco.agro.persistence.JpaSql;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static com.yourco.agro.inspections.InspectionLaboratoryDtos.*;
 
-@Repository
-public class LaboratoryResultRepository {
-  record Sample(long id, String reference, Instant collectedAt, Instant receivedAt) {}
+interface LaboratoryResultRepository extends JpaRepository<InspectionLaboratoryResult, Long> {
+  record Sample(Long id, String reference, Instant collectedAt, Instant receivedAt) {}
 
-  private static final String SELECT = """
-    SELECT r.*, u.name AS created_by_name, d.original_name, d.size_bytes, d.uploaded_at,
-      d.uploaded_by_user_id, uploader.name AS uploaded_by_name
-    FROM inspection_laboratory_result r JOIN app_user u ON u.id = r.created_by_user_id
-    LEFT JOIN inspection_laboratory_report d ON d.result_id = r.id
-    LEFT JOIN app_user uploader ON uploader.id = d.uploaded_by_user_id
+  String RESULT_VIEW = """
+    select new com.yourco.agro.inspections.LaboratoryResultRepository$ResultView(
+      r.id, r.inspectionId, r.sampleReference, r.laboratory, r.sampledOn, r.resultOn, r.outcome, r.notes,
+      r.reportReference, r.createdByUserId, u.name, r.createdAt, r.sampleId, r.sampleLinkedByUserId,
+      r.sampleLinkedAt, d.originalName, d.sizeBytes, d.uploadedByUserId, uploader.name, d.uploadedAt)
+    from InspectionLaboratoryResult r join AppUser u on u.id = r.createdByUserId
+    left join InspectionLaboratoryReport d on d.resultId = r.id
+    left join AppUser uploader on uploader.id = d.uploadedByUserId
     """;
-  private final JpaSql queries;
 
-  LaboratoryResultRepository(JpaSql queries) {
-    this.queries = queries;
+  @Query(RESULT_VIEW + " where r.inspectionId = :inspectionId order by r.resultOn desc, r.id desc")
+  List<ResultView> findInspectionViews(@Param("inspectionId") Long inspectionId);
+
+  @Query(RESULT_VIEW + " where r.sampleId = :sampleId order by r.resultOn desc, r.id desc")
+  List<ResultView> findSampleViews(@Param("sampleId") Long sampleId);
+
+  @Query(RESULT_VIEW + " where r.inspectionId = :inspectionId and r.id = :resultId")
+  List<ResultView> findResultViews(@Param("inspectionId") Long inspectionId, @Param("resultId") Long resultId);
+
+  @Query(RESULT_VIEW + " where r.inspectionId = :inspectionId and r.requestId = :requestId")
+  List<ResultView> findRequestViews(@Param("inspectionId") Long inspectionId, @Param("requestId") UUID requestId);
+
+  @Query("""
+    select new com.yourco.agro.inspections.LaboratoryResultRepository$Sample(s.id, s.reference, s.collectedAt,
+      e.occurredAt)
+    from InspectionFocusSample s
+    left join InspectionSampleCustodyEvent e on s.id = e.sampleId and e.type = 'RECEIVED'
+    where s.focusId = :focusId and s.id = :sampleId
+    """)
+  List<Sample> findSamples(@Param("focusId") Long focusId, @Param("sampleId") Long sampleId);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update InspectionLaboratoryResult r set r.sampleId = :sampleId, r.sampleLinkedByUserId = :userId,
+      r.sampleLinkedAt = instant
+    where r.id = :resultId
+    """)
+  int linkSample(@Param("resultId") Long resultId, @Param("sampleId") Long sampleId, @Param("userId") Long userId);
+
+  // Inserted without a value for uploaded_at so the column default keeps the database clock.
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into InspectionLaboratoryReport (resultId, originalName, sizeBytes, documentBytes, uploadedByUserId)
+    values (:resultId, :originalName, :sizeBytes, :documentBytes, :userId)
+    """)
+  int insertReport(@Param("resultId") Long resultId, @Param("originalName") String originalName,
+                   @Param("sizeBytes") Integer sizeBytes, @Param("documentBytes") byte[] documentBytes,
+                   @Param("userId") Long userId);
+
+  @Query("select d.documentBytes from InspectionLaboratoryReport d where d.resultId = :resultId")
+  Optional<byte[]> findReportBytes(@Param("resultId") Long resultId);
+
+  default List<LaboratoryResult> listForInspection(long inspectionId) {
+    return findInspectionViews(inspectionId).stream().map(ResultView::toResult).toList();
   }
 
-  List<LaboratoryResult> listForInspection(long inspectionId) {
-    return queries.select(SELECT + " WHERE r.inspection_id = ? ORDER BY r.result_on DESC, r.id DESC",
-      this::map, inspectionId);
+  default List<LaboratoryResult> listForSample(long sampleId) {
+    return findSampleViews(sampleId).stream().map(ResultView::toResult).toList();
   }
 
-  List<LaboratoryResult> listForSample(long sampleId) {
-    return queries.select(SELECT + " WHERE r.sample_id = ? ORDER BY r.result_on DESC, r.id DESC",
-      this::map, sampleId);
+  default Optional<LaboratoryResult> findResult(long inspectionId, long resultId) {
+    return findResultViews(inspectionId, resultId).stream().findFirst().map(ResultView::toResult);
   }
 
-  Optional<LaboratoryResult> findResult(long inspectionId, long resultId) {
-    return queries.select(SELECT + " WHERE r.inspection_id = ? AND r.id = ?",
-      this::map, inspectionId, resultId).stream().findFirst();
+  default Optional<LaboratoryResult> findRequest(long inspectionId, UUID requestId) {
+    return findRequestViews(inspectionId, requestId).stream().findFirst().map(ResultView::toResult);
   }
 
-  Optional<LaboratoryResult> findRequest(long inspectionId, UUID requestId) {
-    return queries.select(SELECT + " WHERE r.inspection_id = ? AND r.request_id = ?",
-      this::map, inspectionId, requestId).stream().findFirst();
+  default Optional<Sample> findSample(long focusId, long sampleId) {
+    return findSamples(focusId, sampleId).stream().findFirst();
   }
 
-  Optional<Sample> findSample(long focusId, long sampleId) {
-    return queries.select("""
-      SELECT s.id, s.reference, s.collected_at, e.occurred_at AS received_at
-      FROM inspection_focus_sample s LEFT JOIN inspection_sample_custody_event e
-        ON s.id = e.sample_id AND e.type = 'RECEIVED'
-      WHERE s.focus_id = ? AND s.id = ?
-      """, row -> new Sample(row.longValue("id"), row.text("reference"), row.instant("collected_at"),
-      row.instant("received_at")), focusId, sampleId).stream().findFirst();
+  default long insert(long inspectionId, RecordResult request, long userId) {
+    var result = new InspectionLaboratoryResult();
+    result.setInspectionId(inspectionId);
+    result.setRequestId(request.requestId());
+    result.setSampleReference(request.sampleReference());
+    result.setLaboratory(request.laboratory());
+    result.setSampledOn(request.sampledOn());
+    result.setResultOn(request.resultOn());
+    result.setOutcome(request.outcome().name());
+    result.setNotes(request.notes());
+    result.setReportReference(request.reportReference());
+    result.setCreatedByUserId(userId);
+    return saveAndFlush(result).getId();
   }
 
-  long insert(long inspectionId, RecordResult result, long userId) {
-    return queries.insert("""
-      INSERT INTO inspection_laboratory_result (inspection_id, request_id, sample_reference, laboratory,
-        sampled_on, result_on, outcome, notes, report_reference, created_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, inspectionId, result.requestId(), result.sampleReference(), result.laboratory(), result.sampledOn(),
-      result.resultOn(), result.outcome().name(), result.notes(), result.reportReference(), userId);
+  default void storeReport(long resultId, String originalName, byte[] bytes, long userId) {
+    insertReport(resultId, originalName, bytes.length, bytes, userId);
   }
 
-  void linkSample(long resultId, long sampleId, long userId) {
-    queries.execute("""
-      UPDATE inspection_laboratory_result SET sample_id = ?, sample_linked_by_user_id = ?,
-        sample_linked_at = CURRENT_TIMESTAMP WHERE id = ?
-      """, sampleId, userId, resultId);
+  default byte[] readReport(long resultId) {
+    return findReportBytes(resultId).orElse(null);
   }
 
-  void storeReport(long resultId, String originalName, byte[] bytes, long userId) {
-    queries.execute("""
-      INSERT INTO inspection_laboratory_report (result_id, original_name, size_bytes, document_bytes, uploaded_by_user_id)
-      VALUES (?, ?, ?, ?, ?)
-      """, resultId, originalName, bytes.length, bytes, userId);
-  }
-
-  byte[] readReport(long resultId) {
-    return queries.value("SELECT document_bytes FROM inspection_laboratory_report WHERE result_id = ?", byte[].class, resultId);
-  }
-
-  private LaboratoryResult map(JpaSql.Row row) {
-    var report = row.instant("uploaded_at") == null ? null : new Report(row.text("original_name"),
-      row.intValue("size_bytes"), row.longValue("uploaded_by_user_id"), row.text("uploaded_by_name"), row.instant("uploaded_at"));
-    return new LaboratoryResult(row.longValue("id"), row.longValue("inspection_id"), row.text("sample_reference"),
-      row.text("laboratory"), row.date("sampled_on"), row.date("result_on"), Outcome.valueOf(row.text("outcome")),
-      row.text("notes"), row.text("report_reference"), row.longValue("created_by_user_id"), row.text("created_by_name"),
-      row.instant("created_at"), row.value("sample_id", Long.class), row.value("sample_linked_by_user_id", Long.class),
-      row.instant("sample_linked_at"), report);
+  record ResultView(Long id, Long inspectionId, String sampleReference, String laboratory, LocalDate sampledOn,
+                    LocalDate resultOn, String outcome, String notes, String reportReference, Long createdByUserId,
+                    String createdByName, Instant createdAt, Long sampleId, Long sampleLinkedByUserId,
+                    Instant sampleLinkedAt, String reportName, Integer reportSizeBytes, Long reportUploadedByUserId,
+                    String reportUploadedByName, Instant reportUploadedAt) {
+    LaboratoryResult toResult() {
+      var report = reportUploadedAt == null ? null : new Report(reportName, reportSizeBytes, reportUploadedByUserId,
+        reportUploadedByName, reportUploadedAt);
+      return new LaboratoryResult(id, inspectionId, sampleReference, laboratory, sampledOn, resultOn,
+        Outcome.valueOf(outcome), notes, reportReference, createdByUserId, createdByName, createdAt, sampleId,
+        sampleLinkedByUserId, sampleLinkedAt, report);
+    }
   }
 }

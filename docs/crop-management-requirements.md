@@ -78,6 +78,15 @@ the cycle's stage observations. The page supports the following actions.
 
 ### Material and cycle balances
 
+Every received lot needs an identified variety. With a catalog crop and no
+variety ID, the lot keeps the supplied variety text. The label "Variedad por
+definir" alone is not a variety. A cycle without a specified variety accepts
+any identified variety of its crop. Compare catalog IDs when both sides have
+them and otherwise compare trimmed names ignoring case. A lot may be shared
+within its farm or tied to one cycle. Incompatible receipts and draft plans
+return 400. Approval and new consumption recheck compatibility under lock
+and return 409 on conflict, preserving past execution receipts.
+
 Approving a plan reserves its target plant count from the selected lot. Simultaneous
 approvals share the lot's available balance. Each partial execution consumes the
 plants planted and the plants discarded in the field. Only planted plants count
@@ -108,6 +117,25 @@ population, first and last execution dates, and the count of living plants in
 the latest sample together with its sample size and inspection date. Before
 the first inspection these sample fields are `null`. Recording a partial
 execution or an establishment inspection leaves the cycle open.
+
+### Cycle closure and work in progress
+
+Only ADMIN, SUPERVISOR and AGRONOMIST may submit CLOSED. The effective closure
+can leave a balance outstanding. It releases reservations, cancels scheduled
+resowings and blocks unfinished planting tasks in one transaction. Blocked tasks
+without notes receive the closure as their reason. A task
+already in review with a recorded execution can still be completed. Tasks
+linked to an initial planting plan expose plantingClosed and plantingHasExecution.
+They require a recorded execution before review or completion. Unlinked tasks
+keep their existing workflow.
+
+Repeating the effective closure for the same cycle with the same author,
+date and notes returns 201 without another history entry. A conflicting
+change on or after that date returns 409. Older observations are retained
+as history only. After closure no new site assessments, linked receipts,
+linked material decisions, checks, tasks or field work are allowed.
+Requesting an existing task or replaying a confirmed field execution still
+works, as does verifying a resowing that was already executed.
 
 ### Resowing after a mortality check
 

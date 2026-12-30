@@ -35,5 +35,5 @@ export async function preparePlantingPlan(page: Page) {
   const plan = await create('planting/plans', { cycleId: cycle.id, materialLotId: lot.id, plannedAreaHa: 1,
     plantingSystem: 'Rectangular', rowSpacingM: 4, plantSpacingM: 2.5, targetDensityHa: 1000, targetPlants: 1000,
     windowFrom: today, windowTo: today, responsibleId: user.id, technicalBasis: 'Población del bloque de prueba' });
-  return { farmId, blockId: block.id, cycleId: cycle.id, planId: plan.id, create, headers: { [headerName]: token } };
+  return { farmId, fieldId: field.id, polygon, blockId: block.id, cycleId: cycle.id, planId: plan.id, create, headers: { [headerName]: token } };
 }

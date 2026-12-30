@@ -1,23 +1,20 @@
 package com.yourco.agro.monitoring;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.entity.Field;
 import com.yourco.agro.farm.entity.RowLine;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
 import com.yourco.agro.farm.repo.RowRepository;
-import com.yourco.agro.persistence.JpaSql;
 import jakarta.transaction.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -27,17 +24,17 @@ public class CropMonitoringRecordService {
   private final BlockRepository blocks;
   private final RowRepository rows;
   private final FarmAccess access;
-  private final JpaSql queries;
+  private final MonitoringCycleRepository cycles;
 
   public CropMonitoringRecordService(CropMonitoringRecordRepository records, FieldRepository fields,
                                      BlockRepository blocks, RowRepository rows, FarmAccess access,
-                                     JpaSql queries) {
+                                     MonitoringCycleRepository cycles) {
     this.records = records;
     this.fields = fields;
     this.blocks = blocks;
     this.rows = rows;
     this.access = access;
-    this.queries = queries;
+    this.cycles = cycles;
   }
 
   @Transactional
@@ -59,7 +56,7 @@ public class CropMonitoringRecordService {
     record.setField(location.field());
     record.setBlock(location.block());
     record.setRow(location.row());
-    record.setCropCycleId(cycle == null ? null : ((Number) cycle.get("id")).longValue());
+    record.setCropCycleId(cycle == null ? null : cycle.id());
     record.setRecordedAt(request.recordedAt);
     record.setCreatedByUserId(access.userId());
     copy(request, record, cycle, normalizedUnit, normalizedQuality);
@@ -89,7 +86,7 @@ public class CropMonitoringRecordService {
     record.setField(location.field());
     record.setBlock(location.block());
     record.setRow(location.row());
-    record.setCropCycleId(cycle == null ? null : ((Number) cycle.get("id")).longValue());
+    record.setCropCycleId(cycle == null ? null : cycle.id());
     record.setRecordedAt(request.recordedAt);
     copy(request, record, cycle, normalizedUnit, normalizedQuality);
     return records.save(record);
@@ -113,36 +110,27 @@ public class CropMonitoringRecordService {
     return new Location(field, block, row);
   }
 
-  private Map<String, Object> resolveCycle(Long cycleId, Location location) {
+  private MonitoringCycleRepository.CycleMatch resolveCycle(Long cycleId, Location location) {
     var matches = cycleId == null && location.block() != null
-      ? queries.rows("""
-        SELECT c.*, b.field_id AS cycle_field_id
-        FROM crop_cycle c JOIN block b ON b.id = c.block_id
-        WHERE c.block_id = ? AND c.status NOT IN ('CANCELED', 'CLOSED')
-        ORDER BY c.id DESC
-        """, location.block().getId())
-      : queries.rows("""
-      SELECT c.*, b.field_id AS cycle_field_id
-      FROM crop_cycle c JOIN block b ON b.id = c.block_id
-      WHERE c.id = ?
-      """, cycleId);
+      ? cycles.findOpenBlockCycles(location.block().getId())
+      : cycles.findCycle(cycleId);
     if (cycleId == null && matches.size() != 1) return null;
     if (matches.isEmpty()) throw notFound("Ciclo de cultivo no encontrado");
     var cycle = matches.get(0);
-    if (!Objects.equals(((Number) cycle.get("cycle_field_id")).longValue(), location.field().getId())) {
+    if (!Objects.equals(cycle.fieldId(), location.field().getId())) {
       throw bad("El ciclo no pertenece al campo indicado");
     }
-    if (location.block() != null && !Objects.equals(((Number) cycle.get("block_id")).longValue(), location.block().getId())) {
+    if (location.block() != null && !Objects.equals(cycle.blockId(), location.block().getId())) {
       throw bad("El ciclo no pertenece al bloque indicado");
     }
-    if (location.row() != null && cycle.get("row_id") != null &&
-        !Objects.equals(((Number) cycle.get("row_id")).longValue(), location.row().getId())) {
+    if (location.row() != null && cycle.rowId() != null &&
+        !Objects.equals(cycle.rowId(), location.row().getId())) {
       throw bad("El ciclo no pertenece a la fila indicada");
     }
     return cycle;
   }
 
-  private String validateHarvest(CropMonitoringRecordDtos.CreateRequest request, Map<String, Object> cycle) {
+  private String validateHarvest(CropMonitoringRecordDtos.CreateRequest request, MonitoringCycleRepository.CycleMatch cycle) {
     if (request.harvestedQuantity == null || request.harvestedQuantity < 0) throw bad("La cantidad cosechada es obligatoria y no puede ser negativa");
     if (request.harvestedAreaHa != null && request.harvestedAreaHa <= 0) throw bad("El área cosechada debe ser mayor que cero");
     if (request.estimatedYield != null && request.estimatedYield < 0) throw bad("El rendimiento estimado no puede ser negativo");
@@ -151,7 +139,7 @@ public class CropMonitoringRecordService {
         (request.rejectedReason == null || request.rejectedReason.isBlank())) {
       throw bad("Indica el motivo de la cantidad rechazada");
     }
-    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(FarmBusinessDate.today())) {
       throw bad("La fecha de cosecha no puede estar en el futuro");
     }
     if (request.yieldUnit == null || request.yieldUnit.isBlank()) throw bad("La unidad de rendimiento es obligatoria");
@@ -161,14 +149,14 @@ public class CropMonitoringRecordService {
   }
 
   private void copy(CropMonitoringRecordDtos.CreateRequest request, CropMonitoringRecord record,
-                    Map<String, Object> cycle, String normalizedUnit, String normalizedQuality) {
-    record.setCrop(request.crop != null ? request.crop : cycle == null ? null : (String) cycle.get("crop"));
-    record.setVariety(request.variety != null ? request.variety : cycle == null ? null : (String) cycle.get("variety"));
+                    MonitoringCycleRepository.CycleMatch cycle, String normalizedUnit, String normalizedQuality) {
+    record.setCrop(request.crop != null ? request.crop : cycle == null ? null : cycle.crop());
+    record.setVariety(request.variety != null ? request.variety : cycle == null ? null : cycle.variety());
     record.setPlantingDate(request.plantingDate);
-    record.setGrowthStage(request.growthStage); record.setExpectedHarvestDate(request.expectedHarvestDate == null && cycle != null && cycle.get("expected_harvest_on") != null
-      ? JpaSql.convert(cycle.get("expected_harvest_on"), LocalDate.class) : request.expectedHarvestDate);
+    record.setGrowthStage(request.growthStage); record.setExpectedHarvestDate(request.expectedHarvestDate == null && cycle != null && cycle.expectedHarvestOn() != null
+      ? cycle.expectedHarvestOn() : request.expectedHarvestDate);
     record.setActualHarvestDate(request.actualHarvestDate == null && request.recordType == MonitoringRecordType.HARVEST
-      ? request.recordedAt.atZone(ZoneOffset.UTC).toLocalDate() : request.actualHarvestDate);
+      ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate);
     record.setSampleType(request.sampleType);
     record.setPh(request.ph); record.setNitrogen(request.nitrogen); record.setPhosphorus(request.phosphorus);
     record.setPotassium(request.potassium); record.setNutrientDeficiencies(request.nutrientDeficiencies);

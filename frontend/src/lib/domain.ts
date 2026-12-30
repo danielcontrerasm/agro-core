@@ -32,11 +32,18 @@ export function farmMetrics(data: FarmData) {
   };
 }
 
+function shouldCarryOver(task: Task) {
+  if (task.status === 'completed' || task.resowingStatus === 'CANCELED') return false;
+  if (task.status === 'review') {
+    return task.followupInspectionId != null || task.plantingHasExecution === true || task.resowingStatus === 'EXECUTED';
+  }
+  return !task.plantingClosed;
+}
+
 export function todayTasks(tasks: Task[], date: string, assignee?: string) {
   return tasks.filter(task => (!assignee || task.assignee === assignee) &&
     task.inspectionWorkActive !== false && !task.fertilizationCanceled &&
-    (task.date === date || (task.date < date && task.status !== 'completed'
-      && (task.status !== 'review' || task.followupInspectionId != null))))
+    (task.date === date || (task.date < date && shouldCarryOver(task))))
     .sort((first, second) => `${first.date}T${first.time}`.localeCompare(`${second.date}T${second.time}`));
 }
 
@@ -45,12 +52,21 @@ export function csvCell(value: unknown) {
   return `"${(/^[\s]*[=+@-]|^[\t\r]/.test(content) ? "'" : '') + content.replaceAll('"', '""')}"`;
 }
 
+export function plantingAllowsTransition(task: Task, status: Task['status']) {
+  if (task.plantingClosed) {
+    return task.status === 'review' && status === 'completed' && task.plantingHasExecution === true;
+  }
+  return task.plantingHasExecution !== false || (status !== 'review' && status !== 'completed');
+}
+
 export function transitionTask(task: Task, status: Task['status'], notes?: string): Task {
   const allowed: Record<Task['status'], Task['status'][]> = {
     pending: ['progress', 'blocked'], progress: ['review', 'blocked'], blocked: ['progress'],
     review: ['completed', 'progress'], completed: [],
   };
-  if (!allowed[task.status].includes(status)) throw new Error('Cambio de estado no permitido.');
+  if (!allowed[task.status].includes(status) || !plantingAllowsTransition(task, status)) {
+    throw new Error('Cambio de estado no permitido.');
+  }
   if (status === 'blocked' && !notes?.trim()) throw new Error('Describe el motivo del bloqueo.');
   return { ...task, status, notes: notes?.trim() || task.notes };
 }

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public interface CropMonitoringRecordRepository extends JpaRepository<CropMonitoringRecord, Long> {
@@ -22,6 +23,53 @@ public interface CropMonitoringRecordRepository extends JpaRepository<CropMonito
     where r.block.id = :blockId and r.recordType = com.yourco.agro.monitoring.MonitoringRecordType.HARVEST
     """)
   HarvestTotals harvestTotals(@Param("blockId") Long blockId);
+
+  interface DailyHarvest {
+    LocalDate getHarvestDate();
+    Double getQuantity();
+  }
+
+  @Query("""
+    select r.actualHarvestDate as harvestDate, sum(r.harvestedQuantity) as quantity
+    from CropMonitoringRecord r
+    left join r.field f
+    left join r.block b
+    left join b.field blockField
+    where coalesce(f.farm.id, blockField.farm.id) = :farmId
+      and r.recordType = com.yourco.agro.monitoring.MonitoringRecordType.HARVEST
+      and lower(trim(r.crop)) in :cropNames
+      and lower(trim(r.yieldUnit)) = :yieldUnit
+      and r.actualHarvestDate between :from and :through
+      and r.harvestedQuantity between 0.0 and java.lang.Double.MAX_VALUE
+    group by r.actualHarvestDate
+    order by r.actualHarvestDate
+    """)
+  List<DailyHarvest> findDailyHarvest(@Param("farmId") long farmId,
+                                     @Param("cropNames") List<String> cropNames,
+                                     @Param("yieldUnit") String yieldUnit,
+                                     @Param("from") LocalDate from,
+                                     @Param("through") LocalDate through);
+
+  interface HarvestSeriesRow {
+    Long getFarmId();
+    String getCrop();
+    String getYieldUnit();
+  }
+
+  @Query("""
+    select distinct coalesce(f.farm.id, blockField.farm.id) as farmId,
+           lower(trim(r.crop)) as crop, lower(trim(r.yieldUnit)) as yieldUnit
+    from CropMonitoringRecord r
+    left join r.field f
+    left join r.block b
+    left join b.field blockField
+    where r.recordType = com.yourco.agro.monitoring.MonitoringRecordType.HARVEST
+      and r.actualHarvestDate between :from and :through
+      and r.harvestedQuantity is not null
+      and r.crop is not null
+      and r.yieldUnit is not null
+    """)
+  List<HarvestSeriesRow> findHarvestSeries(@Param("from") LocalDate from, @Param("through") LocalDate through);
 
   @Query("""
     select r from CropMonitoringRecord r

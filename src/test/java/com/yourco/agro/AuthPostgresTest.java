@@ -52,6 +52,13 @@ class AuthPostgresTest {
       .andExpect(status().isForbidden());
     mvc.perform(delete("/api/v1/farms/" + farmId).session(workerSession).with(csrf()))
       .andExpect(status().isForbidden());
+
+    mvc.perform(put(members).session(ownerSession).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(java.util.Map.of("email", worker, "role", "WORKER"))))
+      .andExpect(status().isOk());
+    mvc.perform(get(members).session(workerSession)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/auth/me").session(workerSession))
+      .andExpect(status().isOk()).andExpect(jsonPath("memberships[0].role").value("WORKER"));
   }
 
   @Test

@@ -78,6 +78,10 @@ layouts, a sidebar, global view search, farm selection, and these screens:
 - Pest/disease inspections, periodic monitoring, incidence alerts, treatment
   authorization and verification, preventive assignments, and event history.
 - Structured crop-cycle harvest records alongside legacy harvest events.
+- [Harvest AI](docs/harvest-management.md#harvest-ai) projects weekly banana and plantain quantities from a farm's own records. The [offline comparison](ml/harvest/README.md) uses the public Colombian banana sample.
+- **Probar CatBoost** opens the [V1 and V2 comparison](ml/harvest/SIMULACION_V2.md) for both crops, with synthetic weather, soil, irrigation, nitrogen, bunch age and disease data. The [original simulation](ml/harvest/SIMULACION.md) remains available.
+- **Probar Sanidad AI**, under pest and disease monitoring, opens a [black Sigatoka visit-priority simulator](ml/sanidad/README.md) with synthetic farms only.
+- **Revisar foto de hoja**, in the same place, runs a [leaf photo prototype](ml/sanidad/foto/README.md) in the browser for Cordana and Sigatoka. It has not been tested on Colombian farms.
 - Event creation and detail, authenticated photo uploads, legacy media references,
   filtered CSV export, and authorized deletion.
 - Agronomic center, account details, farm information, and team role assignment.
@@ -288,16 +292,19 @@ harvest projection from `CropMonitoringRecordRepository` for harvested quantity,
 estimated yield, and growth stage. [Account repository](src/main/java/com/yourco/agro/auth/AppUserRepository.java) ·
 [Monitoring repository](src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordRepository.java)
 
-`JpaSql` uses JPA's `EntityManager` for native SQL. It binds parameters and maps
-report rows, handles generated IDs, and runs writes in Spring-managed JPA
-transactions. PostgreSQL queries use features such as `FOR UPDATE` for row locks,
-`ON CONFLICT` for membership upserts, and `RETURNING` for generated IDs. Farm
-creation stores the farm, creator membership, and initial catalog entries in one
-transaction. Flyway manages the database schema. [Native query adapter](src/main/java/com/yourco/agro/persistence/JpaSql.java)
+Every table has a JPA entity, and each module reads and writes through Spring Data
+JPA repositories with derived queries, JPQL/HQL and typed projections. The backend
+runs no native SQL or JDBC. Row locks use `@Lock(PESSIMISTIC_WRITE)`, membership
+and forecast upserts use HQL `on conflict`, versioned updates use `@Modifying`
+queries, and PostGIS checks call spatial functions from HQL through Hibernate
+Spatial. Farm creation stores the farm, creator membership, and initial catalog
+entries in one transaction. Flyway manages the database schema.
+[Membership repository](src/main/java/com/yourco/agro/auth/FarmMembershipRepository.java)
 
 The H2 API tests create isolated schemas through JPA and use a
 `JpaTransactionManager`. The QA runner executes the PostGIS tests and the Chrome
-walkthrough against a disposable database.
+walkthrough against a disposable database. Tests seed data with the test-only
+`JpaSql` helper.
 [JPA test configuration](src/test/java/com/yourco/agro/JpaTestConfig.java)
 
 ## Functional requirements
@@ -779,6 +786,7 @@ Override Spring settings with environment properties such as
 | Analytics map | `/api/v1/analytics/map` | GET | None |
 | Analytics dashboard | `/api/v1/analytics/dashboard` | GET | None |
 | Water-use analytics | `/api/v1/analytics/water-usage` | GET | None |
+| Harvest AI | `/api/v1/analytics/harvest-forecasts?farmId=1&crop=Banano&yieldUnit=kg` | GET | None |
 | Media | `/api/v1/media` | POST, GET (requires `eventId`) | None |
 | Disease map | `/api/v1/map/rows/disease` | GET | None |
 

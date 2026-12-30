@@ -20,11 +20,18 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Campos, bloques, surcos, plantas, siembra y centro agronómico | [Gestión del cultivo](crop-management-requirements.md) |
 | Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) |
 | Análisis, planes y aplicaciones de fertilizantes | [Fertilización](fertilization.md) |
-| Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) |
+| Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) y [simulador de Sanidad AI](pest-disease-management.md#probar-sanidad-ai) |
 | Medidas preventivas | [Prevención](preventive-management.md) |
-| Cosecha y producción | [Cosecha](harvest-management.md) |
+| Cosecha y producción | [Cosecha](harvest-management.md) y [Harvest AI](harvest-management.md#harvest-ai) |
 | Trabajadores, inventario y costos | [Administración de finca](operations-and-reporting.md#trabajadores-y-cuadrillas) |
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
+
+## Aprendizaje automático aplicado
+
+El [curso de Harvest AI y Sanidad AI](curso-ml/README.md) incluye una guía
+interactiva, fichas de repaso, talleres con soluciones y un laboratorio con
+datos ficticios. Distingue el pronóstico conectado, la simulación de cosecha
+y la propuesta de piloto para Sigatoka negra.
 
 ## Funciones pendientes por área
 
@@ -32,7 +39,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | --- | --- |
 | Plagas y enfermedades | Para la guía agronómica v2 quedan los protocolos versionados, las métricas por unidad de observación y las fichas de síntomas por órgano. |
 | Prevención | Programación recurrente, asignaciones a partir de riesgos, verificación de eficacia y alertas de vencimiento. |
-| Cosecha | Planificar ventanas y cuadrillas, estimar producción, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
+| Cosecha | Planificar ventanas y cuadrillas, validar las proyecciones con fincas nuevas, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |
 | Riego | Conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
 | Fertilización | Validar rangos por método y contexto, ampliar la trazabilidad de laboratorio y vincular aplicaciones aprobadas con movimientos de existencias y costos. |

@@ -3,13 +3,13 @@ package com.yourco.agro.telemetry;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FarmRepository;
-import com.yourco.agro.persistence.JpaSql;
 import jakarta.transaction.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,13 +21,13 @@ public class TelemetryService {
   private final FarmRepository farms;
   private final BlockRepository blocks;
   private final FarmAccess access;
-  private final JpaSql queries;
+  private final SensorAlertRepository alerts;
 
   public TelemetryService(SensorDeviceRepository devices, SensorReadingRepository readings,
                           AlertRuleRepository rules, FarmRepository farms, BlockRepository blocks,
-                          FarmAccess access, JpaSql queries) {
+                          FarmAccess access, SensorAlertRepository alerts) {
     this.devices = devices; this.readings = readings; this.rules = rules; this.farms = farms;
-    this.blocks = blocks; this.access = access; this.queries = queries;
+    this.blocks = blocks; this.access = access; this.alerts = alerts;
   }
 
   @Transactional
@@ -88,22 +88,19 @@ public class TelemetryService {
   public List<Map<String, Object>> alerts(Long farmId, String status) {
     if (farmId != null) access.require(farmId, false);
     var farmIds = farmId == null ? access.farmIds() : List.of(farmId);
-    String sql = """
-      SELECT id, rule_id, block_id, metric, value, severity, message, status, created_at
-      FROM sensor_alert WHERE farm_id = ?
-      """;
-    String order = " ORDER BY created_at DESC";
     if (status == null) {
-      return farmIds.stream().flatMap(id -> queries.rows(sql + order, id).stream()).toList();
+      return farmIds.stream().flatMap(id -> this.alerts.findByFarmIdOrderByCreatedAtDesc(id).stream())
+        .map(TelemetryService::toAlertRow).toList();
     }
-    return farmIds.stream().flatMap(id -> queries.rows(sql + " AND status = ?" + order, id, status).stream()).toList();
+    return farmIds.stream().flatMap(id -> this.alerts.findByFarmIdAndStatusOrderByCreatedAtDesc(id, status).stream())
+      .map(TelemetryService::toAlertRow).toList();
   }
 
   @Transactional
   public void acknowledge(Long alertId) {
-    Long farmId = queries.value("SELECT farm_id FROM sensor_alert WHERE id = ?", Long.class, alertId);
+    Long farmId = alerts.findFarmId(alertId).orElse(null);
     access.require(farmId, false);
-    queries.execute("UPDATE sensor_alert SET status = 'ACKNOWLEDGED' WHERE id = ?", alertId);
+    alerts.acknowledge(alertId);
   }
 
   private void evaluateAlerts(SensorDevice device, SensorReading reading) {
@@ -112,9 +109,32 @@ public class TelemetryService {
       Double value = metricValue(rule.getMetric(), reading);
       if (value == null || !matches(rule.getOperator(), value, rule.getThreshold())) continue;
       Long blockId = device.getBlock() == null ? null : device.getBlock().getId();
-      queries.execute("INSERT INTO sensor_alert(rule_id, reading_id, farm_id, block_id, metric, value, severity, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        rule.getId(), reading.getId(), device.getFarm().getId(), blockId, rule.getMetric().name(), value, rule.getSeverity(), rule.getMessage());
+      var alert = new SensorAlert();
+      alert.setRuleId(rule.getId());
+      alert.setReadingId(reading.getId());
+      alert.setFarmId(device.getFarm().getId());
+      alert.setBlockId(blockId);
+      alert.setMetric(rule.getMetric().name());
+      alert.setValue(value);
+      alert.setSeverity(rule.getSeverity());
+      alert.setMessage(rule.getMessage());
+      alerts.save(alert);
     }
+  }
+
+  // Keeps the snake_case keys that the alert endpoint already returns.
+  private static Map<String, Object> toAlertRow(SensorAlert alert) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("id", alert.getId());
+    row.put("rule_id", alert.getRuleId());
+    row.put("block_id", alert.getBlockId());
+    row.put("metric", alert.getMetric());
+    row.put("value", alert.getValue());
+    row.put("severity", alert.getSeverity());
+    row.put("message", alert.getMessage());
+    row.put("status", alert.getStatus());
+    row.put("created_at", alert.getCreatedAt());
+    return row;
   }
 
   private Double metricValue(TelemetryMetric metric, SensorReading reading) {

@@ -9,7 +9,6 @@ import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionService;
-import com.yourco.agro.inspections.InspectionReviewRepository;
 import com.yourco.agro.inspections.TreatmentFollowupController;
 import com.yourco.agro.inspections.TreatmentFollowupService;
 import com.yourco.agro.persistence.JpaSql;
@@ -44,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({InspectionController.class, TreatmentFollowupController.class})
-@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class, InspectionReviewRepository.class,
+@Import({SecurityConfig.class, FarmAccess.class, InspectionService.class,
   TreatmentFollowupService.class, InventoryService.class, FinanceService.class, TreatmentFollowupApiTest.DatabaseConfig.class})
 class TreatmentFollowupApiTest {
   @TestConfiguration
@@ -62,7 +61,8 @@ class TreatmentFollowupApiTest {
         "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
         "db/migration/V29__inspection_treatment_followups.sql", "db/migration/V30__inventory_application_costs.sql",
         "db/migration/V32__treatment_application_inventory.sql",
-        "db/migration/V36_1__inventory_product_names.sql", "db/migration/V36_3__treatment_inventory_product.sql");
+        "db/migration/V36_1__inventory_product_names.sql", "db/migration/V36_3__treatment_inventory_product.sql",
+        "inspection-visit-schema.sql");
     }
   }
 

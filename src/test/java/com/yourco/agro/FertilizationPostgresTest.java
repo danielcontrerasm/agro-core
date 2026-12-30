@@ -2,6 +2,8 @@ package com.yourco.agro;
 
 import com.yourco.agro.analytics.AnalyticsService;
 import com.yourco.agro.auth.AuthDtos;
+import com.yourco.agro.events.service.EventService;
+import org.springframework.web.server.ResponseStatusException;
 import com.yourco.agro.auth.UserService;
 import com.yourco.agro.fertilization.FertilizationCoverageService;
 import com.yourco.agro.fertilization.FertilizationService;
@@ -36,7 +38,7 @@ class FertilizationPostgresTest {
   @Autowired JpaSql queries;
   @Autowired UserService users;
   @Autowired PhotoService photos;
-  @Autowired AnalyticsService analytics;
+  @Autowired AnalyticsService analytics; @Autowired EventService events;
 
   @Test void persistsApprovedPlanApplicationsUsingTheFarmDateAndIncludesThemInTheDashboard() {
     var user=users.register(new AuthDtos.RegisterRequest("Fertilization test","fert-"+UUID.randomUUID()+"@test.local","Password123!"));
@@ -75,6 +77,10 @@ class FertilizationPostgresTest {
         application.get("inventoryMovementId"))).isEqualTo(appliedOn);
       assertThat((BigDecimal) analytics.dashboard(farm).get("fertilizer_quantity")).isEqualByComparingTo("23");
       assertThat(queries.value("SELECT event_type::text FROM field_event WHERE id=?",String.class,application.get("eventId"))).isEqualTo("FERTILIZER_APPLICATION");
+      long applicationEventId=((Number) application.get("eventId")).longValue();
+      assertThatThrownBy(() -> events.delete(applicationEventId)).isInstanceOfSatisfying(ResponseStatusException.class,
+        failure -> assertThat(failure.getStatusCode().value()).isEqualTo(409));
+      assertThat(queries.value("SELECT COUNT(*) FROM field_event WHERE id=?",Long.class,applicationEventId)).isEqualTo(1L);
       assertThat(queries.value("SELECT COUNT(*) FROM farm_task WHERE farm_id=?",Integer.class,farm)).isEqualTo(1);
       assertThat(service.latestSoil(block).get("id")).isEqualTo(sampleId);
       assertThat(service.list(farm).get("applications")).asList().hasSize(1);

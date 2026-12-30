@@ -58,6 +58,10 @@ test('a worker resows the selected row and the farm administrator verifies estab
     await worker.reload();
     await worker.getByRole('button', { name: /Resiembra.*SURCO-08/i }).click();
     await worker.getByRole('link', { name: 'Abrir resiembra del surco' }).click();
+    await worker.getByRole('button', { name: 'Más opciones del ciclo' }).click();
+    await worker.getByRole('button', { name: 'Actualizar etapa' }).click();
+    await expect(worker.getByLabel('Nueva etapa').locator('option[value="CLOSED"]')).toHaveCount(0);
+    await worker.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
     await worker.getByRole('button', { name: 'Registrar resiembra' }).click();
     const work = worker.getByRole('dialog');
     await work.getByLabel('Fecha de resiembra').fill(today);
@@ -66,7 +70,9 @@ test('a worker resows the selected row and the farm administrator verifies estab
     await expect(work).not.toBeVisible();
 
     await page.bringToFront();
+    await create('planting/cycles/' + cycleId + '/stages', { stage: 'CLOSED', observedOn: today });
     await page.reload();
+    await expect(page.locator('.planting-detail-title')).toContainText('Cerrado');
     await page.getByRole('tab', { name: 'Seguimiento' }).click();
     await page.getByRole('button', { name: 'Verificar prendimiento' }).click();
     await dialog.getByLabel('Fecha de verificación').fill(today);
@@ -86,6 +92,7 @@ test('a worker resows the selected row and the farm administrator verifies estab
     expect(resowing).toMatchObject({ status: 'VERIFIED', rowId: row.id, cycleId, materialLotId: lot.id, responsibleId: user.id,
       scheduledOn: today, plannedPlants: 10, replantedPlants: 8, establishedPlants: 6, executedOn: today, verifiedOn: today });
     expect(materialLots).toContainEqual(expect.objectContaining({ id: lot.id, quantityConsumed: 8, quantityReserved: 0, quantityAvailable: 22 }));
+    expect(cycles[0].status).toBe('CLOSED');
     expect(cycles[0].establishmentChecks[0]).toMatchObject({ id: resowing.checkId, deadPlants: 12 });
     const assigned = await worker.request.get('/api/v1/tasks?farmId=' + farmId);
     await expect(assigned).toBeOK();

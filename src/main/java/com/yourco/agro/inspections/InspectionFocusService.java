@@ -1,5 +1,7 @@
 package com.yourco.agro.inspections;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.FarmAccess;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,18 +20,21 @@ public class InspectionFocusService {
   private final InspectionService inspections;
   private final InspectionFocusRepository focuses;
   private final FarmAccess access;
+  private final ObjectMapper json;
 
-  InspectionFocusService(InspectionService inspections, InspectionFocusRepository focuses, FarmAccess access) {
+  InspectionFocusService(InspectionService inspections, InspectionFocusRepository focuses, FarmAccess access,
+                         ObjectMapper json) {
     this.inspections = inspections;
     this.focuses = focuses;
     this.access = access;
+    this.json = json;
   }
 
   @Transactional(readOnly = true)
   public FocusHistory getHistory(long inspectionId) {
     inspections.get(inspectionId);
     long focusId = focuses.findFocusId(inspectionId);
-    return new FocusHistory(focusId, focuses.findHistory(focusId));
+    return new FocusHistory(focusId, focuses.findHistory(focusId).stream().map(this::toRevision).toList());
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -42,14 +47,14 @@ public class InspectionFocusService {
   @Transactional(readOnly = true)
   public FocusRevision getRevision(long inspectionId, long revisionId) {
     inspections.get(inspectionId);
-    return focuses.findRevision(focuses.findFocusId(inspectionId), revisionId)
+    return focuses.findRevision(focuses.findFocusId(inspectionId), revisionId).map(this::toRevision)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Delimitación no encontrada"));
   }
 
   @Transactional(readOnly = true)
   public List<FocusRevision> listLatest(long farmId) {
     access.require(farmId, false);
-    return focuses.findLatestForFarm(farmId);
+    return focuses.findLatestForFarm(farmId).stream().map(this::toRevision).toList();
   }
 
   @Transactional
@@ -61,12 +66,12 @@ public class InspectionFocusService {
       focuses.lockFocus(focusId);
     }
     validateGeometry(request.geometry());
-    String geometryJson = focuses.writeGeometry(request.geometry());
+    String geometryJson = writeGeometry(request.geometry());
     long userId = access.userId();
     var previous = focuses.findPrevious(focusId, request, geometryJson);
     if (previous.isPresent()) {
       var submission = previous.get();
-      var saved = submission.revision();
+      var saved = toRevision(submission.revision());
       if (submission.sameGeometry() && saved.inspectionId() == inspectionId && saved.recordedByUserId() == userId
         && saved.version() - 1 == request.version() && saved.captureMethod().equals(request.captureMethod().strip())
         && sameAccuracy(saved.accuracyMeters(), request.accuracyMeters())) {
@@ -85,7 +90,26 @@ public class InspectionFocusService {
       case OUTSIDE_ROW -> throw invalid("El punto debe estar sobre el surco o el polígono debe intersectarlo");
       case ACCEPTED -> { }
     }
-    return focuses.append(focusId, inspectionId, userId, request, geometryJson);
+    return toRevision(focuses.append(focusId, inspectionId, userId, request));
+  }
+
+  private String writeGeometry(FocusGeometry geometry) {
+    try {
+      return json.writerFor(FocusGeometry.class).writeValueAsString(geometry);
+    } catch (JsonProcessingException error) {
+      throw new IllegalStateException("No se pudo serializar la geometría del foco", error);
+    }
+  }
+
+  private FocusRevision toRevision(InspectionFocusRepository.RevisionView revision) {
+    try {
+      var geometry = json.readValue(revision.geometryJson(), FocusGeometry.class);
+      return new FocusRevision(revision.id(), revision.focusId(), revision.inspectionId(), revision.blockId(),
+        revision.rowId(), revision.problemCode(), revision.version(), geometry, revision.captureMethod(),
+        revision.accuracyMeters(), revision.recordedAt(), revision.recordedByUserId(), revision.recordedByName());
+    } catch (JsonProcessingException error) {
+      throw new IllegalStateException("No se pudo leer la geometría del foco", error);
+    }
   }
 
   private boolean sameAccuracy(BigDecimal saved, BigDecimal requested) {

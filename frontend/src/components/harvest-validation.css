@@ -1,0 +1,11 @@
+.harvest-validation {
+  margin-top: 14px;
+  border-top: 1px solid #dfe9e2;
+  padding-top: 12px;
+}
+.harvest-validation summary { cursor: pointer; color: #244379; font-weight: 700; }
+.harvest-validation p { margin-top: 10px; }
+.harvest-validation label { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+.harvest-validation select { padding: 6px 10px; border: 1px solid #9eadbd; border-radius: 6px; }
+.harvest-validation table { font-variant-numeric: tabular-nums; }
+.harvest-validation td strong { color: #006344; }

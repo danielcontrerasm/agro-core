@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { UserRound, Users, Building2, Plus, Mail, ShieldCheck, RotateCcw, Save, ArrowUpRight, Check, Leaf, Eye, Sprout, CalendarDays, Bug, Pencil, Power } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { readCatalogDemo, readCatalogForFarm, saveCatalogDemo, type CropCatalog } from '../lib/catalog';
 import { roleLabels } from '../lib/domain';
 import { readDemoMembers, saveDemo } from '../lib/demo';
@@ -16,6 +16,7 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
   const { mode, profile, role, data, farmId, setDemoRole, resetDemo, notify, connect, search, refreshVisitWork } = useApp();
   const [tab, setTab] = useState<string>(initialTab);
   const [members, setMembers] = useState<Member[]>([]);
+  const [membersRevision, setMembersRevision] = useState(0);
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersError, setMembersError] = useState('');
   const [error, setError] = useState('');
@@ -41,10 +42,19 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
     let active = true;
     setMembersLoading(true);
     api.members(farmId).then(result => { if (active) setMembers(result); })
-      .catch(failure => { if (active) setMembersError(failure instanceof Error ? failure.message : 'No se pudo consultar el equipo de la finca.'); })
+      .catch(failure => {
+        if (!active) return;
+        setMembersError(failure instanceof ApiError && failure.status !== 0
+          ? failure.message : 'No se pudo consultar el equipo de la finca.');
+      })
       .finally(() => { if (active) setMembersLoading(false); });
     return () => { active = false; };
-  }, [tab, farmId, mode, teamVisible]);
+  }, [tab, farmId, mode, teamVisible, membersRevision]);
+
+  function refreshMembers() {
+    setMembersLoading(true);
+    setMembersRevision(previous => previous + 1);
+  }
 
   useEffect(() => {
     if (tab !== 'catalog') return;
@@ -169,11 +179,18 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
         setMembers(next);
       } else {
         await api.assign(farmId, email.trim(), memberRole);
-        setMembers(await api.members(farmId));
-        setMembersError('');
+        refreshMembers();
       }
       setAssign(false); notify(mode === 'demo' ? 'Miembro actualizado en la demostración.' : 'Permisos de la finca actualizados.');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo asignar.'); } finally { setBusy(false); }
+    } catch (failure) {
+      if (mode === 'demo' || (failure instanceof ApiError && failure.status >= 400 && failure.status < 500)) {
+        setError(failure instanceof Error ? failure.message : 'No se pudo asignar.');
+        return;
+      }
+      setAssign(false);
+      notify('No se pudo confirmar el cambio. Revisa el rol en el equipo antes de volver a asignarlo.', true);
+      refreshMembers();
+    } finally { setBusy(false); }
   }
 
   return <>
@@ -185,7 +202,11 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
     {tab === 'catalog' && <Panel title="Cultivos y variedades" action={role !== 'WORKER' && <button className="button small" disabled={catalogLoading} onClick={() => { setCatalogModal('crop'); setError(''); }}><Plus size={16} />Nuevo cultivo</button>}><Notice>{role === 'WORKER' ? 'Consulta las opciones aprobadas para registrar bloques y ciclos.' : 'Define una vez los cultivos y variedades de esta finca para reutilizarlos en bloques, ciclos y material vegetal.'}</Notice>{catalogLoading ? <p className="muted">Cargando catálogo…</p> : catalogError ? <p className="form-error" role="alert">{catalogError}</p> : <div className="stack-list">{catalog.length === 0 ? <p className="muted">Aún no hay cultivos registrados.</p> : catalog.map(crop => <div className="list-card" key={crop.id}><span className="icon-tile green"><Sprout size={20} /></span><span><strong>{crop.name}</strong><small>{crop.code} · {crop.varieties.length} {crop.varieties.length === 1 ? 'variedad' : 'variedades'}</small></span><span className="list-card-actions">{role !== 'WORKER' && <button className="button secondary small" onClick={() => { setCatalogModal({ cropId: crop.id }); setError(''); }}><Plus size={14} />Variedad</button>}</span><div className="catalog-varieties">{crop.varieties.map(variety => <Badge key={variety.id} tone="blue">{variety.name}</Badge>)}</div></div>)}</div>}<p className="page-note">Los códigos internos se guardan en minúsculas y deben ser únicos dentro de la finca.</p></Panel>}
     {tab === 'sanitary-catalog' && <Panel title="Plagas y enfermedades" action={role !== 'WORKER' && <button className="button small" disabled={sanitaryLoading} onClick={() => { setProblemModal('new'); setError(''); }}><Plus size={16} />Nuevo problema</button>}><Notice>{role === 'WORKER' ? 'Consulta las plagas y enfermedades activas para registrar inspecciones.' : 'Administra los problemas sanitarios disponibles para las inspecciones. Desactivar conserva el historial y evita nuevos registros.'}</Notice>{sanitaryLoading ? <p className="muted">Cargando catálogo…</p> : sanitaryError ? <p className="form-error" role="alert">{sanitaryError}</p> : <div className="stack-list">{sanitaryCatalog.length === 0 ? <p className="muted">Aún no hay problemas sanitarios registrados.</p> : sanitaryCatalog.map(problem => <div className="list-card" key={problem.code}><span className={`icon-tile ${problem.category === 'PEST' ? 'orange' : 'red'}`}><Bug size={20} /></span><span><strong>{problem.name}</strong><small>{problem.code} · {problem.category === 'PEST' ? 'Plaga' : 'Enfermedad'}</small></span><span className="list-card-actions"><Badge tone={problem.active ? 'green' : 'neutral'}>{problem.active ? 'Activo' : 'Inactivo'}</Badge>{role !== 'WORKER' && <><button className="button secondary small" disabled={busy} onClick={() => { setProblemModal(problem); setError(''); }}><Pencil size={14} />Editar</button><button className="button secondary small" disabled={busy} onClick={() => void toggleSanitaryProblem(problem)}><Power size={14} />{problem.active ? 'Desactivar' : 'Activar'}</button></>}</span></div>)}</div>}<p className="page-note">Los códigos no se cambian después de crear un problema porque identifican las inspecciones históricas.</p></Panel>}
     {tab === 'calendar' && <RegionalCalendar />}
-    {tab === 'team' && teamVisible && <Panel title="Las personas de tu finca" action={role === 'ADMIN' && <button className="button small" disabled={membersLoading} onClick={() => { setEmail(''); setMemberRole('WORKER'); setAssign(true); setError(''); }}><Plus size={16} />Asignar miembro</button>}>{membersLoading ? <p className="muted">Cargando equipo…</p> : membersError ? <p className="form-error" role="alert">{membersError}</p> : <div className="table-wrap"><table><thead><tr><th>Persona</th><th>Correo electrónico</th><th>Rol en esta finca</th><th>Acciones</th></tr></thead><tbody>{members.filter(member => `${member.name} ${member.email}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).map(member => <tr key={member.userId}><td><span className="table-title"><span className="avatar small-avatar">{member.name.split(' ').map(part => part[0]).slice(0, 2).join('')}</span>{member.name}</span></td><td>{member.email}</td><td><Badge tone={member.role === 'ADMIN' ? 'green' : member.role === 'SUPERVISOR' ? 'blue' : member.role === 'AGRONOMIST' ? 'purple' : 'neutral'}>{roleLabels[member.role]}</Badge></td><td>{role === 'ADMIN' && <button className="text-button" onClick={() => { setEmail(member.email); setMemberRole(member.role); setAssign(true); setError(''); }}>Cambiar rol</button>}</td></tr>)}</tbody></table></div>}<p className="page-note">{mode === 'demo' ? 'Equipo ilustrativo guardado localmente.' : 'La persona debe registrar su cuenta antes de recibir acceso.'} La eliminación de membresías aún no está implementada.</p></Panel>}
+    {tab === 'team' && teamVisible && <Panel title="Las personas de tu finca" action={role === 'ADMIN' && <button className="button small" disabled={membersLoading || !!membersError} onClick={() => { setEmail(''); setMemberRole('WORKER'); setAssign(true); setError(''); }}><Plus size={16} />Asignar miembro</button>}>
+      {membersLoading ? <p className="muted">Cargando equipo…</p> : membersError ? <>
+        <p className="form-error" role="alert">{membersError}</p>
+        <button className="button secondary small" onClick={refreshMembers}>Reintentar consulta del equipo</button>
+      </> : <div className="table-wrap"><table><thead><tr><th>Persona</th><th>Correo electrónico</th><th>Rol en esta finca</th><th>Acciones</th></tr></thead><tbody>{members.filter(member => `${member.name} ${member.email}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).map(member => <tr key={member.userId}><td><span className="table-title"><span className="avatar small-avatar">{member.name.split(' ').map(part => part[0]).slice(0, 2).join('')}</span>{member.name}</span></td><td>{member.email}</td><td><Badge tone={member.role === 'ADMIN' ? 'green' : member.role === 'SUPERVISOR' ? 'blue' : member.role === 'AGRONOMIST' ? 'purple' : 'neutral'}>{roleLabels[member.role]}</Badge></td><td>{role === 'ADMIN' && <button className="text-button" onClick={() => { setEmail(member.email); setMemberRole(member.role); setAssign(true); setError(''); }}>Cambiar rol</button>}</td></tr>)}</tbody></table></div>}<p className="page-note">{mode === 'demo' ? 'Equipo ilustrativo guardado localmente.' : 'La persona debe registrar su cuenta antes de recibir acceso.'} La eliminación de membresías aún no está implementada.</p></Panel>}
     {mode === 'demo' && <div className="reset-demo"><div><strong>¿Empezamos de nuevo?</strong><p>Restablece los campos, eventos y tareas de ejemplo.</p></div><button className="button secondary small" onClick={() => setReset(true)}><RotateCcw size={15} />Restablecer demostración</button></div>}
     {newFarm && <ResourceForm resource="farms" onClose={() => setNewFarm(false)} />}
     {catalogModal && <Modal title={catalogModal === 'crop' ? 'Nuevo cultivo' : 'Nueva variedad'} onClose={() => !busy && setCatalogModal(null)}><form className="form-stack" onSubmit={submitCatalog}><Notice>{catalogModal === 'crop' ? 'El cultivo quedará disponible para toda la finca.' : `La variedad se agregará a ${catalog.find(crop => crop.id === catalogModal.cropId)?.name ?? 'el cultivo seleccionado'}.`}</Notice><label>Código interno<input name="code" required maxLength={100} placeholder={catalogModal === 'crop' ? 'Ej. cacao' : 'Ej. CCN-51'} /></label><label>Nombre visible<input name="name" required maxLength={150} placeholder={catalogModal === 'crop' ? 'Ej. Cacao' : 'Ej. CCN-51'}/></label>{error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setCatalogModal(null)}>Cancelar</button><button className="button" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button></div></form></Modal>}

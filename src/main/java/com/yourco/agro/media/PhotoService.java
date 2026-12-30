@@ -1,7 +1,6 @@
 package com.yourco.agro.media;
 
 import com.yourco.agro.auth.FarmAccess;
-import com.yourco.agro.persistence.JpaSql;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,15 +13,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
-import java.util.function.Function;
 import java.util.UUID;
 
 @Service
 public class PhotoService {
   public static final int MAX_BYTES = 10 * 1024 * 1024;
   private static final long MAX_PIXELS = 24_000_000;
-  private static final String COLUMNS = "id, event_id, inspection_id, treatment_id, analysis_id, original_name, content_type, size_bytes, created_by_user_id, created_at";
-  private final JpaSql queries;
+  private final PhotoAssetRepository photos;
   private final FarmAccess access;
 
   public record Target(Long eventId, Long inspectionId, Long treatmentId, Long analysisId) {}
@@ -31,12 +28,8 @@ public class PhotoService {
   public record Content(Photo photo, byte[] bytes) {}
   private record SampleScope(long farmId, long authorId) {}
   private record Image(byte[] bytes, String contentType) {}
-  private static final Function<JpaSql.Row, Photo> MAPPER = result -> new Photo(result.text("id"),
-    result.value("event_id", Long.class), result.value("inspection_id", Long.class), result.value("treatment_id", Long.class),
-    result.value("analysis_id", Long.class), result.text("original_name"), result.text("content_type"), result.intValue("size_bytes"),
-    result.longValue("created_by_user_id"), result.instant("created_at"));
 
-  public PhotoService(JpaSql queries, FarmAccess access) { this.queries = queries; this.access = access; }
+  public PhotoService(PhotoAssetRepository photos, FarmAccess access) { this.photos = photos; this.access = access; }
 
   private void authorize(Target target, boolean write) {
     Long eventId = target.eventId();
@@ -49,32 +42,24 @@ public class PhotoService {
     }
     if (eventId != null) {
       access.require(access.eventFarm(eventId), false);
-      if (write) queries.value("SELECT id FROM field_event WHERE id = ? FOR UPDATE", Long.class, eventId);
+      if (write) photos.lockEvent(eventId);
     } else if (analysisId != null) {
       authorizeSample(analysisId, write);
     } else {
-      Long farmId = queries.values("""
-        SELECT f.farm_id FROM phytosanitary_inspection i JOIN block b ON b.id = i.block_id
-        JOIN field f ON f.id = b.field_id WHERE i.id = ?
-        """, Long.class, inspectionId).stream().findFirst()
+      Long farmId = photos.findInspectionFarmId(inspectionId).stream().findFirst()
         .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Inspección no encontrada"));
       access.require(farmId, false);
       if (write) {
-        var canceled = queries.value("SELECT canceled_at FROM phytosanitary_inspection WHERE id = ? FOR UPDATE",
-          Instant.class, inspectionId);
+        var canceled = photos.lockInspectionCanceledAt(inspectionId).orElse(null);
         if (canceled != null) throw error(HttpStatus.CONFLICT, "La inspección está anulada");
       }
-      if (treatmentId != null && queries.value("SELECT COUNT(*) FROM inspection_treatment WHERE id = ? AND inspection_id = ?",
-        Integer.class, treatmentId, inspectionId) == 0) throw error(HttpStatus.BAD_REQUEST, "El tratamiento no pertenece a esta inspección");
+      if (treatmentId != null && photos.countInspectionTreatments(treatmentId, inspectionId) == 0) throw error(HttpStatus.BAD_REQUEST, "El tratamiento no pertenece a esta inspección");
     }
   }
 
   private void authorizeSample(long analysisId, boolean write) {
-    var scope = queries.select("""
-      SELECT f.farm_id, s.created_by FROM soil_analysis s JOIN block b ON b.id = s.block_id
-      JOIN field f ON f.id = b.field_id WHERE s.id = ?
-      """, row -> new SampleScope(row.longValue("farm_id"), row.longValue("created_by")), analysisId)
-      .stream().findFirst().orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Muestra no encontrada"));
+    var scope = photos.findSampleScope(analysisId).stream()
+      .map(row -> new SampleScope(row.farmId(), row.authorId())).findFirst().orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Muestra no encontrada"));
     access.require(scope.farmId(), false);
     if (write && scope.authorId() != access.userId()) access.requireAgronomic(scope.farmId());
   }
@@ -88,11 +73,20 @@ public class PhotoService {
     if (original.isBlank()) original = "foto";
     if (original.length() > 250) original = original.substring(original.length() - 250);
     String id = UUID.randomUUID().toString();
-    queries.execute("""
-      INSERT INTO photo_asset(id, event_id, inspection_id, treatment_id, analysis_id, original_name, content_type,
-        size_bytes, image_data, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, id, target.eventId(), target.inspectionId(), target.treatmentId(), target.analysisId(),
-      original, image.contentType(), image.bytes().length, image.bytes(), access.userId());
+    var photo = new PhotoAsset();
+    photo.setId(id);
+    photo.setEventId(target.eventId());
+    photo.setInspectionId(target.inspectionId());
+    photo.setTreatmentId(target.treatmentId());
+    photo.setAnalysisId(target.analysisId());
+    photo.setOriginalName(original);
+    photo.setContentType(image.contentType());
+    photo.setSizeBytes(image.bytes().length);
+    photo.setImageData(image.bytes());
+    photo.setCreatedByUserId(access.userId());
+    // Leaves created_at to the database default, as the photo timestamp always came from the database clock.
+    photo.setCreatedAt(null);
+    photos.saveAndFlush(photo);
     return get(id);
   }
 
@@ -101,14 +95,14 @@ public class PhotoService {
     Long eventId = target.eventId();
     Long inspectionId = target.inspectionId();
     Long treatmentId = target.treatmentId();
-    if (eventId != null) return queries.select("SELECT " + COLUMNS + " FROM photo_asset WHERE event_id = ? ORDER BY created_at, id", MAPPER, eventId);
-    if (target.analysisId() != null) return queries.select("SELECT " + COLUMNS + " FROM photo_asset WHERE analysis_id = ? ORDER BY created_at, id", MAPPER, target.analysisId());
-    if (treatmentId != null) return queries.select("SELECT " + COLUMNS + " FROM photo_asset WHERE inspection_id = ? AND treatment_id = ? ORDER BY created_at, id", MAPPER, inspectionId, treatmentId);
-    return queries.select("SELECT " + COLUMNS + " FROM photo_asset WHERE inspection_id = ? ORDER BY created_at, id", MAPPER, inspectionId);
+    if (eventId != null) return toPhotos(photos.findEventPhotos(eventId));
+    if (target.analysisId() != null) return toPhotos(photos.findAnalysisPhotos(target.analysisId()));
+    if (treatmentId != null) return toPhotos(photos.findTreatmentPhotos(inspectionId, treatmentId));
+    return toPhotos(photos.findInspectionPhotos(inspectionId));
   }
 
   public Photo get(String id) {
-    var photo = queries.select("SELECT " + COLUMNS + " FROM photo_asset WHERE id = ?", MAPPER, id).stream().findFirst()
+    var photo = toPhotos(photos.findPhoto(id)).stream().findFirst()
       .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Foto no encontrada"));
     authorize(new Target(photo.eventId(), photo.inspectionId(), photo.treatmentId(), photo.analysisId()), false);
     return photo;
@@ -117,7 +111,13 @@ public class PhotoService {
   @Transactional(readOnly = true)
   public Content content(String id) {
     var photo = get(id);
-    return new Content(photo, queries.value("SELECT image_data FROM photo_asset WHERE id = ?", byte[].class, id));
+    return new Content(photo, photos.findImageData(id).orElse(null));
+  }
+
+  private static List<Photo> toPhotos(List<PhotoAssetRepository.PhotoView> rows) {
+    return rows.stream().map(row -> new Photo(row.id(), row.eventId(), row.inspectionId(), row.treatmentId(),
+      row.analysisId(), row.originalName(), row.contentType(), row.sizeBytes(), row.createdByUserId(), row.createdAt()))
+      .toList();
   }
 
   private Image decode(MultipartFile file) {

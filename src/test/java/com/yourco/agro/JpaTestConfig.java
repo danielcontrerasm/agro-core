@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
@@ -22,6 +23,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @TestConfiguration(proxyBeanMethods = false)
 @EnableTransactionManagement
 @Import(JpaSql.class)
+// Every module repository is available, as in the application context.
+@EnableJpaRepositories(basePackageClasses = AgroApplication.class)
 class JpaTestConfig {
   static LocalContainerEntityManagerFactoryBean database(String... scripts) throws IOException {
     StringBuilder schema = new StringBuilder();

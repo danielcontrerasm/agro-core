@@ -13,6 +13,7 @@ import Inspections from './Inspections';
 import PhotoGallery from '../components/PhotoGallery';
 import LegacyObservationEditor from '../components/LegacyObservationEditor';
 import FarmMap from '../components/FarmMap';
+import HarvestForecastPanel from '../components/HarvestForecastPanel';
 import Fertilization from './Fertilization';
 import Irrigation from './Irrigation';
 import PreventiveMeasures from './PreventiveMeasures';
@@ -234,6 +235,7 @@ function HarvestWorkspace() {
       <Panel><div><small>Cosechado</small><strong>{number(total(record => Number(record.harvestedQuantity ?? 0)))}</strong><em>{summaryUnit ? unitLabel : 'Sin registros'}</em></div></Panel>
       <Panel><div><small>Rechazado</small><strong>{number(total(record => Number(record.rejectedQuantity ?? 0)))}</strong><em>{summaryUnit ? unitLabel : 'Sin registros'}</em></div></Panel>
     </div>}
+    {!recordsError && <HarvestForecastPanel records={records} />}
     <div className="record-overview-grid">
       <Panel title="Mapa de producción de la finca" className="record-overview-map" action={blockFilter ? <button className="text-button" onClick={() => setBlockFilter(0)}>Todos los bloques</button> : null}>
         <FarmMap farm={data.farms[0]} fields={data.fields} blocks={data.blocks} demo={mode === 'demo'} selected={blockFilter} onSelect={id => setBlockFilter(current => current === id ? 0 : id)}

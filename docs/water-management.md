@@ -234,12 +234,12 @@ are consumed by irrigation sectors when associated.
 
 ## Persistence and implementation evidence
 
-The water workflows run native SQL through JPA's `EntityManager` in `JpaSql`.
+The water workflows use JPA entities and Spring Data repositories with HQL queries.
 Irrigation uses PostgreSQL row locks for concurrent changes and retains version
 checks on management records. Transactions keep recurring schedules, generated
 plans and tasks, execution totals, and linked field events consistent. The
-water-use report reads the same stored plans and executions through native JPA
-queries. [JPA persistence](../README.md#jpa-persistence)
+water-use report reads the same stored plans and executions through HQL
+aggregate queries. [JPA persistence](../README.md#jpa-persistence)
 
 - `src/main/java/com/yourco/agro/irrigation/IrrigationController.java`
 - `src/main/java/com/yourco/agro/irrigation/IrrigationService.java`

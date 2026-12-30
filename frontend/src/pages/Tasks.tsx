@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Clock3, CheckCircle2, Play, ArrowRight, MapPin, UserRound, CalendarDays, AlertTriangle, ClipboardCheck, LayoutGrid, List, Leaf, Droplets, Sprout, Wheat, Bug } from 'lucide-react';
 import { useApp } from '../context';
-import { todayTasks, statusLabels, activityLabels, localDate } from '../lib/domain';
+import { todayTasks, statusLabels, activityLabels, localDate, plantingAllowsTransition } from '../lib/domain';
 import type { Task } from '../lib/types';
 import { Badge, Donut, Empty, Modal, Panel } from '../components/ui';
 import { TaskForm } from '../components/Forms';
@@ -96,12 +96,18 @@ export default function Tasks() {
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="task-detail-actions">
         {selected.resowingCheckId && <a className="button" href={`#planting?cycle=${selected.resowingCycleId}&check=${selected.resowingCheckId}`}>Abrir resiembra del surco<ArrowRight size={16} /></a>}
-        {['pending', 'blocked'].includes(selected.status) && selected.resowingStatus !== 'CANCELED' && <button className="button" disabled={busy} onClick={() => update('progress')}><Play size={16} />{selected.status === 'blocked' ? 'Retomar tarea' : 'Iniciar tarea'}</button>}
-        {selected.status === 'progress' && !selected.resowingCheckId && (selected.inspectionId == null
+        {selected.plantingClosed && <p>El ciclo de siembra está cerrado.</p>}
+        {!selected.plantingClosed && selected.plantingHasExecution === false && selected.status === 'progress' &&
+          <p>Registra una jornada en Siembra y ciclos para enviar la tarea a revisión.</p>}
+        {['pending', 'blocked'].includes(selected.status) && selected.resowingStatus !== 'CANCELED' && plantingAllowsTransition(selected, 'progress') && <button className="button" disabled={busy} onClick={() => update('progress')}><Play size={16} />{selected.status === 'blocked' ? 'Retomar tarea' : 'Iniciar tarea'}</button>}
+        {selected.status === 'progress' && !selected.resowingCheckId && plantingAllowsTransition(selected, 'review') && (selected.inspectionId == null
           ? <button className="button" disabled={busy} onClick={() => update('review')}><CheckCircle2 size={17} />Enviar a revisión</button>
           : <p>Registra el seguimiento desde la visita para pasar la tarea a revisión.</p>)}
-        {['pending', 'progress'].includes(selected.status) && <button className="button secondary" disabled={busy} onClick={() => update('blocked')}><AlertTriangle size={16} />Reportar bloqueo</button>}
-        {selected.status === 'review' && role !== 'WORKER' && !selected.resowingCheckId && <><button className="button" disabled={busy} onClick={() => update('completed')}><CheckCircle2 size={17} />Aprobar trabajo</button>{selected.inspectionId == null && <button className="button secondary" disabled={busy} onClick={() => update('progress')}>Devolver a ejecución</button>}</>}
+        {['pending', 'progress'].includes(selected.status) && plantingAllowsTransition(selected, 'blocked') && <button className="button secondary" disabled={busy} onClick={() => update('blocked')}><AlertTriangle size={16} />Reportar bloqueo</button>}
+        {selected.status === 'review' && role !== 'WORKER' && !selected.resowingCheckId && <>
+          {plantingAllowsTransition(selected, 'completed') && <button className="button" disabled={busy} onClick={() => update('completed')}><CheckCircle2 size={17} />Aprobar trabajo</button>}
+          {selected.inspectionId == null && plantingAllowsTransition(selected, 'progress') && <button className="button secondary" disabled={busy} onClick={() => update('progress')}>Devolver a ejecución</button>}
+        </>}
         {selected.status === 'completed' && <p className="form-success"><CheckCircle2 size={17} />Trabajo completado y revisado.</p>}
       </div>
       <small className="muted">{demo ? 'Este flujo es una demostración local. No genera eventos reales ni sincroniza evidencias.' : 'Los estados y las notas se guardan en la finca. Completar una tarea no crea un registro de actividad agrícola.'}</small>

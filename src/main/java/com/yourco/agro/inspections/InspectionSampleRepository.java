@@ -1,104 +1,146 @@
 package com.yourco.agro.inspections;
 
-import com.yourco.agro.persistence.JpaSql;
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
 
 import static com.yourco.agro.inspections.InspectionSampleDtos.*;
 
-@Repository
-class InspectionSampleRepository {
-  private static final String SAMPLE_CHAIN = """
-    SELECT s.*, recorder.name AS recorded_by_name, e.id AS event_id, e.version AS event_version, e.type,
-      e.occurred_at, e.sender, e.recipient, e.notes, e.recorded_at AS event_recorded_at,
-      e.recorded_by_user_id AS event_user_id, event_author.name AS event_author, e.inspection_id AS event_inspection_id
-    FROM inspection_focus_sample s
-    JOIN app_user recorder ON recorder.id = s.recorded_by_user_id
-    LEFT JOIN inspection_sample_custody_event e ON e.sample_id = s.id
-    LEFT JOIN app_user event_author ON event_author.id = e.recorded_by_user_id
+interface InspectionSampleRepository extends Repository<InspectionFocusSample, Long> {
+  String SAMPLE_CHAIN = """
+    select new com.yourco.agro.inspections.InspectionSampleRepository$SampleRow(
+      s.id, s.focusId, s.inspectionId, s.reference, s.matrix, s.origin, s.collectedAt, s.collectedBy,
+      s.recordedByUserId, recorder.name, s.recordedAt, s.status, s.version, s.currentHolder,
+      e.id, e.version, e.type, e.occurredAt, e.sender, e.recipient, e.notes, e.recordedAt, e.recordedByUserId,
+      eventAuthor.name, e.inspectionId)
+    from InspectionFocusSample s
+    join AppUser recorder on recorder.id = s.recordedByUserId
+    left join InspectionSampleCustodyEvent e on e.sampleId = s.id
+    left join AppUser eventAuthor on eventAuthor.id = e.recordedByUserId
     """;
 
-  private final JpaSql queries;
+  @Query(SAMPLE_CHAIN + " where s.focusId = :focusId order by s.collectedAt desc, s.id desc, e.version")
+  List<SampleRow> findFocusRows(@Param("focusId") Long focusId);
 
-  InspectionSampleRepository(JpaSql queries) {
-    this.queries = queries;
+  @Query(SAMPLE_CHAIN + " where s.focusId = :focusId and s.id = :sampleId order by e.version")
+  List<SampleRow> findSampleRows(@Param("focusId") Long focusId, @Param("sampleId") Long sampleId);
+
+  @Query("select s.id from InspectionFocusSample s where s.focusId = :focusId and s.requestId = :requestId")
+  Optional<Long> findRequestSampleId(@Param("focusId") Long focusId, @Param("requestId") UUID requestId);
+
+  boolean existsByFocusIdAndReference(Long focusId, String reference);
+
+  // Inserted without recorded_at so the column default keeps the database clock.
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into InspectionFocusSample (focusId, inspectionId, requestId, reference, matrix, origin, collectedAt,
+      collectedBy, currentHolder, recordedByUserId)
+    values (:focusId, :inspectionId, :requestId, :reference, :matrix, :origin, :collectedAt, :collectedBy,
+      :currentHolder, :userId)
+    """)
+  int insertSample(@Param("focusId") Long focusId, @Param("inspectionId") Long inspectionId,
+                   @Param("requestId") UUID requestId, @Param("reference") String reference,
+                   @Param("matrix") String matrix, @Param("origin") String origin,
+                   @Param("collectedAt") Instant collectedAt, @Param("collectedBy") String collectedBy,
+                   @Param("currentHolder") String currentHolder, @Param("userId") Long userId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select s.id from InspectionFocusSample s where s.focusId = :focusId and s.id = :sampleId")
+  Optional<Long> findLockedSampleId(@Param("focusId") Long focusId, @Param("sampleId") Long sampleId);
+
+  @Query("""
+    select e.version from InspectionSampleCustodyEvent e where e.sampleId = :sampleId and e.requestId = :requestId
+    """)
+  Optional<Long> findEventVersionByRequest(@Param("sampleId") Long sampleId, @Param("requestId") UUID requestId);
+
+  // Inserted without recorded_at so the column default keeps the database clock.
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    insert into InspectionSampleCustodyEvent (sampleId, inspectionId, requestId, version, type, occurredAt, sender,
+      recipient, notes, recordedByUserId)
+    values (:sampleId, :inspectionId, :requestId, :version, :type, :occurredAt, :sender, :recipient, :notes, :userId)
+    """)
+  int insertEvent(@Param("sampleId") Long sampleId, @Param("inspectionId") Long inspectionId,
+                  @Param("requestId") UUID requestId, @Param("version") Long version, @Param("type") String type,
+                  @Param("occurredAt") Instant occurredAt, @Param("sender") String sender,
+                  @Param("recipient") String recipient, @Param("notes") String notes, @Param("userId") Long userId);
+
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update InspectionFocusSample s set s.status = :status, s.version = :version, s.currentHolder = :holder
+    where s.id = :sampleId
+    """)
+  int updateCustody(@Param("sampleId") Long sampleId, @Param("status") String status, @Param("version") Long version,
+                    @Param("holder") String holder);
+
+  default List<Sample> listSamples(long focusId) {
+    var bySample = findFocusRows(focusId).stream()
+      .collect(Collectors.groupingBy(SampleRow::id, LinkedHashMap::new, Collectors.toList()));
+    return bySample.values().stream().map(InspectionSampleRepository::readSample).toList();
   }
 
-  List<Sample> listSamples(long focusId) {
-    var rows = queries.select(SAMPLE_CHAIN + " WHERE s.focus_id = ? ORDER BY s.collected_at DESC, s.id DESC, e.version",
-      row -> row, focusId);
-    Map<Long, List<JpaSql.Row>> bySample = rows.stream()
-      .collect(Collectors.groupingBy(row -> row.longValue("id"), LinkedHashMap::new, Collectors.toList()));
-    return bySample.values().stream().map(this::readSample).toList();
-  }
-
-  Optional<Sample> findSample(long focusId, long sampleId) {
-    var rows = queries.select(SAMPLE_CHAIN + " WHERE s.focus_id = ? AND s.id = ? ORDER BY e.version",
-      row -> row, focusId, sampleId);
+  default Optional<Sample> findSample(long focusId, long sampleId) {
+    var rows = findSampleRows(focusId, sampleId);
     return rows.isEmpty() ? Optional.empty() : Optional.of(readSample(rows));
   }
 
-  Long findCollectedSampleId(long focusId, UUID requestId) {
-    return queries.values("SELECT id FROM inspection_focus_sample WHERE focus_id = ? AND request_id = ?",
-      Long.class, focusId, requestId).stream().findFirst().orElse(null);
+  default Long findCollectedSampleId(long focusId, UUID requestId) {
+    return findRequestSampleId(focusId, requestId).orElse(null);
   }
 
-  boolean hasReference(long focusId, String reference) {
-    return queries.value("SELECT count(*) FROM inspection_focus_sample WHERE focus_id = ? AND reference = ?",
-      Long.class, focusId, reference) > 0;
+  default boolean hasReference(long focusId, String reference) {
+    return existsByFocusIdAndReference(focusId, reference);
   }
 
-  long createSample(long focusId, long inspectionId, long authorId, CollectSample request) {
-    return queries.insert("""
-      INSERT INTO inspection_focus_sample(focus_id, inspection_id, request_id, reference, matrix, origin,
-        collected_at, collected_by, current_holder, recorded_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, focusId, inspectionId, request.requestId(), request.reference().strip(), request.matrix().strip(),
-      request.origin().strip(), request.collectedAt(), request.collectedBy().strip(), request.collectedBy().strip(), authorId);
+  default long createSample(long focusId, long inspectionId, long authorId, CollectSample request) {
+    insertSample(focusId, inspectionId, request.requestId(), request.reference().strip(), request.matrix().strip(),
+      request.origin().strip(), request.collectedAt(), request.collectedBy().strip(), request.collectedBy().strip(),
+      authorId);
+    return findRequestSampleId(focusId, request.requestId()).orElseThrow();
   }
 
-  boolean lockSample(long focusId, long sampleId) {
-    return !queries.values("SELECT id FROM inspection_focus_sample WHERE focus_id = ? AND id = ? FOR UPDATE",
-      Long.class, focusId, sampleId).isEmpty();
+  default boolean lockSample(long focusId, long sampleId) {
+    return findLockedSampleId(focusId, sampleId).isPresent();
   }
 
-  Long findEventVersion(long sampleId, UUID requestId) {
-    return queries.values("SELECT version FROM inspection_sample_custody_event WHERE sample_id = ? AND request_id = ?",
-      Long.class, sampleId, requestId).stream().findFirst().orElse(null);
+  default Long findEventVersion(long sampleId, UUID requestId) {
+    return findEventVersionByRequest(sampleId, requestId).orElse(null);
   }
 
-  void appendEvent(Sample sample, long inspectionId, long authorId, RecordCustodyEvent request,
-    String recipient, String notes, SampleStatus nextStatus) {
+  default void appendEvent(Sample sample, long inspectionId, long authorId, RecordCustodyEvent request,
+                           String recipient, String notes, SampleStatus nextStatus) {
     long version = sample.version() + 1;
-    queries.execute("""
-      INSERT INTO inspection_sample_custody_event(sample_id, inspection_id, request_id, version, type,
-        occurred_at, sender, recipient, notes, recorded_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """, sample.id(), inspectionId, request.requestId(), version, request.type().name(), request.occurredAt(),
+    insertEvent(sample.id(), inspectionId, request.requestId(), version, request.type().name(), request.occurredAt(),
       sample.currentHolder(), recipient, notes, authorId);
-    queries.execute("UPDATE inspection_focus_sample SET status = ?, version = ?, current_holder = ? WHERE id = ?",
-      nextStatus.name(), version, recipient, sample.id());
+    updateCustody(sample.id(), nextStatus.name(), version, recipient);
   }
 
-  private Sample readSample(List<JpaSql.Row> rows) {
+  private static Sample readSample(List<SampleRow> rows) {
     var first = rows.get(0);
-    var events = rows.stream().filter(row -> row.value("event_id", Long.class) != null).map(this::readEvent).toList();
-    return new Sample(first.longValue("id"), first.longValue("focus_id"), first.longValue("inspection_id"),
-      first.text("reference"), first.text("matrix"), first.text("origin"), first.instant("collected_at"),
-      first.text("collected_by"), first.longValue("recorded_by_user_id"), first.text("recorded_by_name"),
-      first.instant("recorded_at"), SampleStatus.valueOf(first.text("status")), first.longValue("version"),
-      first.text("current_holder"), events);
+    var events = rows.stream().filter(row -> row.eventId() != null).map(SampleRow::toEvent).toList();
+    return new Sample(first.id(), first.focusId(), first.inspectionId(), first.reference(), first.matrix(),
+      first.origin(), first.collectedAt(), first.collectedBy(), first.recordedByUserId(), first.recordedByName(),
+      first.recordedAt(), SampleStatus.valueOf(first.status()), first.version(), first.currentHolder(), events);
   }
 
-  private CustodyEvent readEvent(JpaSql.Row row) {
-    return new CustodyEvent(row.longValue("event_id"), row.longValue("event_version"),
-      CustodyEventType.valueOf(row.text("type")), row.instant("occurred_at"), row.text("sender"), row.text("recipient"),
-      row.text("notes"), row.instant("event_recorded_at"), row.longValue("event_user_id"), row.text("event_author"),
-      row.longValue("event_inspection_id"));
+  record SampleRow(Long id, Long focusId, Long inspectionId, String reference, String matrix, String origin,
+                   Instant collectedAt, String collectedBy, Long recordedByUserId, String recordedByName,
+                   Instant recordedAt, String status, Long version, String currentHolder, Long eventId,
+                   Long eventVersion, String eventType, Instant eventOccurredAt, String eventSender,
+                   String eventRecipient, String eventNotes, Instant eventRecordedAt, Long eventUserId,
+                   String eventAuthor, Long eventInspectionId) {
+    CustodyEvent toEvent() {
+      return new CustodyEvent(eventId, eventVersion, CustodyEventType.valueOf(eventType), eventOccurredAt,
+        eventSender, eventRecipient, eventNotes, eventRecordedAt, eventUserId, eventAuthor, eventInspectionId);
+    }
   }
 }

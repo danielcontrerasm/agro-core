@@ -28,6 +28,7 @@ export type TaskStatus = 'pending' | 'progress' | 'review' | 'completed' | 'bloc
 export type Activity = 'fertilization' | 'irrigation' | 'scouting' | 'planting' | 'harvest';
 export interface Task { id: string; farmId?: number; fieldId?: number; title: string; activity: Activity; blockId?: number; assigneeId?: number; date: string; time: string; assignee: string; priority: 'Alta' | 'Media' | 'Baja'; status: TaskStatus; instructions: string; notes?: string; version?: number; inspectionId?: number | null; followupInspectionId?: number | null; inspectionWorkActive?: boolean | null;
   resowingCycleId?: number | null; resowingCheckId?: number | null;
+  plantingClosed?: boolean | null; plantingHasExecution?: boolean | null;
   resowingStatus?: 'SCHEDULED' | 'EXECUTED' | 'VERIFIED' | 'CANCELED' | null;
   fertilizationCanceled?: boolean;
 }
