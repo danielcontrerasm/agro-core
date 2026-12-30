@@ -140,12 +140,15 @@ class PlantingExecutionRepository {
     // Invalidate even unchanged reviews and blocks so a simultaneous PATCH cannot restart work.
     queries.execute("""
       UPDATE farm_task t SET
-        status = CASE WHEN t.status = 'review' AND EXISTS (
-          SELECT 1 FROM planting_execution e WHERE e.plan_id = p.id
-        ) THEN 'review' ELSE 'blocked' END,
+        status = CASE WHEN t.status = 'review' AND plan.has_execution THEN 'review' ELSE 'blocked' END,
+        notes = CASE WHEN t.status = 'review' AND plan.has_execution THEN t.notes
+          ELSE COALESCE(NULLIF(t.notes, ''), 'Siembra bloqueada por cierre del ciclo.') END,
         version = t.version + 1, updated_at = CURRENT_TIMESTAMP
-      FROM planting_plan p
-      WHERE p.cycle_id = ? AND p.task_id = t.id AND t.status <> 'completed'
+      FROM (
+        SELECT p.task_id, EXISTS (SELECT 1 FROM planting_execution e WHERE e.plan_id = p.id) AS has_execution
+        FROM planting_plan p WHERE p.cycle_id = ?
+      ) plan
+      WHERE plan.task_id = t.id AND t.status <> 'completed'
       """, cycleId);
   }
 
