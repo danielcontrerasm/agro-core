@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { IrrigationSector } from '../lib/irrigation';
+import type { WaterSources } from './WaterSimulator';
 import { Modal } from './ui';
 import './water-simulation.css';
 
-type Sources = { sectors: IrrigationSector[]; demo: boolean };
-
-export default function WaterSimulationDialog({ sectors, demo, onClose }: Sources & { onClose: () => void }) {
+export default function WaterSimulationDialog({ onClose, ...sources }: WaterSources & { onClose: () => void }) {
   const [loaded, setLoaded] = useState<typeof import('./WaterSimulator') | 'error' | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -24,7 +22,7 @@ export default function WaterSimulationDialog({ sectors, demo, onClose }: Source
         No se pudo cargar el simulador.
         <button type="button" className="button secondary" onClick={() => setRetry(retry + 1)}>Reintentar</button>
       </div> : !loaded ? <p role="status">Cargando Water AI…</p> :
-        <loaded.WaterSimulator sectors={sectors} demo={demo} />}
+        <loaded.WaterSimulator {...sources} />}
     </div>
   </Modal>;
 }

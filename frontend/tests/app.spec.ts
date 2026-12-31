@@ -115,6 +115,7 @@ test('sanitary catalog can add, edit and deactivate a problem', async ({ page })
 
 test('report export includes only the filtered events', async ({ page }) => {
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   const filter = page.getByRole('combobox', { name: 'Actividad', exact: true });
   const label = await filter.locator('option[value="IRRIGATION_EVENT"]').innerText();
   await filter.selectOption('IRRIGATION_EVENT');

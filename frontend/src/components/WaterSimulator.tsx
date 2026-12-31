@@ -4,13 +4,13 @@ import { ChartSpline, SlidersHorizontal } from 'lucide-react';
 import { number } from '../lib/domain';
 import type { IrrigationSector } from '../lib/irrigation';
 import type { WaterInputs } from '../lib/waterSimulation';
-import { predictMoisture, readingIssue, waterFeatures } from '../lib/waterSimulation';
+import { nextReadingChange, predictMoisture, readingIssue, waterFeatures } from '../lib/waterSimulation';
 import WaterTrial from './WaterTrial';
 import WaterRangeNotice, { labels } from './WaterRangeNotice';
 
-type Sources = { sectors: IrrigationSector[]; demo: boolean };
+export type WaterSources = { sectors: IrrigationSector[]; demo: boolean; blockName: (id: number) => string };
 
-export function WaterSimulator({ sectors, demo }: Sources) {
+export function WaterSimulator(sources: WaterSources) {
   const [scenario, setScenario] = useState<'trial' | 'manual' | WaterInputs>('trial');
   return <>
     <div className="water-modes" role="group" aria-label="Modo del simulador">
@@ -22,12 +22,11 @@ export function WaterSimulator({ sectors, demo }: Sources) {
       </button>
     </div>
     {scenario === 'trial' ? <WaterTrial onCustomize={setScenario} /> :
-      <FreeSimulation sectors={sectors} demo={demo}
-        initial={scenario === 'manual' ? undefined : scenario} />}
+      <FreeSimulation {...sources} initial={scenario === 'manual' ? undefined : scenario} />}
   </>;
 }
 
-function FreeSimulation({ sectors, demo, initial }: Sources & { initial?: WaterInputs }) {
+function FreeSimulation({ sectors, demo, blockName, initial }: WaterSources & { initial?: WaterInputs }) {
   const [source, setSource] = useState(initial ? 'trial' : 'manual');
   const [now, setNow] = useState(Date.now);
   const select = useRef<HTMLSelectElement>(null);
@@ -36,9 +35,30 @@ function FreeSimulation({ sectors, demo, initial }: Sources & { initial?: WaterI
       select.current?.focus();
       select.current?.closest('[role="dialog"]')?.scrollTo(0, 0);
     }
-    const timer = window.setInterval(() => setNow(Date.now()), 60000);
-    return () => window.clearInterval(timer);
   }, [initial]);
+  useEffect(() => {
+    let timer: number | undefined;
+    function refresh() {
+      window.clearTimeout(timer);
+      const time = Date.now();
+      setNow(time);
+      const next = nextReadingChange(sectors, time);
+      if (next !== null) {
+        // A sector can stay valid for 720 hours, beyond the browser timeout limit.
+        timer = window.setTimeout(refresh, Math.min(next - Date.now(), 2_147_483_647));
+      }
+    }
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [sectors]);
   const sector = sectors.find(item => String(item.id) === source);
   const issue = sector ? readingIssue(sector, now)
     : source === 'manual' || source === 'trial' ? null : 'El sector ya no está disponible.';
@@ -51,7 +71,7 @@ function FreeSimulation({ sectors, demo, initial }: Sources & { initial?: WaterI
         {sectors.map(item => {
           const reason = readingIssue(item, now);
           return <option key={item.id} value={item.id} disabled={!!reason}>
-            {item.name} · {reason ?? `${number(item.latest!.value, 3)} % a ${item.depthCm} cm`}
+            {item.name} · {blockName(item.blockId)} · #{item.id} · {reason ?? `${number(item.latest!.value, 3)} % a ${item.depthCm} cm`}
           </option>;
         })}
       </select>

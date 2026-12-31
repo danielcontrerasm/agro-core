@@ -290,7 +290,7 @@ export default function Maps() {
               <div><dt>Evaluación sanitaria</dt><dd>{healthLabels[currentAnalytics.properties.healthStatus ?? 'NO_RECENT_INSPECTION']}</dd></div>
             </>}
           </dl>
-          <button className="button full-width" onClick={() => navigate('reports')}>Ver actividad de la finca<ArrowRight size={15} /></button>
+          <button className="button full-width" onClick={() => navigate('reports', 'history')}>Ver actividad de la finca<ArrowRight size={15} /></button>
         </Panel>}
         {(compare || layer !== 'moisture' || !demo) && <Panel title={compare ? 'Leyendas de capas' : layer === 'nutrients' ? 'Leyenda de la capa' : 'Leyenda'}>
           {compare && <div className="map-legend-group"><strong>Humedad del suelo</strong>{renderLegend('moisture')}</div>}
@@ -349,7 +349,7 @@ export default function Maps() {
         <div className="legend-list">{data.blocks.map((block, index) => <div key={block.id}><i style={{ background: nutrientMapColors[index % nutrientMapColors.length] }} /><span>{block.code}</span><strong>{block.areaHa} ha</strong></div>)}</div>
       </div></Panel>
       <Panel title="Índice de vegetación (NDVI)" action={<Badge tone="neutral">Ejemplo</Badge>}><LineChart /></Panel>
-      <Panel title="Últimas actividades" action={<LinkButton onClick={() => navigate('reports')}>Ver todo</LinkButton>}><EventList limit={4} /></Panel>
+      <Panel title="Últimas actividades" action={<LinkButton onClick={() => navigate('reports', 'history')}>Ver todo</LinkButton>}><EventList limit={4} /></Panel>
     </div>}
     {!demo && layer === 'health' && <Panel title="Detalle de las observaciones" className="map-observations"><div className="table-wrap">
       <table><thead><tr><th>Surco</th><th>Severidad máxima</th><th>Observaciones</th><th>Último registro</th></tr></thead><tbody>{currentSources?.disease?.features.map(feature => <tr key={feature.properties.rowId}><td>{feature.properties.rowCode}</td><td>{feature.properties.maxSeverity ?? 'Sin dato'}</td><td>{feature.properties.countObservations}</td><td>{feature.properties.lastObservedAt ? new Date(feature.properties.lastObservedAt).toLocaleString('es-CO') : 'Sin fecha'}</td></tr>)}</tbody></table>

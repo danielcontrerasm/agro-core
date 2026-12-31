@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowRight, BellRing, CheckCircle2, Clock3, Droplets, Gauge, ThermometerSun, CalendarDays, Download, TriangleAlert } from 'lucide-react';
 import { useApp } from '../context';
@@ -74,6 +74,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [tab, setTab] = useState<IrrigationTab>('summary');
   const [waterOpen, setWaterOpen] = useState(false);
   const [readingsCurrent, setReadingsCurrent] = useState(false);
+  const irrigationRequest = useRef(0);
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [detail, setDetail] = useState<IrrigationExecution | IrrigationPlan | IrrigationSector>();
@@ -89,7 +90,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     Promise.all([demo ? Promise.resolve(readIrrigationDemo()) : api.irrigation(farmId), people, demo ? Promise.resolve([]) : api.sensorDevices(farmId)]).then(([result, users, sensorDevices]) => {
       if (active) { setRecords(result); setReadingsCurrent(true); setMembers(users); setDevices(sensorDevices as Device[]); }
     }).catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : 'No se pudo cargar el riego.'); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    return () => { active = false; irrigationRequest.current++; };
   }, [demo, farmId, manager, profile.user.id, profile.user.name, profile.user.email]);
   useEffect(() => {
     if (!demo) return;
@@ -123,26 +124,42 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     }
   }
   function persist(next: IrrigationData) { const updated = refreshIrrigation(next); if (!saveDemo(irrigationKey, updated)) throw new Error('No se pudo guardar la demostración. Revisa el almacenamiento del navegador.'); setRecords(updated); }
+  async function reloadIrrigation() {
+    // A parallel task refresh can fail while this request is still in flight.
+    const requestId = ++irrigationRequest.current;
+    setReadingsCurrent(false);
+    const result = await api.irrigation(farmId);
+    if (requestId !== irrigationRequest.current) return;
+    setRecords(result);
+    setReadingsCurrent(true);
+  }
   async function run(operation: () => Promise<void>, refreshTasks = false) {
     setBusy(true); setError('');
     try {
       await operation();
       setEditor(undefined);
       if (!demo) {
-        // A saved sensor check may invalidate the previous reading even if reloading fails.
-        setReadingsCurrent(false);
         try {
-          await Promise.all([api.irrigation(farmId).then(result => {
-            setRecords(result);
-            setReadingsCurrent(true);
-          }), refreshTasks && app.refresh(true)]);
+          await Promise.all([reloadIrrigation(), refreshTasks && app.refresh(true)]);
         } catch {
           throw new Error('El registro se guardó. Recarga para actualizar la vista.');
         }
       }
       notify('Registro de riego guardado.');
-    }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setBusy(false); }
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : 'No se pudo guardar.';
+      const affectsReadings = editor?.kind === 'sensorCheck' || editor?.kind === 'thresholds' || editor?.kind === 'measurement';
+      if (!demo && affectsReadings && failure instanceof ApiError && failure.status === 409) {
+        // A concurrent edit may have invalidated the cached sensor reading.
+        try {
+          await reloadIrrigation();
+        } catch {
+          setError(`${message} Recarga para actualizar las lecturas de riego.`);
+          return;
+        }
+      }
+      setError(message);
+    } finally { setBusy(false); }
   }
   function open(next: Editor) {
     const record = 'record' in next ? next.record : undefined;
@@ -185,7 +202,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
         setDetail(updated);
       } catch (failure) {
         if (failure instanceof ApiError && failure.status === 409) {
-          setRecords(await api.irrigation(farmId));
+          await reloadIrrigation();
           setEditor(undefined);
           setDetail(plan);
         }
@@ -464,7 +481,8 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     </div>}
     </div>}
     </section>
-    {waterOpen && <WaterSimulationDialog key={`${mode}-${farmId}`} sectors={readingsCurrent ? sectors : []} demo={demo} onClose={() => setWaterOpen(false)} />}
+    {waterOpen && <WaterSimulationDialog key={`${mode}-${farmId}`} sectors={readingsCurrent ? sectors : []}
+      blockName={blockName} demo={demo} onClose={() => setWaterOpen(false)} />}
     {editor && <Modal className="farm-work-modal water-modal irrigation-editor" title={editor.kind === 'sector' ? 'Nuevo sector de riego' : editor.kind === 'measurement' ? 'Nueva medición de humedad' : editor.kind === 'plan' ? 'Programar riego' : editor.kind === 'recurringSchedule' ? editor.record ? 'Editar recurrencia' : 'Nueva recurrencia' : editor.kind === 'recurringAction' ? editor.action === 'PAUSED' ? 'Pausar recurrencia' : editor.action === 'ACTIVE' ? 'Reanudar recurrencia' : 'Anular recurrencia' : editor.kind === 'waterSource' ? editor.record ? 'Editar fuente de agua' : 'Registrar fuente de agua' : editor.kind === 'quality' ? editor.record ? 'Editar calidad del agua' : 'Registrar calidad del agua' : editor.kind === 'infrastructure' ? editor.record ? 'Editar infraestructura hidráulica' : 'Registrar infraestructura hidráulica' : editor.kind === 'balance' ? editor.record ? 'Editar balance hídrico' : 'Registrar balance hídrico' : editor.kind === 'maintenance' ? editor.record ? 'Editar mantenimiento' : 'Programar mantenimiento' : editor.kind === 'sensorCheck' ? editor.record ? 'Editar verificación del sensor' : 'Verificar calibración del sensor' : editor.kind === 'execution' ? 'Registrar ejecución de riego' : editor.kind === 'reschedule' ? 'Reprogramar por lluvia' : editor.kind === 'thresholds' ? 'Configurar límites del sector' : 'Anular programación'} onClose={() => { if (!busy) setEditor(undefined); }} wide><form className="irrigation-form" onSubmit={submit}><fieldset className="irrigation-form-fields" disabled={busy}>{error && <p className="form-error" role="alert">{error}</p>}
       {editor.kind === 'sector' && <>
         <IrrigationFormSection title="Identificación del sector">

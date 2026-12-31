@@ -8,6 +8,7 @@ import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidenc
 import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
+import { reportQuery, type FarmReport, type FinanceReport, type ReportFilters } from './farm-report';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -46,6 +47,13 @@ export async function request<T>(path: string, method = 'GET', payload?: unknown
   if (response.status === 204 || response.headers.get('content-length') === '0') return undefined as T;
   const text = await response.text();
   return text ? JSON.parse(text) as T : undefined as T;
+}
+
+function requireReport<T extends { farmId: number; from: string; until: string }>(report: T, farmId: number, { from, until }: ReportFilters) {
+  if (report?.farmId !== farmId || report.from !== from || report.until !== until) {
+    throw new Error('El servidor no devolvió el reporte de la finca y el periodo solicitados.');
+  }
+  return report;
 }
 
 export const api = {
@@ -115,6 +123,10 @@ export const api = {
   analyticsMap: (farmId: number, layer = 'conditions') => request<AnalyticsLayer>(`/analytics/map?farmId=${farmId}&layer=${layer}`),
   dashboardAnalytics: (farmId: number) => request<DashboardAnalytics>(`/analytics/dashboard?farmId=${farmId}`),
   waterUsageAnalytics: (farmId: number, from: string, until: string) => request<WaterUsageReport>(`/analytics/water-usage?farmId=${farmId}&from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`),
+  farmReport: async (farmId: number, filters: ReportFilters) =>
+    requireReport(await request<FarmReport>(`/analytics/farm-report?${reportQuery(farmId, filters)}`), farmId, filters),
+  financeReport: async (farmId: number, filters: ReportFilters) =>
+    requireReport(await request<FinanceReport>(`/finances/report?${reportQuery(farmId, filters)}`), farmId, filters),
   sensorDevices: (farmId: number) => request('/sensors?farmId=' + farmId),
   alerts: (farmId: number, status = 'OPEN') => request('/alerts?farmId=' + farmId + '&status=' + status),
   media: (eventId: number) => request<{ id: number; kind: string; s3Key: string; contentType?: string }[]>(`/media?eventId=${eventId}`),

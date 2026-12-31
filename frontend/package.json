@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --experimental-strip-types --test src/lib/domain.test.ts src/lib/harvestSimulation.test.ts src/lib/sigatokaSimulation.test.ts src/lib/waterSimulation.test.ts src/lib/leafPhoto.test.ts src/lib/farmAlerts.test.ts src/lib/event-history.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/domain.test.ts src/lib/harvestSimulation.test.ts src/lib/sigatokaSimulation.test.ts src/lib/waterSimulation.test.ts src/lib/leafPhoto.test.ts src/lib/farmAlerts.test.ts src/lib/event-history.test.ts src/lib/farm-report.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

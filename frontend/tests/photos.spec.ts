@@ -15,6 +15,7 @@ async function image(page: Page, name = 'campo.png') {
 
 test('event photos preview, enlarge, download and persist in demo and are removed with the event', async ({ page }) => {
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.getByRole('button', { name: 'Ver actividad 1', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const gallery = dialog.getByRole('region', { name: 'Fotos adjuntas' });
@@ -31,6 +32,7 @@ test('event photos preview, enlarge, download and persist in demo and are remove
   const bytes = await readFile((await saved.path())!);
   expect([...bytes.subarray(0, 4)]).toEqual([137, 80, 78, 71]);
   await page.reload();
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.getByRole('button', { name: 'Ver actividad 1', exact: true }).click();
   await expect(gallery.getByRole('img', { name: 'campo.png', exact: true })).toHaveJSProperty('naturalWidth', 16);
   await gallery.getByLabel('Seleccionar fotos').setInputFiles({ name: 'falsa.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
@@ -109,11 +111,13 @@ test('live photo upload sends multipart with CSRF and previews authenticated con
   });
   await mockEventHistory(page, [{ id: 1, eventType: 'IRRIGATION_EVENT', occurredAt: '2026-01-10T12:00:00Z', block, createdByUserId: 1 }]);
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.getByRole('button', { name: 'Ver actividad 1', exact: true }).click();
   const gallery = page.getByRole('dialog').getByRole('region', { name: 'Fotos adjuntas' });
   await gallery.getByLabel('Seleccionar fotos').setInputFiles(file);
   await expect(gallery.getByRole('img', { name: 'live.png', exact: true })).toHaveJSProperty('naturalWidth', 16);
   await page.reload();
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.getByRole('button', { name: 'Ver actividad 1', exact: true }).click();
   await expect(gallery.getByRole('img', { name: 'live.png', exact: true })).toHaveJSProperty('naturalWidth', 16);
   expect(uploaded).toBeTruthy();

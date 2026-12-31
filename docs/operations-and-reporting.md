@@ -69,15 +69,30 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 
 | Requisito funcional | Estado actual |
 | --- | --- |
-| Consultar eventos de la finca por actividad, bloque, rango de fechas y búsqueda. | Disponible. Lista ordenada por fecha, detalle con autor, ubicación, notas, fotos y referencias de archivos. El resumen mensual y la serie de seis meses se calculan con eventos de campo. |
-| Exportar el conjunto filtrado. | Disponible en CSV con actividad, fecha, bloque, surco, autor y notas. El escape de celdas protege los prefijos de fórmula. |
-| Comparar plan de riego y volumen aplicado por sector, bloque y periodo. | Disponible. Se distinguen volumen medido y estimado, lluvia y déficit de balances registrados, humedad, varianza y cumplimiento. Tiene exportación de consumo independiente. |
-| Consolidar reportes de registros estructurados y ofrecer comparaciones históricas reutilizables. | Pendiente. Falta integrar el historial detallado de cosecha, fertilización y sanidad en un reporte combinado, paginar en servidor y guardar filtros para volver a usarlos. |
+| Comparar el desempeño de la finca con el periodo anterior. | Disponible. La pestaña Resumen compara producción, rendimiento, agua, incidencia, registros y, para administradores, gastos, ingresos y margen. El periodo anterior tiene la misma cantidad de días. Las tendencias cubren seis meses. |
+| Filtrar los reportes por periodo, campo y bloque. | Disponible en todas las pestañas salvo Historial, que conserva sus filtros. El periodo admite hasta 366 días entre fechas y usa la fecha de Colombia. |
+| Analizar la producción por bloque. | Disponible. Compara estimado y cosechado, rechazo, calidad y rendimiento. Los pesos se convierten a kg; cajas, racimos y unidades se mantienen separados. |
+| Analizar la sanidad por problema y bloque. | Disponible. La incidencia divide plantas afectadas entre inspeccionadas y excluye anuladas y descartadas. Muestra bloques sin inspección y visitas vencidas al día de la consulta. |
+| Analizar gastos, ingresos y margen de un periodo. | Disponible solo para administradores. El presupuesto se compara por meses completos y solo cuando el reporte abarca toda la finca. |
+| Consultar eventos de la finca por actividad, bloque, rango de fechas y búsqueda. | Disponible en Historial. Lista ordenada por fecha, detalle con autor, ubicación, notas, fotos y referencias de archivos. |
+| Exportar cada reporte. | Disponible en CSV por pestaña. El escape de celdas protege los prefijos de fórmula. |
+| Comparar plan de riego y volumen aplicado por sector, bloque y periodo. | Disponible en Agua. Se distinguen volumen medido y estimado, lluvia y déficit de balances registrados, humedad, varianza y cumplimiento. |
+| Ampliar los reportes a la operación. | Pendiente. Faltan nutrición, inventario, tareas y horas, la ficha por bloque o ciclo, el informe imprimible, los filtros guardados y el envío programado. |
+
+**Reglas de cálculo**
+
+- Cumplimiento del estimado: `(cosechado + rechazado) / estimado`, solo con registros que tienen estimado.
+- Rechazo: `rechazado / (cosechado + rechazado)`.
+- Rendimiento: cosechado en el periodo dividido entre el área de los bloques cosechados. Excluye las cosechas de campo completo y los bloques sin área.
+- Los conteos de cosechas e inspecciones suman los registros estructurados y los eventos de campo de la misma actividad.
+
+Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días.
 
 ![Mockup · Resumen y comparación de indicadores](<mockups/16_Reportes_y_analitica.png>)
 
 **Funciones probadas**
 
+- Consultar cada pestaña, filtrar por bloque, exportar producción, rechazar un periodo inválido y ocultar costos a un trabajador. Las pruebas de servidor cubren conversión de pesos, fechas de Colombia, visitas vencidas, presupuesto y permisos. [Reportes en Playwright](../frontend/tests/reports.spec.ts) · [Reporte de finca en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportPostgresTest.java) · [API de costos](../src/test/java/com/yourco/agro/FinanceApiTest.java)
 - Elegir el evento de riego, comprobar que queda una fila, descargar el CSV y validar únicamente la fila filtrada y el encabezado. La suite general aprobó el filtrado y la exportación en escritorio y móvil el 25 de noviembre. En el recorrido independiente de las 15:58, el encabezado cambió y la prueba se detuvo antes del filtro. La prueba actual busca **Reportes y analítica**. [Prueba por módulo](../frontend/qa/modules/reportes.spec.ts) · [Suite general](../frontend/tests/app.spec.ts) · [Resultados, capturas y video](qa-evidence/README.md#reportes)
 - Reconocer el panel de consumo, aplicar filtro por sector y descargar el CSV. La prueba PostgreSQL verifica la comparación planificado/aplicado, el origen del volumen y los datos del balance. La unitaria comprueba el escape de comillas y de prefijos de fórmula. [Consumo en Playwright](../frontend/tests/irrigation.spec.ts) · [Analítica de riego en PostgreSQL](../src/test/java/com/yourco/agro/IrrigationPostgresTest.java) · [Formato CSV](../frontend/src/lib/domain.test.ts)
 
@@ -97,7 +112,7 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 
 - Mostrar las cuatro guías, filtrar por «trazabilidad», comprobar que solo permanecen las coincidencias y navegar a Fertilización. El recorrido histórico grabado aprobó los tres pasos. En la revalidación de las 15:58 se verificaron el encabezado y los accesos y falló el selector de la primera captura. [Prueba por módulo](../frontend/qa/modules/centro-agronomico.spec.ts) · [Resultados, capturas y video](qa-evidence/README.md#centro-agronomico)
 
-La implementación de Reportes y Centro agronómico está en [Operaciones](../frontend/src/pages/Operations.tsx).
+La implementación está en [Reportes](../frontend/src/pages/Reports.tsx) y, para el Centro agronómico, en [Operaciones](../frontend/src/pages/Operations.tsx).
 
 ![Captura de QA · Guías y accesos del centro agronómico · 25 nov 2026](<qa-evidence/2026-11-25/centro-agronomico/01.jpg>)
 
