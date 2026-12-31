@@ -25,6 +25,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Cosecha y producción | [Cosecha](harvest-management.md) y [Harvest AI](harvest-management.md#harvest-ai) |
 | Trabajadores, inventario y costos | [Administración de finca](operations-and-reporting.md#trabajadores-y-cuadrillas) |
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
+| Despliegue | [Publicar en Railway](deploy-railway.md) |
 
 ## Aprendizaje automático aplicado
 

@@ -20,7 +20,10 @@ public class SecurityConfig {
       .cors(Customizer.withDefaults())
       .authorizeHttpRequests(access -> access
         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/swagger-ui/**", "/v3/api-docs/**",
-          "/swagger-ui.html", "/actuator/health").permitAll()
+          "/swagger-ui.html", "/actuator/health", "/actuator/health/liveness").permitAll()
+        // The web app bundled in the Docker image. It has to load before the user can sign in.
+        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/favicon.svg", "/assets/**", "/images/**",
+          "/models/**").permitAll()
         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
         .anyRequest().authenticated())
       .exceptionHandling(errors -> errors

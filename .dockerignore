@@ -1,0 +1,19 @@
+# Only what the Dockerfile copies.
+*
+!gradlew
+!gradle/
+!build.gradle
+!settings.gradle
+!src/main/
+!frontend/
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+frontend/coverage/
+frontend/qa/
+frontend/tests/
+frontend/*.tsbuildinfo
+**/.env
+**/.env.*
+**/.DS_Store
