@@ -1,7 +1,10 @@
 import { localDate } from './domain.ts';
+import type { Task } from './types.ts';
 
 export type PlantingData = {
   resowings?: Resowing[];
+  /** Demo only, by cycle. The API serves each cycle's preparation separately. */
+  preparations?: Record<number, PreparationTask>;
   cycles: Cycle[]; materialLots: MaterialLot[]; plans: PlantingPlan[]; executions: PlantingExecution[];
 };
 export type Cycle = { id: number; summary?: PlantingSummary; blockId: number; rowId?: number; cropId?: number; varietyId?: number; code: string; crop: string; variety?: string; status: string; currentStage: string; plannedPlantingFrom: string; plannedPlantingTo: string; plantedOn?: string; closedOn?: string | null; expectedHarvestOn?: string; notes?: string; version: number; siteAssessment?: SiteAssessment | null; stageHistory?: StageHistory[]; establishmentChecks?: EstablishmentCheck[] };
@@ -11,6 +14,12 @@ export type MaterialLot = { id: number; farmId: number; cycleId?: number; cropId
 export type PlantingPlan = { id: number; cycleId: number; materialLotId: number; plannedAreaHa: number; plantingSystem: string; rowSpacingM?: number; plantSpacingM?: number; targetDensityHa: number; targetPlants: number; windowFrom: string; windowTo: string; responsibleId: number; technicalBasis?: string; status: string; taskId?: number | string; quantityReserved?: number; quantityConsumed?: number; version: number };
 export type PlantingExecution = { id: number; planId: number; eventId: number; requestId?: string; executedOn: string; areaHa: number; plantsPlanted: number; plantsRejected: number; locationDetails?: string; operatorNotes?: string };
 export type EstablishmentCheck = { id: number; rowId?: number | null; checkedOn: string; plantsChecked: number; survivingPlants: number; deadPlants: number; replacedPlants: number; uniformity?: string; causes?: string; notes?: string };
+
+export type PreparationOption = { calendarId: number; seasonName: string; preparationLeadDays: number; scheduledOn: string };
+export type PreparationTask = Omit<PreparationOption, 'calendarId'> & {
+  calendarId: number | null; taskId: number | string; responsibleId: number; responsibleName: string; status: Task['status'];
+};
+export type Preparation = { task: PreparationTask | null; options: PreparationOption[] };
 
 export type PlantingAssignee = { userId: number; name: string };
 export type Resowing = {

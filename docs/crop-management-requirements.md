@@ -53,8 +53,8 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | CM-09 | Record dated phenological stage observations for each cycle. | Implemented | Stage endpoint, stage history, and Planting page controls are available. | Add automatic progression rules and stage-based task triggers. |
 | CM-10 | Maintain regional annual and perennial planting calendars by region, crop, and optional variety. | In progress | `V15__agronomist_role_and_planting_calendars.sql`, calendar API, suggestions, and Settings UI exist. | Add reusable regional templates, weather-aware recommendations, and automatic preparation/replanting tasks. |
 | CM-11 | Give agronomists agronomic configuration and approval access without team administration. | In progress | `AGRONOMIST` role, `FarmAccess.requireAgronomic`, module checks, and role-aware Settings UI exist. | Add capability-level permissions, delegation, expiry, and region/module scope. |
-| CM-12 | Generate crop-management tasks automatically from calendars, stages, approved plans, and resowing needs. | Missing | A manager can manually generate one task from an approved planting plan; repeating the request returns the plan's existing task. No calendar-, stage-, or resowing-triggered scheduler exists. | Build automatic, idempotent, dependency-aware generation with overdue/escalation handling. |
-| CM-13 | Maintain a unified audit history for crop records, approvals, and workflow decisions. | Missing | Individual records retain farm/block/cycle/user references and media links. | Add immutable change history and a cycle-level audit timeline. |
+| CM-12 | Generate crop-management tasks automatically from calendars, stages, approved plans, and resowing needs. | In progress | A manager can manually generate one task from an approved planting plan and one preparation task from a calendar rule; repeating either request returns the existing task. No calendar-, stage-, or resowing-triggered scheduler exists. | Build automatic, idempotent, dependency-aware generation with overdue/escalation handling. |
+| CM-13 | Maintain a unified audit history for crop records, approvals, and workflow decisions. | In progress | **Historial** gathers the changes, approvals and decisions kept by the cycle's records in one timeline with author and date. | Add immutable change history for overwritten values and task status changes. |
 | CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. The screen can export the visible fields to CSV. | Add in-place updates, area reconciliation against geometry, and validation of block containment and overlaps. |
 | CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, and activity history by row or estimated plant position. | Add row updates and an individual plant registry with actual counts and replacement history. |
 | CM-16 | Bring together actionable farm indicators and guide users to the module that owns the source records. | Implemented | **Centro agronómico** shows active findings, below-range moisture, soil data, and a selectable map. Its searchable built-in guides link to observations, irrigation, fertilization and harvest. | Add guide versioning, crop- and region-specific content management, and documented priority follow-up across modules. |
@@ -137,6 +137,55 @@ linked material decisions, checks, tasks or field work are allowed.
 Requesting an existing task or replaying a confirmed field execution still
 works, as does verifying a resowing that was already executed.
 
+### Dates of the cycle
+
+Workdays must fall inside the window of their approved plan. An establishment
+check cannot precede the first recorded workday, and the expected harvest cannot
+precede the start of the planned planting window. Both cases return 400. Records
+saved before these rules keep their dates.
+
+Creating a cycle adds its planned start to the stage history as PLANNED. While
+that date is in the future it does not count as a later observation, so a cycle
+planned for next month can advance or close today. A plan may use a window
+outside the one planned for its cycle, because a cycle's window cannot be edited
+after creation. The plan form shows a warning in that case.
+
+### Preparation task from the calendar
+
+In **Plan de siembra**, a manager or agronomist creates the land preparation task
+of an open cycle that has not been planted. Its date is the planned start of
+planting minus the preparation days of a regional calendar rule. Eligible rules are
+active, define at least one preparation day, match the farm's region and the
+cycle's catalog crop and variety, and cover its planned window or are perennial.
+The user chooses the rule and the responsible person. A date already past creates
+an overdue task.
+
+A cycle has one preparation task. Repeating the same rule and person returns it,
+and different values return 409. The task keeps the rule name, the days and the
+planting date used, so later calendar changes do not alter it. Closing the cycle
+blocks the task unless it is completed or in review. Work in review can still be
+approved.
+
+The planting task still comes from an approved plan, and each resowing task from a
+mortality check. The calendar defines no resowing interval or default responsible
+person, so nothing is scheduled without a user.
+
+### Cycle history
+
+**Historial** gathers in one list what the cycle's records already state: creation,
+site assessment and decision, material reception and decision, plans and their
+decisions, generated tasks, workdays, checks, stages and resowings. Every farm
+member can read it. `GET /api/v1/planting/cycles/{id}/timeline` returns it newest
+first, by the moment each record was saved. `occurredOn` is the field date and
+`recordedAt` the moment of saving. Farm lots used by a plan or resowing of the
+cycle are included even when they were received without naming it.
+
+The list adds no records, so it shows only what the sources keep. Executing or
+verifying a resowing keeps its field date but not when it was saved, and is
+placed at the end of that day. Canceling a resowing at closure keeps neither date nor
+author. Later status changes of a task and overwritten values are not kept.
+The demo shows the entries that have a field date.
+
 ### Resowing after a mortality check
 
 In **Seguimiento**, record the sample and select its row. A cycle assigned to one row uses that row by default.
@@ -207,6 +256,9 @@ farm access; write routes also require CSRF protection.
 | --- | --- | --- |
 | GET | `/api/v1/planting?farmId={farmId}` | List cycles and their planting workflow data for a farm. |
 | POST | `/api/v1/planting/cycles` | Create a planting cycle. |
+| GET | `/api/v1/planting/cycles/{id}/timeline` | Read the cycle's changes, decisions and field work, newest first. |
+| GET | `/api/v1/planting/cycles/{id}/preparation-task` | Read the cycle's preparation task and the calendar rules that can date it. |
+| POST | `/api/v1/planting/cycles/{id}/preparation-task` | Create the preparation task from a calendar rule. |
 | POST | `/api/v1/planting/cycles/{id}/site-assessment` | Record a site/lote assessment. |
 | POST | `/api/v1/planting/cycles/{id}/site-assessment/approve` | Approve a site assessment. |
 | POST | `/api/v1/planting/cycles/{id}/site-assessment/reject` | Reject a site assessment. |

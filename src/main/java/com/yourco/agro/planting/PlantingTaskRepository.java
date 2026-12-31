@@ -8,10 +8,20 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /** Farm task reads and status changes driven by planting plans and resowings. */
 interface PlantingTaskRepository extends Repository<FarmTask, Long> {
+  List<FarmTask> findByIdIn(Collection<Long> taskIds);
+
+  @Query("""
+    select new com.yourco.agro.planting.PlantingTaskRepository$PersonName(u.id, u.name)
+    from AppUser u where u.id in :userIds
+    """)
+  List<PersonName> findPersonNames(@Param("userIds") Collection<Long> userIds);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("""
     select new com.yourco.agro.planting.PlantingTaskRepository$TaskAssignment(t.assigneeId, t.status)
@@ -63,6 +73,20 @@ interface PlantingTaskRepository extends Repository<FarmTask, Long> {
     )
     """)
   int blockScheduledResowingTasks(@Param("cycleId") Long cycleId);
+
+  // Work already sent to review can still be approved. Its version changes so a simultaneous PATCH cannot resume it.
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmTask t set
+      t.status = case when t.status = 'review' then 'review' else 'blocked' end,
+      t.notes = case when t.status = 'review' then t.notes
+        else coalesce(nullif(t.notes, ''), 'Preparación bloqueada por cierre del ciclo.') end,
+      t.version = t.version + 1, t.updatedAt = instant
+    where t.status <> 'completed' and t.id in (select p.taskId from PlantingPreparationTask p where p.cycleId = :cycleId)
+    """)
+  int closePreparationTask(@Param("cycleId") Long cycleId);
+
+  record PersonName(Long userId, String name) {}
 
   record TaskAssignment(Long assigneeId, String status) {}
 }

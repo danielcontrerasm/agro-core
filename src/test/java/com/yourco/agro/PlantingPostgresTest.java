@@ -459,6 +459,127 @@ class PlantingPostgresTest {
   }
 
   @Test
+  void simultaneousWorkdaysOfTwoPlansNeverConsumeMoreThanTheSharedLot() throws Exception {
+    String first = approvePlan(500);
+    generateTask(first);
+    long southCycle = createHistoricalCycle("CICLO-SUR");
+    String second = "planting/plans/" + createDraft(southCycle, 400);
+    save(second + "/approve", APPROVAL, 200);
+    generateTask(second);
+    // Each workday fits alone by taking the 100 free plants. Together they need 1,100 of 1,000.
+    var responses = submitConcurrently(
+      first + "/executions", execution(FIRST_DAY, "1", 500, 80, UUID.randomUUID()),
+      second + "/executions", execution(FIRST_DAY, "1", 400, 80, UUID.randomUUID()));
+    assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactlyInAnyOrder(201, 409);
+    var current = overview();
+    var lot = current.required("materialLots").required(0);
+    assertThat(current.required("executions").size()).isOne();
+    assertThat(lot.required("quantityRemaining").asInt()).isEqualTo(responses.get(0).getStatus() == 201 ? 420 : 520);
+    assertThat(lot.required("quantityReserved").asInt()).isEqualTo(responses.get(0).getStatus() == 201 ? 400 : 500);
+    assertThat(lot.required("quantityAvailable").asInt()).isEqualTo(20);
+  }
+
+  @Test
+  void simultaneousDistinctWorkdaysOfOnePlanStayWithinItsTarget() throws Exception {
+    String plan = approvePlan(500);
+    generateTask(plan);
+    var responses = submitConcurrently(
+      plan + "/executions", execution(FIRST_DAY, "0.5", 300, 0, UUID.randomUUID()),
+      plan + "/executions", execution(SECOND_DAY, "0.5", 300, 0, UUID.randomUUID()));
+    assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactlyInAnyOrder(201, 400);
+    var lot = overview().required("materialLots").required(0);
+    assertThat(lot.required("quantityConsumed").asInt()).isEqualTo(300);
+    assertThat(lot.required("quantityReserved").asInt()).isEqualTo(200);
+    assertThat(lot.required("quantityAvailable").asInt()).isEqualTo(500);
+  }
+
+  @Test
+  void simultaneousPlanApprovalAndResowingShareTheFreeBalance() throws Exception {
+    long rowId = createRow(blockId, "S-9");
+    long checkId = save("planting/cycles/" + cycleId + "/establishment-checks", mortalityCheck(rowId), 201)
+      .required("id").asLong();
+    long southCycle = createHistoricalCycle("CICLO-SUR");
+    long planId = createDraft(southCycle, 996);
+    var responses = submitConcurrently("planting/plans/" + planId + "/approve", APPROVAL,
+      "planting/establishment-checks/" + checkId + "/resowings", schedule(responsibleId, 8));
+    boolean isPlanApproved = responses.get(0).getStatus() == 200;
+    assertThat(responses.get(0).getStatus()).isIn(200, 409);
+    assertThat(responses.get(1).getStatus()).isEqualTo(isPlanApproved ? 409 : 201);
+    var current = overview();
+    assertThat(current.required("materialLots").required(0).required("quantityReserved").asInt())
+      .isEqualTo(isPlanApproved ? 996 : 8);
+    assertThat(current.required("resowings").size()).isEqualTo(isPlanApproved ? 0 : 1);
+  }
+
+  @Test
+  void closingWhileGeneratingATaskNeverLeavesItOpen() throws Exception {
+    String plan = approvePlan(200);
+    var responses = submitConcurrently("planting/cycles/" + cycleId + "/stages",
+      Map.of("stage", "CLOSED", "observedOn", SECOND_DAY), plan + "/task", Map.of());
+    assertThat(responses.get(0).getStatus()).isEqualTo(201);
+    assertThat(responses.get(1).getStatus()).isIn(200, 409);
+    assertThat(queries.values("SELECT status FROM farm_task WHERE farm_id=?", String.class, farmId))
+      .hasSize(responses.get(1).getStatus() == 200 ? 1 : 0).allMatch("blocked"::equals);
+  }
+
+  @Test
+  void closingBeforeAFuturePlannedWindowTakesEffectAndStopsItsOpenWork() throws Exception {
+    var today = FarmBusinessDate.today();
+    long futureCycle = save("planting/cycles", Map.of("blockId", blockId, "code", "FUTURO", "crop", "Plátano",
+      "variety", "Hartón", "plannedPlantingFrom", today.plusDays(30), "plannedPlantingTo", today.plusDays(40)), 201)
+      .required("id").asLong();
+    String assessment = "planting/cycles/" + futureCycle + "/site-assessment";
+    save(assessment, Map.of("previousUse", "Barbecho", "drainage", "Bueno", "floodingRisk", "Bajo"), 201);
+    save(assessment + "/approve", APPROVAL, 200);
+    String plan = "planting/plans/" + createDraft(futureCycle, 200);
+    save(plan + "/approve", APPROVAL, 200);
+    long taskId = generateTask(plan);
+
+    String stages = "planting/cycles/" + futureCycle + "/stages";
+    var observed = save(stages, Map.of("stage", "ESTABLISHMENT", "observedOn", today), 201);
+    assertThat(observed.required("currentStage").asText()).isEqualTo("ESTABLISHMENT");
+    var closed = save(stages, Map.of("stage", "CLOSED", "observedOn", today), 201);
+    assertThat(closed.required("status").asText()).isEqualTo("CLOSED");
+    assertThat(closed.required("closedOn").asText()).isEqualTo(today.toString());
+    assertThat(overview().required("materialLots").required(0).required("quantityReserved").asInt()).isZero();
+    assertThat(readAssignedTask(farmOwner, taskId).required("status").asText()).isEqualTo("blocked");
+  }
+
+  @Test
+  void createCycleRejectsAHarvestExpectedBeforeThePlantingWindow() throws Exception {
+    var today = FarmBusinessDate.today();
+    var request = new java.util.HashMap<String, Object>(Map.of("blockId", blockId, "code", "COSECHA", "crop", "Plátano",
+      "plannedPlantingFrom", today.plusDays(10), "plannedPlantingTo", today.plusDays(20),
+      "expectedHarvestOn", today.plusDays(9)));
+    write("planting/cycles", request).andExpect(status().isBadRequest());
+    request.put("expectedHarvestOn", today.plusDays(10));
+    save("planting/cycles", request, 201);
+  }
+
+  @Test
+  void establishmentCheckRejectsADateBeforeTheFirstWorkday() throws Exception {
+    String plan = approvePlan(200);
+    generateTask(plan);
+    save(plan + "/executions", execution(FIRST_DAY, "1", 100, 0, UUID.randomUUID()), 201);
+    String checks = "planting/cycles/" + cycleId + "/establishment-checks";
+    var control = new java.util.HashMap<String, Object>(Map.of("checkedOn", FIRST_DAY.minusDays(1),
+      "plantsChecked", 10, "survivingPlants", 9, "deadPlants", 1, "replacedPlants", 0));
+    write(checks, control).andExpect(status().isBadRequest());
+    control.put("checkedOn", FIRST_DAY);
+    save(checks, control, 201);
+  }
+
+  @Test
+  void executionOutsideThePlanWindowIsRejected() throws Exception {
+    String plan = approvePlan(200);
+    generateTask(plan);
+    for (var workday : List.of(FIRST_DAY.minusDays(1), SECOND_DAY.plusDays(1))) {
+      write(plan + "/executions", execution(workday, "0.5", 50, 0, UUID.randomUUID())).andExpect(status().isBadRequest());
+    }
+    assertThat(overview().required("executions")).isEmpty();
+  }
+
+  @Test
   void resowingFromRowMortalityConsumesActualMaterialAndVerifiesEstablishedPlantsOnce() throws Exception {
     long planId = createDraft(cycleId, 300);
     String planPath = "planting/plans/" + planId;
@@ -794,6 +915,191 @@ class PlantingPostgresTest {
         .with(authentication(principal(farmOwner))))
       .andExpect(status().isOk()).andReturn().getResponse();
     assertThat(json.readTree(deactivated.getContentAsByteArray()).required(0).required("active").asBoolean()).isFalse();
+  }
+
+  @Test
+  void cycleTimelineGathersDecisionsAndFieldWorkNewestFirstWithItsAuthors() throws Exception {
+    var agronomist = addMember("Agrónoma del historial", "AGRONOMIST");
+    var worker = addMember("Operario del historial", "WORKER");
+    String canceled = "planting/plans/" + createDraft(cycleId, 100);
+    save(canceled + "/cancel", Map.of("version", 0, "reason", "Se ajusta la densidad"), 200);
+    String plan = "planting/plans/" + createDraft(cycleId, 300);
+    saveAs(agronomist, plan + "/approve", APPROVAL, 200);
+    generateTask(plan);
+    save(plan + "/executions", execution(FIRST_DAY, "0.25", 75, 3, UUID.randomUUID()), 201);
+    long rowId = createRow(blockId, "H-1");
+    long checkId = save("planting/cycles/" + cycleId + "/establishment-checks", mortalityCheck(rowId), 201)
+      .required("id").asLong();
+    long resowingId = save("planting/establishment-checks/" + checkId + "/resowings", schedule(responsibleId, 8), 201)
+      .required("id").asLong();
+    save("planting/resowings/" + resowingId + "/execution", Map.of("executedOn", RESOWING_DAY, "replantedPlants", 7), 200);
+    save("planting/resowings/" + resowingId + "/verification",
+      Map.of("verifiedOn", VERIFICATION_DAY, "establishedPlants", 6), 200);
+    save("planting/cycles/" + cycleId + "/stages",
+      Map.of("stage", "CLOSED", "observedOn", VERIFICATION_DAY, "notes", "Renovación terminada"), 201);
+
+    // The database and the application stamp these records, so give each step its own hour.
+    stampHour(1, "UPDATE crop_cycle SET created_at=? WHERE id=?", cycleId);
+    stampHour(2, "UPDATE crop_cycle_site_assessment SET created_at=? WHERE cycle_id=?", cycleId);
+    stampHour(3, "UPDATE crop_cycle_site_assessment SET approved_at=? WHERE cycle_id=?", cycleId);
+    stampHour(4, "UPDATE planting_material_lot SET created_at=? WHERE id=?", lotId);
+    stampHour(5, "UPDATE planting_material_lot SET decided_at=? WHERE id=?", lotId);
+    stampHour(6, "UPDATE planting_plan SET created_at=? WHERE status='CANCELED' AND cycle_id=?", cycleId);
+    stampHour(7, "UPDATE planting_plan SET canceled_at=? WHERE status='CANCELED' AND cycle_id=?", cycleId);
+    stampHour(8, "UPDATE planting_plan SET created_at=? WHERE status='APPROVED' AND cycle_id=?", cycleId);
+    stampHour(9, "UPDATE planting_plan SET approved_at=? WHERE status='APPROVED' AND cycle_id=?", cycleId);
+    stampHour(10, "UPDATE farm_task SET created_at=? WHERE title LIKE 'Siembra %' AND farm_id=?", farmId);
+
+    var timeline = readTimeline(worker, cycleId);
+    assertThat(timeline).extracting(entry -> entry.required("type").asText()).containsExactly("STAGE_OBSERVED",
+      "RESOWING_VERIFIED", "RESOWING_EXECUTED", "RESOWING_SCHEDULED", "ESTABLISHMENT_CHECKED", "PLANTING_EXECUTED",
+      "TASK_CREATED", "PLAN_APPROVED", "PLAN_CREATED", "PLAN_CANCELED", "PLAN_CREATED",
+      "MATERIAL_ACCEPTED", "MATERIAL_RECEIVED", "SITE_APPROVED", "SITE_ASSESSED", "CYCLE_CREATED");
+    var closure = timeline.required(0);
+    assertThat(closure.required("stage").asText()).isEqualTo("CLOSED");
+    assertThat(closure.required("occurredOn").asText()).isEqualTo(VERIFICATION_DAY.toString());
+    assertThat(closure.required("notes").asText()).isEqualTo("Renovación terminada");
+    var verification = timeline.required(1);
+    assertThat(verification.required("recordedAt").isNull()).isTrue();
+    assertThat(verification.required("occurredOn").asText()).isEqualTo(VERIFICATION_DAY.toString());
+    assertThat(timeline.required(5).required("detail").asText()).contains("0,25 ha", "Sembradas: 75", "Rechazadas: 3");
+    var approval = timeline.required(7);
+    assertThat(approval.required("actorName").asText()).isEqualTo("Agrónoma del historial");
+    assertThat(approval.required("notes").asText()).isEqualTo("Revisión de campo aprobada");
+    assertThat(approval.required("recordedAt").isNull()).isFalse();
+    assertThat(timeline.required(8).required("detail").asText()).contains("300 plantas", "01/08/2024 a 02/08/2024");
+    assertThat(timeline.required(9).required("notes").asText()).isEqualTo("Se ajusta la densidad");
+  }
+
+  @Test
+  void cycleTimelineOmitsTheDuplicatedCreationStageAndIsPrivateToTheFarm() throws Exception {
+    var today = FarmBusinessDate.today();
+    long newCycle = save("planting/cycles", Map.of("blockId", blockId, "code", "HISTORIAL", "crop", "Plátano",
+      "plannedPlantingFrom", today, "plannedPlantingTo", today), 201).required("id").asLong();
+    assertThat(readTimeline(farmOwner, newCycle)).extracting(entry -> entry.required("type").asText())
+      .containsExactly("CYCLE_CREATED");
+    var outsider = users.register(new AuthDtos.RegisterRequest("Persona externa", UUID.randomUUID() + "@example.com",
+      "test-password-123"));
+    mvc.perform(get("/api/v1/planting/cycles/" + newCycle + "/timeline").with(authentication(principal(outsider))))
+      .andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/planting/cycles/" + Long.MAX_VALUE + "/timeline").with(authentication(principal(farmOwner))))
+      .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void preparationTaskTakesItsDateFromTheCalendarAndIsCreatedOnce() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    long secondRule = createCalendarRule(cropId, "Renovación", 20);
+    createCalendarRule(cropId, "Sin preparación", 0);
+    String path = "planting/cycles/" + cycleId + "/preparation-task";
+    var worker = addMember("Operario de preparación", "WORKER");
+    var options = readPreparation(worker);
+    assertThat(options.required("task").isNull()).isTrue();
+    assertThat(options.required("options")).extracting(option -> option.required("seasonName").asText())
+      .containsExactly("Continua", "Renovación");
+    var request = Map.of("calendarId", ruleId, "responsibleId", worker.id());
+    writeAs(worker, path, request).andExpect(status().isForbidden());
+
+    var responses = submitConcurrently(path, request, path, request);
+    assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactly(201, 201);
+    var created = json.readTree(responses.get(0).getContentAsByteArray());
+    assertThat(json.readTree(responses.get(1).getContentAsByteArray())).isEqualTo(created);
+    assertThat(queries.value("SELECT count(*) FROM farm_task WHERE farm_id=?", Long.class, farmId)).isOne();
+    var task = readAssignedTask(worker, created.required("taskId").asLong());
+    assertThat(task.required("date").asText()).isEqualTo(FarmBusinessDate.today().plusDays(15).toString());
+    assertThat(task.required("blockId").asLong()).isEqualTo(blockId);
+    assertThat(task.required("instructions").asText()).contains("Continua", "15 días");
+    write(path, Map.of("calendarId", secondRule, "responsibleId", worker.id())).andExpect(status().isConflict());
+    write(path, Map.of("calendarId", ruleId, "responsibleId", responsibleId)).andExpect(status().isConflict());
+
+    // The task keeps the rule it came from when the calendar changes.
+    queries.execute("UPDATE planting_calendar SET preparation_lead_days=40, active=false WHERE id=?", ruleId);
+    assertThat(save(path, request, 201)).isEqualTo(created);
+    assertThat(readPreparation(worker).required("task").required("preparationLeadDays").asInt()).isEqualTo(15);
+    assertThat(readTimeline(worker, cycleId)).extracting(entry -> entry.required("type").asText()).contains("TASK_CREATED");
+    assertThat(readAssignedTask(worker, created.required("taskId").asLong()).has("plantingHasExecution")).isFalse();
+  }
+
+  @Test
+  void preparationTaskRejectsRulesThatDoNotApplyAndCyclesAlreadyPlantedOrClosed() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long withoutLead = createCalendarRule(cropId, "Sin preparación", 0);
+    long otherCrop = createCalendarRule(createCrop("OTRO-CULTIVO"), "Otro cultivo", 10);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    String path = "planting/cycles/" + cycleId + "/preparation-task";
+    for (long invalid : List.of(withoutLead, otherCrop, Long.MAX_VALUE)) {
+      write(path, Map.of("calendarId", invalid, "responsibleId", responsibleId)).andExpect(status().isBadRequest());
+    }
+    write(path, Map.of("calendarId", ruleId)).andExpect(status().isBadRequest());
+    var outsider = users.register(new AuthDtos.RegisterRequest("Persona externa", UUID.randomUUID() + "@example.com",
+      "test-password-123"));
+    var request = Map.of("calendarId", ruleId, "responsibleId", responsibleId);
+    write(path, Map.of("calendarId", ruleId, "responsibleId", outsider.id())).andExpect(status().isBadRequest());
+    writeAs(outsider, path, request).andExpect(status().isForbidden());
+    queries.execute("UPDATE crop_cycle SET planted_on=? WHERE id=?", FIRST_DAY, cycleId);
+    write(path, request).andExpect(status().isConflict());
+    queries.execute("UPDATE crop_cycle SET planted_on=NULL, status='CANCELED' WHERE id=?", cycleId);
+    write(path, request).andExpect(status().isConflict());
+    assertThat(queries.value("SELECT count(*) FROM farm_task WHERE farm_id=?", Long.class, farmId)).isZero();
+  }
+
+  @Test
+  void closingBlocksUnfinishedPreparationAndKeepsReviewedWorkApprovable() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    long taskId = save("planting/cycles/" + cycleId + "/preparation-task",
+      Map.of("calendarId", ruleId, "responsibleId", responsibleId), 201).required("taskId").asLong();
+    String stages = "planting/cycles/" + cycleId + "/stages";
+    save(stages, Map.of("stage", "CLOSED", "observedOn", FarmBusinessDate.today()), 201);
+    var blocked = readAssignedTask(farmOwner, taskId);
+    assertThat(blocked.required("status").asText()).isEqualTo("blocked");
+    assertThat(blocked.required("notes").asText()).isEqualTo("Preparación bloqueada por cierre del ciclo.");
+    updateTask(blocked, "progress").andExpect(status().isConflict());
+
+    cycleId = createHistoricalCycle("CICLO-REVISION");
+    queries.execute("UPDATE crop_cycle SET crop_catalog_id=? WHERE id=?", cropId, cycleId);
+    long reviewId = save("planting/cycles/" + cycleId + "/preparation-task",
+      Map.of("calendarId", ruleId, "responsibleId", responsibleId), 201).required("taskId").asLong();
+    updateTask(readAssignedTask(farmOwner, reviewId), "progress").andExpect(status().isOk());
+    updateTask(readAssignedTask(farmOwner, reviewId), "review").andExpect(status().isOk());
+    save("planting/cycles/" + cycleId + "/stages", Map.of("stage", "CLOSED", "observedOn", SECOND_DAY), 201);
+    var review = readAssignedTask(farmOwner, reviewId);
+    assertThat(review.required("status").asText()).isEqualTo("review");
+    updateTask(review, "progress").andExpect(status().isConflict());
+    updateTask(review, "completed").andExpect(status().isOk());
+  }
+
+  private long prepareCalendarCycle(int daysUntilPlanting) throws Exception {
+    long cropId = createCrop("PLATANO-PREP");
+    var plantingStart = FarmBusinessDate.today().plusDays(daysUntilPlanting);
+    queries.execute("UPDATE farm SET region='Magdalena' WHERE id=?", farmId);
+    queries.execute("UPDATE crop_cycle SET crop_catalog_id=?, planned_planting_from=?, planned_planting_to=? WHERE id=?",
+      cropId, plantingStart, plantingStart.plusDays(5), cycleId);
+    return cropId;
+  }
+
+  private long createCalendarRule(long cropId, String seasonName, int leadDays) throws Exception {
+    return save("planting-calendars", Map.of("farmId", farmId, "region", "Magdalena", "cropId", cropId,
+      "seasonName", seasonName, "perennial", true, "preparationLeadDays", leadDays), 201).required("id").asLong();
+  }
+
+  private JsonNode readPreparation(AuthDtos.User reader) throws Exception {
+    var response = mvc.perform(get("/api/v1/planting/cycles/" + cycleId + "/preparation-task")
+        .with(authentication(principal(reader)))).andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsByteArray());
+  }
+
+  private void stampHour(int hour, String update, long recordId) {
+    var moment = FarmBusinessDate.startOf(FIRST_DAY).plus(hour, java.time.temporal.ChronoUnit.HOURS)
+      .atOffset(java.time.ZoneOffset.UTC);
+    queries.execute(update, moment, recordId);
+  }
+
+  private JsonNode readTimeline(AuthDtos.User reader, long timelineCycleId) throws Exception {
+    var response = mvc.perform(get("/api/v1/planting/cycles/" + timelineCycleId + "/timeline")
+        .with(authentication(principal(reader)))).andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsByteArray());
   }
 
   private static String body(ResultActions result) throws Exception {
