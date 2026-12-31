@@ -1,6 +1,7 @@
 package com.yourco.agro.finances;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.ReportPeriod;
 import com.yourco.agro.farm.repo.FarmRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -13,10 +14,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.yourco.agro.finances.FinanceDtos.*;
 
@@ -44,26 +49,74 @@ public class FinanceService {
     var month = parseMonth(period);
     var monthEntries = entries.findEntries(farmId, month.atDay(1), month.plusMonths(1).atDay(1)).stream()
       .map(FarmFinancialEntryRepository.EntryView::toEntry).toList();
-    var totals = ZERO;
-    var categories = new EnumMap<Category, BigDecimal>(Category.class);
-    var blocks = new LinkedHashMap<BlockRef, Balance>();
-    for (var entry : monthEntries) {
-      totals = totals.add(entry);
-      if (entry.type() == EntryType.EXPENSE) categories.merge(entry.category(), entry.amount(), BigDecimal::add);
-      if (entry.blockId() != null) {
-        var block = new BlockRef(entry.blockId(), entry.blockCode(), entry.fieldName());
-        blocks.compute(block, (key, value) -> (value == null ? ZERO : value).add(entry));
-      }
+    return new Month(farmId, period, "COP", totals(monthEntries), budget(farmId, month), expensesByCategory(monthEntries),
+      blockMargins(monthEntries), monthEntries);
+  }
+
+  @Transactional(readOnly = true)
+  public PeriodReport report(long farmId, LocalDate from, LocalDate until, Long fieldId, Long blockId) {
+    access.requireAdmin(farmId);
+    requireFarmLocation(farmId, fieldId, blockId);
+    var period = ReportPeriod.of(from, until);
+    var previous = period.previous();
+    var firstMonth = YearMonth.from(period.from());
+    var lastMonth = YearMonth.from(period.until());
+    var historyStart = previous.from().isBefore(firstMonth.atDay(1)) ? previous.from() : firstMonth.atDay(1);
+    var history = entries.findEntries(farmId, historyStart, lastMonth.plusMonths(1).atDay(1)).stream()
+      .map(FarmFinancialEntryRepository.EntryView::toEntry)
+      .filter(entry -> fieldId == null || fieldId.equals(entry.fieldId()))
+      .filter(entry -> blockId == null || blockId.equals(entry.blockId())).toList();
+    var current = history.stream().filter(entry -> period.contains(entry.entryDate())).toList();
+    var former = history.stream().filter(entry -> previous.contains(entry.entryDate())).toList();
+    var unassigned = current.stream().filter(entry -> entry.blockId() == null).toList();
+
+    boolean wholeFarm = fieldId == null && blockId == null;
+    Map<YearMonth, BigDecimal> budgetByMonth = !wholeFarm ? Map.of()
+      : budgets.findByFarmIdAndPeriodStartBetween(farmId, firstMonth.atDay(1), lastMonth.atDay(1)).stream()
+        .collect(Collectors.toMap(item -> YearMonth.from(item.getPeriodStart()), FarmMonthlyBudget::getAmount));
+    var entriesByMonth = history.stream().collect(Collectors.groupingBy(entry -> YearMonth.from(entry.entryDate())));
+    var months = new ArrayList<MonthBalance>();
+    for (var month = firstMonth; !month.isAfter(lastMonth); month = month.plusMonths(1)) {
+      var balance = totals(entriesByMonth.getOrDefault(month, List.of()));
+      months.add(new MonthBalance(month.toString(), balance.expenses(), balance.income(), balance.margin(),
+        budgetByMonth.get(month)));
     }
-    var categoryTotals = categories.entrySet().stream()
-      .map(item -> new CategoryTotal(item.getKey(), item.getValue())).toList();
-    var blockMargins = blocks.entrySet().stream().map(item -> {
+    return new PeriodReport(farmId, period.from(), period.until(), "COP", totals(current), totals(former),
+      totals(unassigned), expensesByCategory(current), blockMargins(current), months);
+  }
+
+  private void requireFarmLocation(long farmId, Long fieldId, Long blockId) {
+    boolean foreignField = fieldId != null && entries.findFieldId(farmId, fieldId).isEmpty();
+    boolean foreignBlock = blockId != null && entries.findBlockFieldId(farmId, blockId).isEmpty();
+    if (foreignField || foreignBlock) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Campo o bloque no encontrado.");
+  }
+
+  private static Totals totals(List<Entry> entries) {
+    var balance = ZERO;
+    for (var entry : entries) balance = balance.add(entry);
+    return new Totals(balance.expenses(), balance.income(), balance.margin(), entries.size());
+  }
+
+  private static List<CategoryTotal> expensesByCategory(List<Entry> entries) {
+    var categories = new EnumMap<Category, BigDecimal>(Category.class);
+    for (var entry : entries) {
+      if (entry.type() == EntryType.EXPENSE) categories.merge(entry.category(), entry.amount(), BigDecimal::add);
+    }
+    return categories.entrySet().stream().map(item -> new CategoryTotal(item.getKey(), item.getValue())).toList();
+  }
+
+  private static List<BlockMargin> blockMargins(List<Entry> entries) {
+    var blocks = new LinkedHashMap<BlockRef, Balance>();
+    for (var entry : entries) {
+      if (entry.blockId() == null) continue;
+      var block = new BlockRef(entry.blockId(), entry.blockCode(), entry.fieldName());
+      blocks.compute(block, (key, value) -> (value == null ? ZERO : value).add(entry));
+    }
+    return blocks.entrySet().stream().map(item -> {
       var block = item.getKey();
       var balance = item.getValue();
       return new BlockMargin(block.id(), block.code(), block.fieldName(), balance.expenses(), balance.income(), balance.margin());
     }).toList();
-    return new Month(farmId, period, "COP", new Totals(totals.expenses(), totals.income(), totals.margin(), monthEntries.size()),
-      budget(farmId, month), categoryTotals, blockMargins, monthEntries);
   }
 
   @Transactional

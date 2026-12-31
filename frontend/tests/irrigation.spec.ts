@@ -229,6 +229,7 @@ test('failed sensor readings remain in history while the sector and map use elig
   await expect(page.getByRole('row').filter({ hasText: sector.name })).toContainText('28 % volumétrico');
 
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Agua', exact: true }).click();
   const report = page.locator('.water-analytics-panel');
   await expect(report).toContainText('2 lecturas de humedad');
   await expect(report.getByRole('row').filter({ hasText: sector.name })).toContainText('30 VWC_PERCENT');
@@ -441,11 +442,12 @@ test('recurring irrigation schedules generate occurrences and can be paused and 
 
 test('water usage report compares plans, execution origins, rainfall and deficits', async ({ page }) => {
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Agua', exact: true }).click();
   const report = page.locator('.water-analytics-panel');
   await expect(report).toContainText('Consumo y balance de agua');
   await expect(report.getByRole('row').filter({ hasText: 'Sector demo 1' })).toContainText('12 m³');
   await expect(report).toContainText('Lluvia acumulada');
-  await report.getByRole('combobox', { name: 'Filtrar sector o bloque' }).selectOption('sector:1');
+  await report.getByRole('combobox', { name: 'Filtrar sector' }).selectOption('1');
   await expect(report.getByRole('row').filter({ hasText: 'Sector demo 1' })).toBeVisible();
   await expect(report.getByRole('row')).toHaveCount(2);
   const downloadPromise = page.waitForEvent('download');

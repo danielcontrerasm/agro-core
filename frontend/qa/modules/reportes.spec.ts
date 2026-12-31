@@ -10,6 +10,7 @@ test('Reportes y analítica', walkthrough(async ({ page, step, button }) => {
 
   await step('Historial con filtros', 'El reporte de actividad permite consultar los eventos registrados en la finca.', async () => {
     await expect(page.getByRole('heading', { name: 'Reportes y analítica' })).toBeVisible();
+    await button('Historial').click();
     await expect(table.locator('tbody tr').first()).toBeVisible();
     return filter;
   });

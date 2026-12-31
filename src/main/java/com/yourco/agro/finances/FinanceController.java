@@ -6,6 +6,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
+
 import static com.yourco.agro.finances.FinanceDtos.*;
 
 @RestController
@@ -18,6 +20,13 @@ public class FinanceController {
   @GetMapping
   public Month month(@RequestParam Long farmId, @RequestParam String month) {
     return finances.month(farmId, month);
+  }
+
+  @GetMapping("/report")
+  public PeriodReport report(@RequestParam Long farmId, @RequestParam(required = false) LocalDate from,
+                             @RequestParam(required = false) LocalDate until, @RequestParam(required = false) Long fieldId,
+                             @RequestParam(required = false) Long blockId) {
+    return finances.report(farmId, from, until, fieldId, blockId);
   }
 
   @PostMapping("/entries")

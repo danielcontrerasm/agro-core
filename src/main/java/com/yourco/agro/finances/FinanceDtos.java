@@ -53,4 +53,12 @@ public final class FinanceDtos {
 
   public record Month(long farmId, String month, String currency, Totals totals, Budget budget,
                       List<CategoryTotal> expensesByCategory, List<BlockMargin> blockMargins, List<Entry> entries) {}
+
+  /** A whole calendar month. The budget covers the farm, so it is null when the report is limited to a location. */
+  public record MonthBalance(String month, BigDecimal expenses, BigDecimal income, BigDecimal margin, BigDecimal budget) {}
+
+  /** Unassigned totals belong to entries without a block. Months are complete even if the period starts or ends inside one. */
+  public record PeriodReport(long farmId, LocalDate from, LocalDate until, String currency, Totals totals,
+                             Totals previousTotals, Totals unassignedTotals, List<CategoryTotal> expensesByCategory,
+                             List<BlockMargin> blockMargins, List<MonthBalance> months) {}
 }

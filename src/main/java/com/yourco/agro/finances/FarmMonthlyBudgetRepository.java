@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 interface FarmMonthlyBudgetRepository extends JpaRepository<FarmMonthlyBudget, FarmMonthlyBudget.Key> {
@@ -15,6 +16,8 @@ interface FarmMonthlyBudgetRepository extends JpaRepository<FarmMonthlyBudget, F
     from FarmMonthlyBudget b where b.farmId = :farmId and b.periodStart = :periodStart
     """)
   Optional<FinanceDtos.Budget> findBudget(@Param("farmId") Long farmId, @Param("periodStart") LocalDate periodStart);
+
+  List<FarmMonthlyBudget> findByFarmIdAndPeriodStartBetween(Long farmId, LocalDate from, LocalDate through);
 
   @Modifying(flushAutomatically = true)
   @Query("""

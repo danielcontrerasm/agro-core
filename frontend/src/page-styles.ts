@@ -15,3 +15,4 @@ import './components/water-simulation.css';
 import './planting.css';
 import './workforce.css';
 import './farm-administration.css';
+import './reports.css';
