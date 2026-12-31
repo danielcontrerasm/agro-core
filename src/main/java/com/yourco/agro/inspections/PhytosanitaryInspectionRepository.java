@@ -3,6 +3,7 @@ package com.yourco.agro.inspections;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -38,6 +39,14 @@ interface PhytosanitaryInspectionRepository extends JpaRepository<PhytosanitaryI
                                      @Param("problemCode") String problemCode, @Param("from") Instant from,
                                      @Param("to") Instant to);
 
+  @Query("""
+    select new com.yourco.agro.inspections.PhytosanitaryInspectionRepository$HealthVisit(
+      i.id, i.blockId, i.parentInspectionId, i.inspectedAt, i.nextVisit, i.affectedPlants, i.assessmentStatus,
+      i.resolved, i.canceledAt)
+    from PhytosanitaryInspection i where i.blockId in :blockIds order by i.inspectedAt, i.id
+    """)
+  List<HealthVisit> findHealthVisits(@Param("blockIds") Collection<Long> blockIds);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select i.id from PhytosanitaryInspection i where i.id = :inspectionId")
   Optional<Long> lockInspection(@Param("inspectionId") Long inspectionId);
@@ -56,6 +65,9 @@ interface PhytosanitaryInspectionRepository extends JpaRepository<PhytosanitaryI
 
   @Query("select b.areaHa from Block b where b.id = :blockId")
   Optional<Double> findBlockAreaHa(@Param("blockId") Long blockId);
+
+  record HealthVisit(Long id, Long blockId, Long parentInspectionId, Instant inspectedAt, LocalDate nextVisit,
+                     Integer affectedPlants, String assessmentStatus, Boolean resolved, Instant canceledAt) {}
 
   record InspectionView(Long id, Long farmId, Long blockId, Long rowId, String problemCode, String problemName,
                         Instant inspectedAt, Integer inspectedPlants, Integer affectedPlants, Double affectedAreaHa,

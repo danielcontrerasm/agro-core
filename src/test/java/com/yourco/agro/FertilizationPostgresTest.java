@@ -82,7 +82,7 @@ class FertilizationPostgresTest {
         failure -> assertThat(failure.getStatusCode().value()).isEqualTo(409));
       assertThat(queries.value("SELECT COUNT(*) FROM field_event WHERE id=?",Long.class,applicationEventId)).isEqualTo(1L);
       assertThat(queries.value("SELECT COUNT(*) FROM farm_task WHERE farm_id=?",Integer.class,farm)).isEqualTo(1);
-      assertThat(service.latestSoil(block).get("id")).isEqualTo(sampleId);
+      assertThat(service.latestSoils(List.of(block)).get(block).get("id")).isEqualTo(sampleId);
       assertThat(service.list(farm).get("applications")).asList().hasSize(1);
     } finally { SecurityContextHolder.clearContext(); }
   }
@@ -114,7 +114,7 @@ class FertilizationPostgresTest {
       var stored = photos.content(photo.id());
       assertThat(stored.photo().analysisId()).isEqualTo(sampleId);
       assertThat(ImageIO.read(new ByteArrayInputStream(stored.bytes())).getWidth()).isEqualTo(12);
-      var savedSample = service.latestSoil(block);
+      var savedSample = service.latestSoils(List.of(block)).get(block);
       assertThat(((Number) savedSample.get("latitude")).doubleValue()).isEqualTo(4.05);
       assertThat(((Number) savedSample.get("longitude")).doubleValue()).isEqualTo(-74.95);
     } finally {

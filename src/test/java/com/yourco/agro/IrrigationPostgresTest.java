@@ -3,6 +3,7 @@ package com.yourco.agro;
 import com.yourco.agro.auth.*;
 import com.yourco.agro.events.service.EventService;
 import org.springframework.web.server.ResponseStatusException;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationDtos.*;
 import com.yourco.agro.analytics.AnalyticsService;
@@ -38,7 +39,7 @@ class IrrigationPostgresTest {
       var sector = service.createSector(new Sector(blockId, "Sector sur", BigDecimal.ONE, "Goteo", "Reservorio", null,
         MoistureUnit.KPA, 20, null, null, null, 24, "Turnos de prueba"));
       long sectorId = ((Number) sector.get("id")).longValue();
-      LocalDate originalDate = LocalDate.now().minusDays(1);
+      LocalDate originalDate = FarmBusinessDate.today().minusDays(1);
       LocalDate otherDate = originalDate.plusDays(1);
       LocalTime plannedTime = LocalTime.of(6, 0);
       var schedule = service.createRecurringSchedule(new RecurringSchedule(sectorId, originalDate, otherDate,
@@ -92,14 +93,14 @@ class IrrigationPostgresTest {
       var sector = service.createSector(new Sector(blockId, "Sector preciso", BigDecimal.ONE, "Goteo", "Reservorio", null,
         MoistureUnit.KPA, 20, null, null, null, 24, "Turnos de prueba"));
       long sectorId = ((Number) sector.get("id")).longValue();
-      var plan = service.schedule(new Plan(sectorId, LocalDate.now(), LocalTime.of(6, 0), BigDecimal.TEN, BigDecimal.ONE,
+      var plan = service.schedule(new Plan(sectorId, FarmBusinessDate.today(), LocalTime.of(6, 0), BigDecimal.TEN, BigDecimal.ONE,
         user.id(), "Revisión de humedad", "Medir caudal"));
       long planId = ((Number) plan.get("id")).longValue();
       service.task(planId);
       long taskId = queries.value("SELECT task_id FROM irrigation_plan WHERE id=?", Long.class, planId);
       LocalTime preciseTime = LocalTime.of(9, 15, 30, 123_456_000);
 
-      var change = service.reschedulePlan(planId, new ReschedulePlan(LocalDate.now().plusDays(3), preciseTime, "Lluvia", 1L));
+      var change = service.reschedulePlan(planId, new ReschedulePlan(FarmBusinessDate.today().plusDays(3), preciseTime, "Lluvia", 1L));
 
       assertThat(change.scheduledTime()).isEqualTo(preciseTime);
       assertThat(change.previousScheduledTime()).isEqualTo(LocalTime.of(6, 0));
@@ -166,7 +167,7 @@ class IrrigationPostgresTest {
       long block=queries.value("INSERT INTO block(field_id,code,geom,area_ha) SELECT id,'IRR-TEST',geom,10 FROM field WHERE id=? RETURNING id",Long.class,field);
       long sectorId=((Number) service.createSector(new Sector(block,"Sector 1",BigDecimal.TEN,"Goteo","Reservorio",BigDecimal.valueOf(12),MoistureUnit.KPA,20,null,BigDecimal.TEN,BigDecimal.valueOf(30),24,"Configuración de prueba")).get("id")).longValue();
       service.measure(new Measurement(sectorId,Instant.now().minusSeconds(600),BigDecimal.valueOf(20),MoistureUnit.KPA,20,"Tensiómetro",BigDecimal.ZERO,"Sin novedades","Lectura de prueba"));
-      var plan=service.schedule(new Plan(sectorId,LocalDate.now(),LocalTime.of(8,0),BigDecimal.valueOf(60),BigDecimal.valueOf(12),user.id(),"Justificación técnica","Verificar contador"));
+      var plan=service.schedule(new Plan(sectorId,FarmBusinessDate.today(),LocalTime.of(8,0),BigDecimal.valueOf(60),BigDecimal.valueOf(12),user.id(),"Justificación técnica","Verificar contador"));
       long planId=((Number) plan.get("id")).longValue(); service.task(planId); service.task(planId);
       var execution=service.execute(planId,new Execution(Instant.now().minusSeconds(3600),Instant.now().minusSeconds(1800),BigDecimal.ZERO,VolumeMode.METER,VolumeUnit.L,BigDecimal.ZERO,BigDecimal.valueOf(6000),null,null,"Medido"));
       assertThat(new BigDecimal(execution.get("volumeM3").toString())).isEqualByComparingTo("6");
@@ -175,7 +176,7 @@ class IrrigationPostgresTest {
       assertThatThrownBy(() -> events.delete(executionEventId)).isInstanceOfSatisfying(ResponseStatusException.class,
         failure -> assertThat(failure.getStatusCode().value()).isEqualTo(409));
       assertThat(queries.value("SELECT COUNT(*) FROM field_event WHERE id=?",Long.class,executionEventId)).isEqualTo(1L);
-      assertThat(service.forBlock(block).get(0).get("condition")).isEqualTo("IN_RANGE");
+      assertThat(service.sectorsByBlock(List.of(block)).get(block).get(0).get("condition")).isEqualTo("IN_RANGE");
       assertThat(analytics.map(farm,"moisture").get("features")).asList().hasSize(1);
       assertThat(new BigDecimal(analytics.dashboard(farm).get("water_volume").toString())).isEqualByComparingTo("6");
     } finally { SecurityContextHolder.clearContext(); }
@@ -190,7 +191,7 @@ class IrrigationPostgresTest {
       long field=queries.value("INSERT INTO field(farm_id,name,geom) VALUES (?,'Water report test',ST_GeomFromText('POLYGON((-75 4,-74.9 4,-74.9 4.1,-75 4.1,-75 4))',4326)) RETURNING id",Long.class,farm);
       long block=queries.value("INSERT INTO block(field_id,code,geom,area_ha) SELECT id,'WATER-REPORT',geom,10 FROM field WHERE id=? RETURNING id",Long.class,field);
       long sectorId=((Number) service.createSector(new Sector(block,"Sector report",BigDecimal.TEN,"Goteo","Reservorio",BigDecimal.valueOf(12),MoistureUnit.KPA,20,null,BigDecimal.TEN,BigDecimal.valueOf(30),24,"Configuración de reporte")).get("id")).longValue();
-      LocalDate today=LocalDate.now(ZoneOffset.UTC);
+      LocalDate today=FarmBusinessDate.today();
       service.measure(new Measurement(sectorId,Instant.now().minusSeconds(600),BigDecimal.valueOf(20),MoistureUnit.KPA,20,"Tensiómetro",BigDecimal.ZERO,"Sin novedades","Lectura de reporte"));
       var plan=service.schedule(new Plan(sectorId,today,LocalTime.of(8,0),BigDecimal.valueOf(60),BigDecimal.valueOf(12),user.id(),"Justificación de reporte","Verificar contador"));
       long planId=((Number) plan.get("id")).longValue(); service.task(planId);

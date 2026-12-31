@@ -18,7 +18,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Acceso a la finca y configuración | [Acceso, roles, equipo y catálogos](access-and-settings.md) |
 | Dashboard, mapas, tareas, reportes y alertas de sensores | [Operaciones y reportes](operations-and-reporting.md) |
 | Campos, bloques, surcos, plantas, siembra y centro agronómico | [Gestión del cultivo](crop-management-requirements.md) |
-| Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) |
+| Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) y [simulador de Water AI](water-management.md#water-ai) |
 | Análisis, planes y aplicaciones de fertilizantes | [Fertilización](fertilization.md) |
 | Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) y [simulador de Sanidad AI](pest-disease-management.md#probar-sanidad-ai) |
 | Medidas preventivas | [Prevención](preventive-management.md) |
@@ -27,6 +27,10 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
 
 ## Aprendizaje automático aplicado
+
+El [informe general de los modelos de IA](ia/informe-modelos-ia.md) explica qué
+predice cada modelo, cómo se entrenó, sus métricas y qué alimenta hoy las alertas.
+Enlaza un informe por modelo.
 
 El [curso de Harvest AI y Sanidad AI](curso-ml/README.md) incluye una guía
 interactiva, fichas de repaso, talleres con soluciones y un laboratorio con
@@ -41,8 +45,8 @@ y la propuesta de piloto para Sigatoka negra.
 | Prevención | Programación recurrente, asignaciones a partir de riesgos, verificación de eficacia y alertas de vencimiento. |
 | Cosecha | Planificar ventanas y cuadrillas, validar las proyecciones con fincas nuevas, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |
-| Riego | Conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
-| Fertilización | Validar rangos por método y contexto, ampliar la trazabilidad de laboratorio y vincular aplicaciones aprobadas con movimientos de existencias y costos. |
+| Riego | Validar Water AI a campo abierto, conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
+| Fertilización | Validar rangos por etapa y contexto y ampliar la trazabilidad de laboratorio. |
 | Trabajo, mapas y reportes | Asignar tareas a surco, reprogramar y registrar ejecución estructurada. Ampliar el análisis de tendencias y la exportación por módulo. |
 | Acceso y configuración | Recuperar contraseñas, verificar correo, revocar membresías y registrar cambios de permisos. |
 | Administración de finca | Integrar existencias, asistencia y costos con sus labores agrícolas, completar la trazabilidad y ampliar la cobertura de exportaciones. |

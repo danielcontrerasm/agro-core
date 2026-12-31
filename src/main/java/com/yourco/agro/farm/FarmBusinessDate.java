@@ -18,6 +18,11 @@ public final class FarmBusinessDate {
     return LocalDate.now(COLOMBIA);
   }
 
+  /** The instant at which a business day begins, for ranges over stored instants. */
+  public static Instant startOf(LocalDate date) {
+    return date.atStartOfDay(COLOMBIA).toInstant();
+  }
+
   public static LocalDateTime now() {
     return LocalDateTime.now(COLOMBIA);
   }

@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,23 +28,32 @@ interface IrrigationPlanRepository extends JpaRepository<IrrigationPlan, Long>, 
     """)
   List<IrrigationPlan> findFarmPlans(@Param("farmId") Long farmId);
 
-  @Query("select coalesce(sum(e.volumeM3), 0) from IrrigationExecution e where e.planId = :planId")
-  BigDecimal sumExecutedVolumeM3(@Param("planId") Long planId);
-
-  @Query("select coalesce(sum(e.durationMinutes), 0) from IrrigationExecution e where e.planId = :planId")
-  BigDecimal sumExecutedDurationMinutes(@Param("planId") Long planId);
+  // A plan without executions has no row.
+  @Query("""
+    select new com.yourco.agro.irrigation.IrrigationPlanRepository$ExecutedTotals(
+      e.planId, sum(e.volumeM3), sum(e.durationMinutes))
+    from IrrigationExecution e where e.planId in :planIds group by e.planId
+    """)
+  List<ExecutedTotals> sumExecutions(@Param("planIds") Collection<Long> planIds);
 
   @Query("""
-    select new com.yourco.agro.irrigation.IrrigationPlanRepository$Occurrence(p.id, p.taskId, p.status)
-    from IrrigationPlan p where p.recurringScheduleId = :scheduleId and p.occurrenceOn = :occurrenceOn
+    select new com.yourco.agro.irrigation.IrrigationPlanRepository$Occurrence(
+      p.id, p.taskId, p.status, p.recurringScheduleId, p.occurrenceOn)
+    from IrrigationPlan p
+    where p.recurringScheduleId in :scheduleIds and p.occurrenceOn between :from and :until
+    order by p.id
     """)
-  List<Occurrence> findOccurrences(@Param("scheduleId") Long scheduleId, @Param("occurrenceOn") LocalDate occurrenceOn);
+  List<Occurrence> findOccurrences(@Param("scheduleIds") Collection<Long> scheduleIds, @Param("from") LocalDate from,
+                                   @Param("until") LocalDate until);
 
   long countByRecurringScheduleIdAndOccurrenceOn(Long recurringScheduleId, LocalDate occurrenceOn);
 
-  long countByRecurringScheduleId(Long recurringScheduleId);
-
-  long countByRecurringScheduleIdAndTaskIdIsNotNull(Long recurringScheduleId);
+  @Query("""
+    select new com.yourco.agro.irrigation.IrrigationPlanRepository$GeneratedTotals(
+      p.recurringScheduleId, count(p), count(p.taskId))
+    from IrrigationPlan p where p.recurringScheduleId in :scheduleIds group by p.recurringScheduleId
+    """)
+  List<GeneratedTotals> countGenerated(@Param("scheduleIds") Collection<Long> scheduleIds);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("""
@@ -53,6 +63,12 @@ interface IrrigationPlanRepository extends JpaRepository<IrrigationPlan, Long>, 
     """)
   int cancelPlan(@Param("planId") Long planId, @Param("canceledBy") Long canceledBy, @Param("reason") String reason);
 
-  record Occurrence(Long id, Long taskId, String status) {
+  record Occurrence(Long id, Long taskId, String status, Long scheduleId, LocalDate occurrenceOn) {
+  }
+
+  record ExecutedTotals(Long planId, BigDecimal volumeM3, BigDecimal durationMinutes) {
+  }
+
+  record GeneratedTotals(Long scheduleId, Long planCount, Long taskCount) {
   }
 }

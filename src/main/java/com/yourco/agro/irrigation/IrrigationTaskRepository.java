@@ -9,11 +9,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 interface IrrigationTaskRepository extends JpaRepository<FarmTask, Long> {
-  @Query("select t.status from FarmTask t where t.id = :taskId")
-  Optional<String> findStatus(@Param("taskId") Long taskId);
+  @Query("""
+    select new com.yourco.agro.irrigation.IrrigationTaskRepository$TaskStatus(t.id, t.status)
+    from FarmTask t where t.id in :taskIds
+    """)
+  List<TaskStatus> findStatuses(@Param("taskIds") Collection<Long> taskIds);
+
+  record TaskStatus(Long taskId, String status) {
+  }
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("""

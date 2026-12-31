@@ -6,10 +6,11 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 interface CropCycleStageHistoryRepository extends JpaRepository<CropCycleStageHistory, Long> {
-  List<CropCycleStageHistory> findByCycleIdOrderByObservedOnDescIdDesc(Long cycleId);
+  List<CropCycleStageHistory> findByCycleIdInOrderByObservedOnDescIdDesc(Collection<Long> cycleIds);
 
   @Query("""
     select new com.yourco.agro.planting.CropCycleStageHistoryRepository$ClosureRecord(s.createdBy, s.notes)

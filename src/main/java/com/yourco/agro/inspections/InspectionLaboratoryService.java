@@ -10,7 +10,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -89,7 +88,7 @@ public class InspectionLaboratoryService {
     }
 
     inspections.requireWritable(inspection);
-    LocalDate today = sampleId == null ? LocalDate.now(ZoneOffset.UTC) : FarmBusinessDate.today();
+    LocalDate today = FarmBusinessDate.today();
     if (request.sampledOn().getYear() < 1 || request.resultOn().isBefore(request.sampledOn())
       || request.resultOn().isAfter(today)) {
       throw invalid("La fecha del resultado debe estar entre la fecha de la muestra y el día de hoy");

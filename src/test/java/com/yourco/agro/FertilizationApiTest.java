@@ -61,7 +61,8 @@ class FertilizationApiTest {
         "db/migration/V31__fertilization_application_inventory.sql",
         "db/migration/V36_1__inventory_product_names.sql",
         "db/migration/V36_2__fertilization_inventory_product.sql",
-        "db/migration/V49__fertilization_occurrence_changes.sql"
+        "db/migration/V49__fertilization_occurrence_changes.sql",
+        "db/migration/V53__analysis_interpretation_and_range_method.sql"
       );
       // H2 has no PostgreSQL named enums: field_event.event_type is TEXT in this schema, so bind it as text.
       factory.getJpaPropertyMap().put("hibernate.type_contributors", (TypeContributorList) () -> List.of(
@@ -182,7 +183,7 @@ class FertilizationApiTest {
   }
   @Test void agronomistCanCreateProfileAndReviewAnalysis() throws Exception {
     var profile = Map.of("farmId",10,"name","Banano suelo","crop","banana","variety","Valery","sampleType","SOIL","version","2026.1","source","Laboratorio local",
-      "ranges",List.of(Map.of("nutrient","K","unit","CMOL_KG","lowerBound",0.3,"upperBound",0.6),Map.of("nutrient","PH","unit","PH","lowerBound",5.5,"upperBound",6.5)));
+      "ranges",List.of(Map.of("nutrient","K","unit","CMOL_KG","method","acetato","lowerBound",0.3,"upperBound",0.6),Map.of("nutrient","PH","unit","PH","method","Agua","lowerBound",5.5,"upperBound",6.5)));
     mvc.perform(post("/api/v1/fertilization/profiles").with(authentication(login(2))).with(csrf()).contentType("application/json").content(json.writeValueAsString(profile)))
       .andExpect(status().isCreated()).andExpect(jsonPath("$.ranges.length()").value(2));
     long sampleId=created("analyses",analysis(),1).get("id").asLong();
@@ -191,6 +192,33 @@ class FertilizationApiTest {
     postAs("analyses/"+sampleId+"/review",Map.of("decision","CONFIRMED","notes","Revisado con el informe de laboratorio"),2)
       .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("CONFIRMED"));
     postAs("analyses/"+sampleId+"/review",Map.of("decision","CONFIRMED","notes","No autorizado"),1).andExpect(status().isForbidden());
+  }
+  private Map<String,Object> profile(String version, String method, double lower, double upper) {
+    return Map.of("farmId",10,"name","Banano suelo","crop","banana","sampleType","SOIL","version",version,"source","Laboratorio local",
+      "ranges",List.of(Map.of("nutrient","K","unit","CMOL_KG","method",method,"lowerBound",lower,"upperBound",upper)));
+  }
+  private ResultActions firstInterpretation() throws Exception {
+    return mvc.perform(get("/api/v1/fertilization?farmId=10").with(authentication(login(1)))).andExpect(status().isOk());
+  }
+  @Test void interpretationRequiresTheLaboratoryMethodOfTheRange() throws Exception {
+    created("analyses",analysis(),1);
+    created("profiles",profile("1","Mehlich 3",0.3,0.6),2);
+    firstInterpretation().andExpect(jsonPath("$.analyses[0].interpretations[0].status").value("UNKNOWN"))
+      .andExpect(jsonPath("$.analyses[0].interpretations[0].profileId").doesNotExist());
+    created("profiles",profile("2"," acetato ",0.3,0.6),2);
+    firstInterpretation().andExpect(jsonPath("$.analyses[0].interpretations[0].status").value("ADEQUATE"));
+  }
+  @Test void aNewProfileDoesNotChangeTheReadingOfAnEarlierAnalysis() throws Exception {
+    created("profiles",profile("1","Acetato",0.3,0.6),2);
+    created("analyses",analysis(),1);
+    created("profiles",profile("2","Acetato",0.5,0.9),2);
+    firstInterpretation().andExpect(jsonPath("$.analyses[0].interpretations[0].status").value("ADEQUATE"))
+      .andExpect(jsonPath("$.analyses[0].interpretations[0].profileVersion").value("1"));
+
+    created("analyses",analysis(),1);
+    firstInterpretation().andExpect(jsonPath("$.analyses[0].interpretations[0].status").value("LOW"))
+      .andExpect(jsonPath("$.analyses[0].interpretations[0].profileVersion").value("2"))
+      .andExpect(jsonPath("$.analyses[1].interpretations[0].profileVersion").value("1"));
   }
   @Test void approvalIsVersionedAndTaskGenerationIsIdempotent() throws Exception {
     long sampleId=created("analyses",analysis(),1).get("id").asLong();
@@ -282,10 +310,10 @@ class FertilizationApiTest {
       .andExpect(jsonPath("$.plans[0].followups[0].reviewedBy").value(2))
       .andExpect(jsonPath("$.plans[0].followups[0].reviewedAt").isString());
     postAs("plans/"+id+"/followups",Map.of("observations","No autorizado"),1).andExpect(status().isForbidden());
-    assertThat(service.latestSoil(12).get("id")).isEqualTo(nextId);
+    assertThat(service.latestSoils(List.of(12L)).get(12L).get("id")).isEqualTo(nextId);
     next.put("sampleType","FOLIAR"); created("analyses",next,1);
-    assertThat(service.latestSoil(12).get("id")).isEqualTo(nextId);
-    assertThat(service.latestSoil(15)).isNull();
+    assertThat(service.latestSoils(List.of(12L)).get(12L).get("id")).isEqualTo(nextId);
+    assertThat(service.latestSoils(List.of(15L)).get(15L)).isNull();
   }
   @Test void appliesOnlyTheBoundInventoryProductAndKeepsLongNames() throws Exception {
     long sampleId = created("analyses", analysis(), 1).get("id").asLong();

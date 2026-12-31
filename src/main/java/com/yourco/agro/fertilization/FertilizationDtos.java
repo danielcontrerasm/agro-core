@@ -71,7 +71,7 @@ public class FertilizationDtos {
     BigDecimal coveredHectares, BigDecimal pendingHectares, BigDecimal blockHectares, long unmappedApplicationCount) {}
   public record Followup(Long analysisId, @NotBlank @Size(max=4000) String observations) {}
   public record Review(@NotNull ReviewDecision decision, @NotBlank @Size(max=4000) String notes) {}
-  public record Range(@NotNull Nutrient nutrient, @NotNull Unit unit,
+  public record Range(@NotNull Nutrient nutrient, @NotNull Unit unit, @NotBlank @Size(max=150) String method,
     @NotNull @DecimalMin("0") BigDecimal lowerBound,
     @NotNull @DecimalMin("0") BigDecimal upperBound) {}
   public record Profile(@NotNull Long farmId, @NotBlank @Size(max=150) String name,

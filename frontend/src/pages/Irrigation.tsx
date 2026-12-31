@@ -13,6 +13,7 @@ import { Badge, Modal, Notice, Panel } from '../components/ui';
 import IrrigationDetails from '../components/IrrigationDetails';
 import IrrigationOverview from '../components/IrrigationOverview';
 import IrrigationExecutions from '../components/IrrigationExecutions';
+import WaterSimulationDialog from '../components/WaterSimulationDialog';
 import '../fertilization.css';
 
 type ManagementRecord = IrrigationWaterSource | IrrigationWaterQuality | IrrigationInfrastructure | IrrigationWaterBalance | IrrigationMaintenance | IrrigationSensorCheck;
@@ -71,6 +72,8 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [tab, setTab] = useState<IrrigationTab>('summary');
+  const [waterOpen, setWaterOpen] = useState(false);
+  const [readingsCurrent, setReadingsCurrent] = useState(false);
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [detail, setDetail] = useState<IrrigationExecution | IrrigationPlan | IrrigationSector>();
@@ -79,10 +82,12 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [photoBusy, setPhotoBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   useEffect(() => {
+    setWaterOpen(false);
+    setReadingsCurrent(false);
     let active = true; setLoading(true); setRecords(emptyIrrigation()); setError(''); setLoadError(''); setEditor(undefined); setDetail(undefined);
     const people = demo ? Promise.resolve([{ userId: 1, name: profile.user.name, email: profile.user.email, role: 'ADMIN' as const }, { userId: 2, name: 'María Rodríguez', email: 'maria@demo.local', role: 'WORKER' as const }]) : manager ? api.members(farmId) : Promise.resolve([]);
     Promise.all([demo ? Promise.resolve(readIrrigationDemo()) : api.irrigation(farmId), people, demo ? Promise.resolve([]) : api.sensorDevices(farmId)]).then(([result, users, sensorDevices]) => {
-      if (active) { setRecords(result); setMembers(users); setDevices(sensorDevices as Device[]); }
+      if (active) { setRecords(result); setReadingsCurrent(true); setMembers(users); setDevices(sensorDevices as Device[]); }
     }).catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : 'No se pudo cargar el riego.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [demo, farmId, manager, profile.user.id, profile.user.name, profile.user.email]);
@@ -124,8 +129,13 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       await operation();
       setEditor(undefined);
       if (!demo) {
+        // A saved sensor check may invalidate the previous reading even if reloading fails.
+        setReadingsCurrent(false);
         try {
-          await Promise.all([api.irrigation(farmId).then(setRecords), refreshTasks && app.refresh(true)]);
+          await Promise.all([api.irrigation(farmId).then(result => {
+            setRecords(result);
+            setReadingsCurrent(true);
+          }), refreshTasks && app.refresh(true)]);
         } catch {
           throw new Error('El registro se guardó. Recarga para actualizar la vista.');
         }
@@ -353,6 +363,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       <header className="module-heading">
         <div><h1>Riego</h1><p>Gestiona sectores, consulta la humedad del suelo y programa ejecuciones de riego.</p></div>
         <div className="module-heading-actions">
+          <button type="button" className="button secondary" onClick={() => setWaterOpen(true)}><Droplets size={16} />Probar Water AI</button>
           <button className="button secondary" disabled={loading || !!loadError} onClick={exportCsv}><Download size={16} />Exportar CSV</button>
           {tab === 'summary' && manager && <button className="button" disabled={!sectors.length} onClick={() => open({ kind: 'plan' })}><CalendarDays size={16} />Programar riego</button>}
         </div>
@@ -453,6 +464,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     </div>}
     </div>}
     </section>
+    {waterOpen && <WaterSimulationDialog key={`${mode}-${farmId}`} sectors={readingsCurrent ? sectors : []} demo={demo} onClose={() => setWaterOpen(false)} />}
     {editor && <Modal className="farm-work-modal water-modal irrigation-editor" title={editor.kind === 'sector' ? 'Nuevo sector de riego' : editor.kind === 'measurement' ? 'Nueva medición de humedad' : editor.kind === 'plan' ? 'Programar riego' : editor.kind === 'recurringSchedule' ? editor.record ? 'Editar recurrencia' : 'Nueva recurrencia' : editor.kind === 'recurringAction' ? editor.action === 'PAUSED' ? 'Pausar recurrencia' : editor.action === 'ACTIVE' ? 'Reanudar recurrencia' : 'Anular recurrencia' : editor.kind === 'waterSource' ? editor.record ? 'Editar fuente de agua' : 'Registrar fuente de agua' : editor.kind === 'quality' ? editor.record ? 'Editar calidad del agua' : 'Registrar calidad del agua' : editor.kind === 'infrastructure' ? editor.record ? 'Editar infraestructura hidráulica' : 'Registrar infraestructura hidráulica' : editor.kind === 'balance' ? editor.record ? 'Editar balance hídrico' : 'Registrar balance hídrico' : editor.kind === 'maintenance' ? editor.record ? 'Editar mantenimiento' : 'Programar mantenimiento' : editor.kind === 'sensorCheck' ? editor.record ? 'Editar verificación del sensor' : 'Verificar calibración del sensor' : editor.kind === 'execution' ? 'Registrar ejecución de riego' : editor.kind === 'reschedule' ? 'Reprogramar por lluvia' : editor.kind === 'thresholds' ? 'Configurar límites del sector' : 'Anular programación'} onClose={() => { if (!busy) setEditor(undefined); }} wide><form className="irrigation-form" onSubmit={submit}><fieldset className="irrigation-form-fields" disabled={busy}>{error && <p className="form-error" role="alert">{error}</p>}
       {editor.kind === 'sector' && <>
         <IrrigationFormSection title="Identificación del sector">
@@ -660,7 +672,7 @@ function WaterManagement({ records, manager, onOpen, sectors, blockName, filter,
       <Panel title="Fuentes de agua"><div className="table-wrap"><table><thead><tr><th>Fuente</th><th>Tipo</th><th>Capacidad</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{(records.waterSources ?? []).map(source => <tr key={source.id}><td><strong>{source.name}</strong><br /><small>{source.notes || 'Sin notas'}</small></td><td>{readable(source.sourceType, sourceTypeLabels)}</td><td>{source.capacityM3 != null ? `${source.capacityM3} m³` : 'Sin capacidad'}</td><td><Badge tone={source.active ? 'green' : 'neutral'}>{source.active ? 'Activa' : 'Inactiva'}</Badge></td><td>{edit('waterSource', source)}</td></tr>)}</tbody></table></div>{!(records.waterSources ?? []).length && <p className="muted">No hay fuentes registradas. Crea una para asociar calidad e infraestructura.</p>}</Panel>
       <Panel title="Calidad del agua"><div className="table-wrap"><table><thead><tr><th>Fuente</th><th>Fecha</th><th>pH</th><th>Conductividad</th><th>Salinidad</th><th>Sólidos</th><th>Referencia</th><th>Acciones</th></tr></thead><tbody>{(records.waterQuality ?? []).map(sample => <tr key={sample.id}><td>{sourceNames.get(sample.sourceId) ?? `Fuente #${sample.sourceId}`}</td><td>{sample.sampledOn}</td><td>{sample.ph ?? '—'}</td><td>{sample.conductivityDsM != null ? `${sample.conductivityDsM} dS/m` : '—'}</td><td>{sample.salinityPpm != null ? `${sample.salinityPpm} ppm` : '—'}</td><td>{sample.suspendedSolidsMgL != null ? `${sample.suspendedSolidsMgL} mg/L` : '—'}</td><td>{sample.laboratoryReference || 'Sin referencia'}</td><td>{edit('quality', sample)}</td></tr>)}</tbody></table></div>{!(records.waterQuality ?? []).length && <p className="muted">Registra el análisis de laboratorio de cada fuente para conservar el control de calidad.</p>}</Panel>
       <Panel title="Infraestructura hidráulica"><div className="table-wrap"><table><thead><tr><th>Activo</th><th>Tipo</th><th>Ubicación</th><th>Fuente</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{infrastructure.map(asset => <tr key={asset.id}><td><strong>{asset.code}</strong><br /><small>{asset.notes || 'Sin notas'}</small></td><td>{readable(asset.assetType, assetTypeLabels)}</td><td>{asset.blockId != null ? blockName(asset.blockId) : 'Finca / general'}</td><td>{asset.sourceId != null ? sourceNames.get(asset.sourceId) ?? `Fuente #${asset.sourceId}` : 'Sin fuente'}</td><td><Badge tone={asset.status === 'ACTIVE' ? 'green' : asset.status === 'MAINTENANCE' ? 'gold' : 'neutral'}>{readable(asset.status, assetStatusLabels)}</Badge></td><td>{edit('infrastructure', asset)}</td></tr>)}</tbody></table></div>{!infrastructure.length && <p className="muted">No hay activos hidráulicos para el filtro seleccionado.</p>}</Panel>
-      <Panel title="Balances hídricos"><div className="table-wrap"><table><thead><tr><th>Sector</th><th>Fecha</th><th>Lluvia</th><th>Aplicado / requerido</th><th>Déficit</th><th>Acciones</th></tr></thead><tbody>{balances.map(balance => <tr key={balance.id}><td>{sectors.find(sector => sector.id === balance.sectorId)?.name ?? `Sector #${balance.sectorId}`}</td><td>{balance.balanceDate}</td><td>{balance.rainfallMm} mm</td><td>{balance.appliedVolumeM3 ?? '—'} / {balance.requiredVolumeM3 ?? '—'} m³</td><td>{balance.deficitMm != null ? `${balance.deficitMm} mm` : 'No calculado'}</td><td>{edit('balance', balance)}</td></tr>)}</tbody></table></div>{!balances.length && <p className="muted">No hay balances para el sector seleccionado.</p>}</Panel>
+      <Panel title="Balances hídricos"><div className="table-wrap"><table><thead><tr><th>Sector</th><th>Fecha</th><th>Lluvia</th><th>Aplicado / requerido</th><th>Déficit</th><th>Acciones</th></tr></thead><tbody>{balances.map(balance => <tr key={balance.id}><td>{sectors.find(sector => sector.id === balance.sectorId)?.name ?? `Sector #${balance.sectorId}`}</td><td>{balance.balanceDate}</td><td>{balance.rainfallMm} mm</td><td>{balance.appliedVolumeM3 ?? '—'} / {balance.requiredVolumeM3 ?? '—'} m³</td><td>{balance.deficitMm != null ? `${balance.deficitMm} mm` : 'No calculado'}{balance.deficitNeedsReview && <small>Revisa este déficit: coincide con la diferencia en m³</small>}</td><td>{edit('balance', balance)}</td></tr>)}</tbody></table></div>{!balances.length && <p className="muted">No hay balances para el sector seleccionado.</p>}</Panel>
       <Panel title="Mantenimiento"><div className="table-wrap"><table><thead><tr><th>Actividad</th><th>Fecha</th><th>Activo / sector</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{maintenance.map(item => <tr key={item.id}><td><strong>{readable(item.maintenanceType, maintenanceTypeLabels)}</strong><br /><small>{item.notes || 'Sin notas'}</small></td><td>{item.scheduledOn}{item.completedOn && <><br /><small>Completado: {item.completedOn}</small></>}</td><td>{item.infrastructureId != null ? assetNames.get(item.infrastructureId) ?? `Activo #${item.infrastructureId}` : item.sectorId != null ? sectors.find(sector => sector.id === item.sectorId)?.name ?? `Sector #${item.sectorId}` : 'General'}</td><td><Badge tone={item.status === 'COMPLETED' ? 'green' : item.status === 'BLOCKED' ? 'red' : 'gold'}>{readable(item.status, maintenanceStatusLabels)}</Badge></td><td>{edit('maintenance', item)}</td></tr>)}</tbody></table></div>{!maintenance.length && <p className="muted">No hay mantenimientos para el sector seleccionado.</p>}</Panel>
       <Panel title="Calibración de sensores"><div className="table-wrap"><table><thead><tr><th>Sector</th><th>Sensor</th><th>Fecha</th><th>Estado</th><th>Referencia / observado</th><th>Acciones</th></tr></thead><tbody>{checks.map(check => <tr key={check.id}><td>{sectors.find(sector => sector.id === check.sectorId)?.name ?? `Sector #${check.sectorId}`}</td><td>{sensorNames.get(check.sensorDeviceId) ?? `Sensor #${check.sensorDeviceId}`}</td><td>{check.checkedOn}</td><td><Badge tone={check.calibrationStatus === 'VALID' ? 'green' : 'red'}>{readable(check.calibrationStatus, calibrationStatusLabels)}</Badge></td><td>{check.referenceValue ?? '—'} / {check.observedValue ?? '—'}</td><td>{edit('sensorCheck', check)}</td></tr>)}</tbody></table></div>{!checks.length && <p className="muted">No hay verificaciones para el sector seleccionado.</p>}</Panel>
     </div>

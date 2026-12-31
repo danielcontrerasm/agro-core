@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.inspections.InspectionController;
@@ -27,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -63,7 +63,7 @@ class InspectionMonitoringApiTest {
 
   @BeforeEach
   void seed() {
-    today = LocalDate.now(ZoneOffset.UTC);
+    today = FarmBusinessDate.today();
     queries.execute("INSERT INTO farm VALUES (10, 'Norte'), (20, 'Sur')");
     queries.execute("INSERT INTO field VALUES (11, 10), (21, 20)");
     queries.execute("INSERT INTO block VALUES (12, 11, 10), (14, 11, 20), (22, 21, 30)");
@@ -198,13 +198,27 @@ class InspectionMonitoringApiTest {
     write(post(PLANS), 2, request).andExpect(status().isConflict());
   }
 
+  @Test
+  void eveningVisitCountsOnItsColombianDay() throws Exception {
+    LocalDate visitDay = today.minusDays(2);
+    write(post(PLANS), 2, plan(visitDay, 12, "weevils", 7, 30)).andExpect(status().isCreated());
+    var payload = Map.<String, Object>of("blockId", 12, "problemCode", "WEEVILS",
+      "inspectedAt", FarmBusinessDate.startOf(visitDay).plusSeconds(20 * 3600), "inspectedPlants", 20, "affectedPlants", 1,
+      "affectedAreaHa", 0.1, "symptoms", "Observación de las 20:00", "severityPercent", 2,
+      "severityMethod", "Evaluación visual", "nextVisit", visitDay);
+    write(post("/api/v1/inspections"), 1, payload).andExpect(status().isOk());
+
+    getList(PLANS, 1).andExpect(jsonPath("$[0].lastInspectionDate").value(visitDay.toString()))
+      .andExpect(jsonPath("$[0].nextDueDate").value(visitDay.plusDays(7).toString()));
+  }
+
   private ResultActions getList(String path, long user) throws Exception {
     return mvc.perform(get(path).param("farmId", "10").with(authentication(login(user)))).andExpect(status().isOk());
   }
 
   private long visit(long block, Long row, String problem, LocalDate day, int affected) throws Exception {
     var payload = new java.util.HashMap<String, Object>(Map.of(
-      "blockId", block, "problemCode", problem, "inspectedAt", day.atStartOfDay().toInstant(ZoneOffset.UTC),
+      "blockId", block, "problemCode", problem, "inspectedAt", FarmBusinessDate.startOf(day),
       "inspectedPlants", 20, "affectedPlants", affected, "affectedAreaHa", 0.1,
       "symptoms", "Observación de prueba", "severityPercent", 2, "severityMethod", "Evaluación visual",
       "nextVisit", day.plusDays(7)));

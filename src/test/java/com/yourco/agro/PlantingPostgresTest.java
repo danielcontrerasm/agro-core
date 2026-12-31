@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -747,7 +748,7 @@ class PlantingPostgresTest {
   void createCycleFollowsTheBlockRowAndTheActiveRegionalCalendar() throws Exception {
     queries.execute("UPDATE farm SET region='Magdalena' WHERE id=?", farmId);
     long cropId = createCrop("PLATANO-CAL");
-    var today = LocalDate.now();
+    var today = FarmBusinessDate.today();
     var offSeason = today.plusMonths(6);
     var rule = new java.util.HashMap<String, Object>(Map.of("farmId", farmId, "region", " Magdalena ",
       "cropId", cropId, "seasonName", "Lluvias", "windowFromMonth", offSeason.getMonthValue(), "windowFromDay", 1,

@@ -1,0 +1,90 @@
+.water-trial {
+  --trial-green: #00685e;
+  --trial-blue: #185bb4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  color: var(--text-ink);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+}
+
+.water-trial :focus-visible { outline: 2px solid var(--trial-green); outline-offset: 3px; }
+.water-trial h3 { margin: 0; font-size: 1rem; line-height: 1.4; }
+.water-trial p { margin: 0; color: var(--text-muted); font-size: var(--text-caption); line-height: 1.5; }
+.water-trial a { color: var(--trial-blue); text-decoration: underline; }
+.water-trial :is(dl, dd, figure) { margin: 0; }
+.water-trial dd { color: var(--text-ink); font-weight: 700; }
+.water-trial dt { color: #405f68; font-size: var(--text-caption); }
+.water-trial-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px 14px; }
+.water-trial-controls label { display: grid; gap: 5px; min-width: 0; }
+.water-trial-controls select { width: 100%; padding: 8px 10px; background-color: #fff; border: 1px solid #a7bcc5; border-radius: 8px; }
+
+.water-trial-forecast {
+  background: linear-gradient(110deg, #edf8f4, #f0f6ff);
+  border: 1px solid #d5e8e7;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.water-trial-forecast h3 { color: #164952; }
+.water-trial-predictions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.water-trial-predictions dl { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; flex: 1 1 270px; }
+.water-trial-predictions dd { line-height: 1.3; font-size: clamp(1.2rem, 3vw, 1.55rem); }
+.water-trial-predictions dl > div:first-child dd { color: var(--trial-blue); }
+.water-trial-predictions .button { background: var(--trial-green); color: #fff; }
+.water-trial-predictions .button:hover { background: #004e46; }
+.water-trial .water-trial-errors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #c6dddf;
+}
+.water-trial-errors dd { font-size: 1rem; color: var(--trial-green); }
+
+.water-trial-analysis { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 34%); gap: 18px; }
+.water-trial-chart figcaption > div { display: flex; gap: 6px 16px; flex-wrap: wrap; margin: 6px 0 10px; }
+.water-trial-chart span { display: inline-flex; align-items: center; gap: 7px; font-size: var(--text-caption); }
+.water-trial-chart span::before { content: ''; width: 20px; border-top: 3px dashed var(--trial-blue); }
+.water-trial-chart span + span::before { border-top: 3px solid var(--trial-green); }
+.water-trial-chart svg { display: block; width: calc(100% - 78px); height: 148px; margin-left: 54px; overflow: visible; }
+.water-trial-chart text { font-size: 12px; fill: #465f70; }
+.water-trial-inputs { padding-left: 16px; border-left: 1px solid #dce7e9; }
+.water-trial-inputs dl { margin: 8px 0 10px; display: grid; gap: 5px; }
+.water-trial-inputs dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 6px; }
+.water-trial-inputs .button { width: 100%; color: var(--trial-green); border-color: #a7c9c3; }
+
+.water-trial-summary { border-top: 1px solid #dce7e9; padding-top: 12px; }
+.water-trial-summary summary { cursor: pointer; color: var(--trial-green); font-weight: 700; width: fit-content; }
+.water-trial-summary p { margin-top: 8px; }
+.modal .water-trial-summary table { width: 100%; min-width: 0; margin-top: 10px; }
+.modal .water-trial-summary table :is(th, td) {
+  padding: 8px;
+  text-align: right;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--text-caption);
+}
+.modal .water-trial-summary table th:first-child { text-align: left; }
+.modal .water-trial-summary thead th { background: #eff6f6; color: #194c53; }
+.modal .water-trial-summary tbody th { font-weight: 600; background: none; }
+
+@media (max-width: 720px) {
+  .water-trial-analysis { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .water-trial-inputs { padding: 12px 0 0; border-top: 1px solid #dce7e9; border-left: 0; }
+  .water-trial-inputs dl { grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  .water-trial-inputs dl > div { display: block; }
+}
+@media (max-width: 540px) {
+  .water-trial-controls { grid-template-columns: minmax(0, 1fr); }
+  .water-trial-forecast { padding: 12px; }
+  .water-trial-predictions .button { width: 100%; }
+  .water-trial-predictions dl > div { display: flex; flex-direction: column; justify-content: space-between; }
+  .water-trial .water-trial-errors { grid-template-columns: 1fr; }
+  .water-trial-errors > div { display: flex; flex-wrap: wrap; gap: 0 4px; justify-content: space-between; align-items: baseline; }
+  .modal .water-trial-summary table :is(th, td) { padding: 7px 4px; white-space: normal; }
+}
+@media (max-width: 370px) {
+  .water-trial-chart g:nth-of-type(2n + 6):not(:last-child) text { visibility: hidden; }
+}

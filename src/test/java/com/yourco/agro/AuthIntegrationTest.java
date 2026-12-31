@@ -177,11 +177,9 @@ class AuthIntegrationTest {
   void farmAndFieldListsOnlyReturnMembershipData() throws Exception {
     var session = login("worker");
     Farm farm = new Farm(); farm.setId(10L); farm.setName("North");
-    Farm other = new Farm(); other.setId(20L);
     Field field = new Field(); field.setId(11L); field.setFarm(farm);
-    Field foreignField = new Field(); foreignField.setId(21L); foreignField.setFarm(other);
     when(farmRepo.findAllById(List.of(10L))).thenReturn(List.of(farm));
-    when(fieldRepo.findAll()).thenReturn(List.of(field, foreignField));
+    when(fieldRepo.findByFarm_IdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(field));
     mvc.perform(get("/api/v1/farms").session(session)).andExpect(status().isOk())
       .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(10));
     mvc.perform(get("/api/v1/fields").session(session)).andExpect(status().isOk())

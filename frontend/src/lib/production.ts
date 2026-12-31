@@ -62,6 +62,7 @@ export type ProductionRecord = {
   rejectedQuantity?: number;
   rejectedReason?: string;
   notes?: string;
+  version?: number;
 };
 
 export const productionKey = 'production-v1';

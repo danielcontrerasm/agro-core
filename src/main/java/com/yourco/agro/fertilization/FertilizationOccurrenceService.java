@@ -16,7 +16,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -81,12 +83,14 @@ public class FertilizationOccurrenceService {
     return getResult(planId, taskId);
   }
 
-  List<Occurrence> listOccurrences(long planId, boolean approvedRecurring) {
-    var historyByOccurrence = repository.listPlanHistory(planId).stream().collect(Collectors.groupingBy(
+  /** The occurrences of each plan. Only those of the given recurring approved plans can be rescheduled. */
+  Map<Long, List<Occurrence>> listOccurrences(Collection<Long> planIds, Set<Long> approvedRecurringIds) {
+    var historyByOccurrence = repository.listPlanHistory(planIds).stream().collect(Collectors.groupingBy(
       AuditEntry::occurrenceId, Collectors.mapping(AuditEntry::change, Collectors.toList())));
     LocalDate today = FarmBusinessDate.today();
-    return repository.listOccurrences(planId).stream().map(occurrence -> presentOccurrence(occurrence, approvedRecurring, today,
-      historyByOccurrence.getOrDefault(occurrence.id(), List.of()))).toList();
+    return repository.listOccurrences(planIds).stream().collect(Collectors.groupingBy(ScheduledOccurrence::planId,
+      Collectors.mapping(occurrence -> presentOccurrence(occurrence, approvedRecurringIds.contains(occurrence.planId()), today,
+        historyByOccurrence.getOrDefault(occurrence.id(), List.of())), Collectors.toList())));
   }
 
   boolean isBalanceCanceled(long planId, long taskId) {

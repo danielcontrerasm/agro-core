@@ -9,6 +9,11 @@ import com.yourco.agro.events.entity.FieldEvent;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.ManualReading;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.MoistureReading;
+import com.yourco.agro.irrigation.IrrigationPlanRepository.ExecutedTotals;
+import com.yourco.agro.irrigation.IrrigationPlanRepository.GeneratedTotals;
+import com.yourco.agro.irrigation.IrrigationPlanRepository.Occurrence;
+import com.yourco.agro.irrigation.IrrigationRecurringScheduleHistoryRepository.HistoryCount;
+import com.yourco.agro.irrigation.IrrigationTaskRepository.TaskStatus;
 import com.yourco.agro.tasks.FarmTask;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
@@ -19,6 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.*;
 import java.time.*;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import static com.yourco.agro.irrigation.IrrigationDtos.*;
 
 @Service
@@ -138,17 +145,29 @@ public class IrrigationService {
     config.put("condition", condition(config, latest, now));
     return config;
   }
-  public List<Map<String,Object>> forBlock(long blockId) {
-    access.require(access.blockFarm(blockId),false);
-    return records.sectors().findByBlockIdOrderByIdAsc(blockId).stream().map(this::sectorStatus).toList();
+  /** The sectors of each block with their current moisture. The caller must have checked access to the blocks. */
+  public Map<Long,List<Map<String,Object>>> sectorsByBlock(Collection<Long> blockIds) {
+    return records.sectors().findByBlockIdInOrderByIdAsc(blockIds).stream()
+      .collect(Collectors.groupingBy(IrrigationSector::getBlockId, Collectors.mapping(this::sectorStatus, Collectors.toList())));
   }
-  private Map<String,Object> presentPlan(IrrigationPlan plan) {
+  private Map<String,Object> presentPlan(IrrigationPlan plan) { return presentPlans(List.of(plan)).get(0); }
+  private List<Map<String,Object>> presentPlans(List<IrrigationPlan> plans) {
+    var planIds = plans.stream().map(IrrigationPlan::getId).toList();
+    var taskIds = plans.stream().map(IrrigationPlan::getTaskId).filter(Objects::nonNull).toList();
+    var totalsByPlan = records.plans().sumExecutions(planIds).stream()
+      .collect(Collectors.toMap(ExecutedTotals::planId, Function.identity()));
+    var statusByTask = records.tasks().findStatuses(taskIds).stream()
+      .collect(Collectors.toMap(TaskStatus::taskId, TaskStatus::status));
+    return plans.stream()
+      .map(plan -> presentPlan(plan, totalsByPlan.get(plan.getId()), statusByTask.get(plan.getTaskId()))).toList();
+  }
+  private Map<String,Object> presentPlan(IrrigationPlan plan,ExecutedTotals executed,String taskStatus) {
     var value=present(plan.getDetails(),plan.getId(),plan.getCreatedBy(),plan.getCreatedAt()); value.put("version",plan.getVersion()); value.put("taskId",plan.getTaskId()); value.put("status",plan.getStatus());
     value.put("recurringScheduleId",plan.getRecurringScheduleId()); value.put("occurrenceOn",plan.getOccurrenceOn());
     value.put("canceledBy",plan.getCanceledBy()); value.put("cancelReason",plan.getCancelReason()); value.put("canceledAt",plan.getCanceledAt());
-    value.put("actualVolumeM3",records.plans().sumExecutedVolumeM3(plan.getId()));
-    value.put("actualDurationMinutes",records.plans().sumExecutedDurationMinutes(plan.getId()));
-    if (plan.getTaskId()!=null) value.put("taskStatus",records.tasks().findStatus(plan.getTaskId()).orElse(null));
+    value.put("actualVolumeM3",executed==null?BigDecimal.ZERO:executed.volumeM3());
+    value.put("actualDurationMinutes",executed==null?BigDecimal.ZERO:executed.durationMinutes());
+    if (plan.getTaskId()!=null) value.put("taskStatus",taskStatus);
     return value;
   }
   private long scheduleFarm(IrrigationRecurringSchedule schedule) {
@@ -195,26 +214,48 @@ public class IrrigationService {
     return dates;
   }
   private List<Map<String,Object>> preview(IrrigationRecurringSchedule schedule,LocalDate from,LocalDate until) {
+    return preview(schedule,from,until,records.plans().findOccurrences(List.of(schedule.getId()),from,until));
+  }
+  private List<Map<String,Object>> preview(IrrigationRecurringSchedule schedule,LocalDate from,LocalDate until,List<Occurrence> occurrences) {
+    var generatedByDate=new HashMap<LocalDate,Occurrence>();
+    for (var occurrence: occurrences) generatedByDate.putIfAbsent(occurrence.occurrenceOn(),occurrence);
     var result=new ArrayList<Map<String,Object>>();
     for (var date: occurrenceDates(schedule,from,until)) {
       var value=new LinkedHashMap<String,Object>(); value.put("date",date.toString());
-      var generated=records.plans().findOccurrences(schedule.getId(),date).stream().findFirst().orElse(null);
+      var generated=generatedByDate.get(date);
       value.put("generated",generated!=null); value.put("planId",generated==null?null:generated.id()); value.put("taskId",generated==null?null:generated.taskId()); value.put("status",generated==null?null:generated.status()); result.add(value);
     }
     return result;
   }
-  private Map<String,Object> presentRecurringSchedule(IrrigationRecurringSchedule schedule) {
+  private Map<String,Object> presentRecurringSchedule(IrrigationRecurringSchedule schedule) { return presentRecurringSchedules(List.of(schedule)).get(0); }
+  private List<Map<String,Object>> presentRecurringSchedules(List<IrrigationRecurringSchedule> schedules) {
+    var ids = schedules.stream().map(IrrigationRecurringSchedule::getId).toList();
+    LocalDate today = FarmBusinessDate.today();
+    LocalDate horizon = today.plusDays(30);
+    var occurrencesBySchedule = records.plans().findOccurrences(ids, today, horizon).stream()
+      .collect(Collectors.groupingBy(Occurrence::scheduleId));
+    var generatedBySchedule = records.plans().countGenerated(ids).stream()
+      .collect(Collectors.toMap(GeneratedTotals::scheduleId, Function.identity()));
+    var changesBySchedule = records.scheduleHistory().countChanges(ids).stream()
+      .collect(Collectors.toMap(HistoryCount::scheduleId, HistoryCount::changes));
+    return schedules.stream().map(schedule -> {
+      long id = schedule.getId();
+      var upcoming = preview(schedule, today, horizon, occurrencesBySchedule.getOrDefault(id, List.of()));
+      return presentRecurringSchedule(schedule, upcoming, generatedBySchedule.get(id), changesBySchedule.getOrDefault(id, 0L));
+    }).toList();
+  }
+  private Map<String,Object> presentRecurringSchedule(IrrigationRecurringSchedule schedule,List<Map<String,Object>> upcoming,GeneratedTotals generated,long changes) {
     var value=new LinkedHashMap<String,Object>();
     value.put("id",schedule.getId()); value.put("sectorId",schedule.getSectorId()); value.put("startDate",schedule.getStartDate()); value.put("endDate",schedule.getEndDate());
     value.put("scheduledTime",schedule.getScheduledTime()); value.put("recurrenceUnit",schedule.getRecurrenceUnit()); value.put("recurrenceInterval",schedule.getRecurrenceInterval());
     value.put("durationMinutes",schedule.getDurationMinutes()); value.put("volumeM3",schedule.getVolumeM3()); value.put("assigneeId",schedule.getAssigneeId());
     value.put("justification",schedule.getJustification()); value.put("instructions",schedule.getInstructions()); value.put("status",schedule.getStatus()); value.put("version",schedule.getVersion());
     value.put("createdBy",schedule.getCreatedBy()); value.put("createdAt",schedule.getCreatedAt()); value.put("cancelReason",schedule.getCancelReason()); value.put("canceledAt",schedule.getCanceledAt());
-    var upcoming=preview(schedule,LocalDate.now(),LocalDate.now().plusDays(30)); value.put("upcoming",upcoming);
+    value.put("upcoming",upcoming);
     value.put("nextOccurrence",upcoming.stream().filter(item -> !Boolean.TRUE.equals(item.get("generated"))).map(item -> item.get("date")).findFirst().orElse(null));
-    value.put("generatedCount",Math.toIntExact(records.plans().countByRecurringScheduleId(schedule.getId())));
-    value.put("taskCount",Math.toIntExact(records.plans().countByRecurringScheduleIdAndTaskIdIsNotNull(schedule.getId())));
-    value.put("historyCount",Math.toIntExact(records.scheduleHistory().countByScheduleId(schedule.getId())));
+    value.put("generatedCount",generated==null?0:Math.toIntExact(generated.planCount()));
+    value.put("taskCount",generated==null?0:Math.toIntExact(generated.taskCount()));
+    value.put("historyCount",Math.toIntExact(changes));
     return value;
   }
   private void history(long scheduleId,String action,String details,long userId) {
@@ -259,15 +300,15 @@ public class IrrigationService {
   public Map<String,Object> list(long farmId) {
     access.require(farmId,false);
     var sectors=records.sectors().findFarmSectors(farmId);
-    var plans=records.plans().findFarmPlans(farmId).stream().map(this::presentPlan).toList();
+    var plans=presentPlans(records.plans().findFarmPlans(farmId));
     var executions=records.executions().findFarmExecutions(farmId).stream().map(this::presentExecution).toList();
     var sources=listing(records.waterSources().findByFarmIdOrderByNameAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_SOURCE_LISTING);
     var quality=listing(records.waterQuality().findFarmQuality(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_QUALITY_LISTING);
     var infrastructure=listing(records.infrastructure().findByFarmIdOrderByCodeAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.INFRASTRUCTURE_LISTING);
-    var balances=listing(records.waterBalances().findFarmBalances(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_BALANCE_LISTING);
+    var balances=presentBalances(records.waterBalances().findFarmBalances(farmId),sectors);
     var maintenance=listing(records.maintenance().findFarmMaintenance(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.MAINTENANCE_LISTING);
     var sensorChecks=listing(records.sensorChecks().findFarmChecks(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SENSOR_CHECK_LISTING);
-    var recurringSchedules=records.recurringSchedules().findFarmSchedules(farmId).stream().map(this::presentRecurringSchedule).toList();
+    var recurringSchedules=presentRecurringSchedules(records.recurringSchedules().findFarmSchedules(farmId));
     var result=new LinkedHashMap<String,Object>(); result.put("sectors",sectors.stream().map(this::sectorStatus).toList()); result.put("measurements",sectors.stream().flatMap(row -> measurements(row).stream()).toList()); result.put("plans",plans); result.put("executions",executions); result.put("recurringSchedules",recurringSchedules); result.put("waterSources",sources); result.put("waterQuality",quality); result.put("infrastructure",infrastructure); result.put("waterBalances",balances); result.put("maintenance",maintenance); result.put("sensorChecks",sensorChecks); return result;
   }
 
@@ -278,7 +319,7 @@ public class IrrigationService {
     schedule.setRecurrenceUnit(request.recurrenceUnit().name()); schedule.setRecurrenceInterval(request.recurrenceInterval()); schedule.setDurationMinutes(request.durationMinutes()); schedule.setVolumeM3(request.volumeM3());
     schedule.setAssigneeId(request.assigneeId()); schedule.setJustification(request.justification().trim()); schedule.setInstructions(request.instructions().trim()); schedule.setCreatedBy(access.userId());
     var current=records.recurringSchedules().insertAndReload(schedule); long id=current.getId(); history(id,"CREATED",encode(request),access.userId());
-    if (!request.endDate().isBefore(LocalDate.now())) generateLocked(current,LocalDate.now(),LocalDate.now().plusDays(30),access.userId());
+    if (!request.endDate().isBefore(FarmBusinessDate.today())) generateLocked(current,FarmBusinessDate.today(),FarmBusinessDate.today().plusDays(30),access.userId());
     return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   @Transactional public Map<String,Object> updateRecurringSchedule(long id,RecurringScheduleUpdate request) {
@@ -289,7 +330,7 @@ public class IrrigationService {
     if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"UPDATED",encode(request),access.userId()); return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   @Transactional public Map<String,Object> generateRecurringSchedule(long id,LocalDate from,LocalDate until) {
-    var current=recurringSchedule(id,true,true); LocalDate start=from==null?LocalDate.now():from; LocalDate end=until==null?start.plusDays(30):until; int created=generateLocked(current,start,end,access.userId());
+    var current=recurringSchedule(id,true,true); LocalDate start=from==null?FarmBusinessDate.today():from; LocalDate end=until==null?start.plusDays(30):until; int created=generateLocked(current,start,end,access.userId());
     var result=presentRecurringSchedule(requireRecurringSchedule(id)); result.put("generatedNow",created); return result;
   }
   @Transactional public Map<String,Object> changeRecurringScheduleStatus(long id,String status,RecurringScheduleAction request) {
@@ -300,13 +341,13 @@ public class IrrigationService {
     if (changed==0) throw conflict("La recurrencia cambió; actualiza la vista"); history(id,"PAUSED".equals(status)?"PAUSED":"ACTIVE".equals(status)?"RESUMED":"CANCELED",encode(request),access.userId()); return presentRecurringSchedule(requireRecurringSchedule(id));
   }
   public List<Map<String,Object>> previewRecurringSchedule(long id,LocalDate from,LocalDate until) {
-    var current=recurringSchedule(id,false,false); LocalDate start=from==null?LocalDate.now():from; LocalDate end=until==null?start.plusDays(30):until; validateRecurringWindow(start,end); return preview(current,start,end);
+    var current=recurringSchedule(id,false,false); LocalDate start=from==null?FarmBusinessDate.today():from; LocalDate end=until==null?start.plusDays(30):until; validateRecurringWindow(start,end); return preview(current,start,end);
   }
   public List<Map<String,Object>> recurringScheduleHistory(long id) {
     recurringSchedule(id,false,false);
     return listing(records.scheduleHistory().findByScheduleIdOrderByCreatedAtDescIdDesc(id).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SCHEDULE_HISTORY_LISTING);
   }
-  public List<Long> activeRecurringScheduleIds() { return records.recurringSchedules().findActiveIds(LocalDate.now()); }
+  public List<Long> activeRecurringScheduleIds() { return records.recurringSchedules().findActiveIds(FarmBusinessDate.today()); }
   @Transactional public void generateRecurringAutomatically(long id,LocalDate from,LocalDate until) {
     var current=records.recurringSchedules().lockById(id).orElseThrow(this::notFound); if ("ACTIVE".equals(current.getStatus())) generateLocked(current,from,until,current.getCreatedBy());
   }
@@ -386,6 +427,27 @@ public class IrrigationService {
       request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes());
     if (changed==0) throw conflict("El balance hídrico cambió; actualiza la vista");
     return IrrigationRecordColumns.of(records.waterBalances().findById(id).orElseThrow(this::notFound));
+  }
+  private List<Map<String,Object>> presentBalances(List<IrrigationWaterBalance> balances, List<IrrigationSector> sectors) {
+    var areaBySector = new HashMap<Long, BigDecimal>();
+    for (var sector : sectors) {
+      areaBySector.put(sector.getId(), decimal(decode(sector.getDetails()).get("areaHa")));
+    }
+    return balances.stream().map(balance -> {
+      var row = IrrigationRecordColumns.listing(IrrigationRecordColumns.of(balance), IrrigationRecordColumns.WATER_BALANCE_LISTING);
+      row.put("deficitNeedsReview", looksLikeVolume(balance, areaBySector.get(balance.getSectorId())));
+      return row;
+    }).toList();
+  }
+  // Older versions stored the difference in m³ as millimetres. The stored value stays as it is, because a person
+  // may also have entered that same number as a depth.
+  private static boolean looksLikeVolume(IrrigationWaterBalance balance, BigDecimal areaHa) {
+    if (balance.getDeficitMm() == null || balance.getRequiredVolumeM3() == null || balance.getAppliedVolumeM3() == null) {
+      return false;
+    }
+    BigDecimal differenceM3 = balance.getRequiredVolumeM3().subtract(balance.getAppliedVolumeM3()).setScale(3, RoundingMode.HALF_UP);
+    boolean unitsCoincide = areaHa.multiply(BigDecimal.TEN).compareTo(BigDecimal.ONE) == 0;
+    return differenceM3.signum() != 0 && !unitsCoincide && balance.getDeficitMm().compareTo(differenceM3) == 0;
   }
   private BigDecimal resolveDeficitMm(IrrigationSector sector, BigDecimal deficitMm,
                                       BigDecimal requiredVolumeM3, BigDecimal appliedVolumeM3) {

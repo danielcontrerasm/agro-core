@@ -8,6 +8,7 @@ import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
 import com.yourco.agro.geo.GeoMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BlockService {
@@ -41,5 +42,14 @@ public class BlockService {
     b.setGeom(geo.toPolygon(req.polygon));
     b.setAreaHa(req.areaHa);
     return blockRepo.save(b);
+  }
+
+  @Transactional
+  public void delete(long blockId) {
+    access.require(access.blockFarm(blockId), true);
+    if (blockRepo.hasHistory(blockId)) {
+      throw FarmLocationHistoryException.of(blockRepo.hasAccountedTreatment(blockId));
+    }
+    blockRepo.deleteById(blockId);
   }
 }

@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,7 +25,7 @@ interface PlantingPlanRepository extends JpaRepository<PlantingPlan, Long>, Plan
   @Query("select p from PlantingPlan p where p.id = :planId")
   Optional<PlantingPlan> lockPlan(@Param("planId") Long planId);
 
-  List<PlantingPlan> findByCycleIdOrderByIdDesc(Long cycleId);
+  List<PlantingPlan> findByCycleIdInOrderByIdDesc(Collection<Long> cycleIds);
 
   @Query("""
     select new com.yourco.agro.planting.PlantingPlanRepository$PlanWithConsumption(
@@ -44,16 +45,17 @@ interface PlantingPlanRepository extends JpaRepository<PlantingPlan, Long>, Plan
     """)
   Optional<PlanProgress> findProgress(@Param("planId") Long planId);
 
-  // Sums stay null without plans; the caller applies the zero defaults.
+  // A cycle without plans has no row; the caller applies the zero defaults.
   @Query("""
     select new com.yourco.agro.planting.PlantingPlanRepository$CycleTotals(
+      p.cycleId,
       sum(case when p.status = 'APPROVED' then p.plannedAreaHa end),
       sum(case when p.status = 'APPROVED' then p.targetPlants end),
       sum(p.executedAreaHa), sum(p.plantsPlanted), sum(p.plantsRejected),
       min(p.firstExecutionOn), max(p.lastExecutionOn))
-    from PlantingPlanProgress p where p.cycleId = :cycleId
+    from PlantingPlanProgress p where p.cycleId in :cycleIds group by p.cycleId
     """)
-  CycleTotals summarizeCycle(@Param("cycleId") Long cycleId);
+  List<CycleTotals> summarizeCycles(@Param("cycleIds") Collection<Long> cycleIds);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("""
@@ -89,6 +91,6 @@ interface PlantingPlanRepository extends JpaRepository<PlantingPlan, Long>, Plan
 
   record PlanProgress(BigDecimal areaHa, Long plantsPlanted) {}
 
-  record CycleTotals(BigDecimal plannedAreaHa, Long targetPlants, BigDecimal executedAreaHa, Long plantsPlanted,
+  record CycleTotals(Long cycleId, BigDecimal plannedAreaHa, Long targetPlants, BigDecimal executedAreaHa, Long plantsPlanted,
                      Long plantsRejected, LocalDate firstExecutionOn, LocalDate lastExecutionOn) {}
 }

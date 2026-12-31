@@ -53,7 +53,7 @@ La fecha inicial queda pendiente hasta registrar una visita. Después se
 muestra el siguiente intervalo calculado desde el inicio del plan, tomando la
 última inspección no anulada del bloque y problema. También cuentan las
 inspecciones que especifican un surco de ese bloque. Las fechas del plan
-usan UTC. Pausar suspende el vencimiento visible y la emisión de nuevas alertas. Desactivar el problema suspende su agenda. Al reactivar el problema, recuperan el calendario los planes que estaban activos.
+siguen el calendario de Colombia (`America/Bogota`). Pausar suspende el vencimiento visible y la emisión de nuevas alertas. Desactivar el problema suspende su agenda. Al reactivar el problema, recuperan el calendario los planes que estaban activos.
 
 Al guardar una inspección cuya incidencia **iguala o supera** el umbral de
 un plan vigente, se abre una alerta interna con los valores de esa medición.

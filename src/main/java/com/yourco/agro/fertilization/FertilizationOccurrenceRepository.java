@@ -11,6 +11,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,7 +19,7 @@ import java.util.UUID;
 interface FertilizationOccurrenceRepository extends Repository<FertilizationPlanTask, Long> {
   record Plan(String status, String recurrence) {}
 
-  record ScheduledOccurrence(long id, long taskId, LocalDate originalDate, LocalDate scheduledDate,
+  record ScheduledOccurrence(long planId, long id, long taskId, LocalDate originalDate, LocalDate scheduledDate,
     long version, String taskStatus, BigDecimal plannedQuantity, BigDecimal appliedQuantity,
     BigDecimal canceledQuantity) {
     BigDecimal pendingQuantity() {
@@ -30,7 +31,7 @@ interface FertilizationOccurrenceRepository extends Repository<FertilizationPlan
 
   String OCCURRENCE_SELECT = """
     select new com.yourco.agro.fertilization.FertilizationOccurrenceRepository$ScheduledOccurrence(
-      occurrence.id, occurrence.taskId, occurrence.occurrenceOn, task.scheduledDate, task.version, task.status,
+      occurrence.planId, occurrence.id, occurrence.taskId, occurrence.occurrenceOn, task.scheduledDate, task.version, task.status,
       plan.totalQuantity,
       coalesce((select sum(application.quantity) from FertilizationApplication application
         where application.planId = plan.id and (application.taskId = task.id
@@ -69,8 +70,8 @@ interface FertilizationOccurrenceRepository extends Repository<FertilizationPlan
     return findOccurrence(planId, taskId).orElseThrow();
   }
 
-  @Query(OCCURRENCE_SELECT + " where occurrence.planId = :planId order by task.scheduledDate, task.id")
-  List<ScheduledOccurrence> listOccurrences(@Param("planId") long planId);
+  @Query(OCCURRENCE_SELECT + " where occurrence.planId in :planIds order by task.scheduledDate, task.id")
+  List<ScheduledOccurrence> listOccurrences(@Param("planIds") Collection<Long> planIds);
 
   @Query("""
     select count(occurrence) > 0 from FertilizationPlanTask occurrence
@@ -152,12 +153,12 @@ interface FertilizationOccurrenceRepository extends Repository<FertilizationPlan
   @Query("""
     select audit from FertilizationOccurrenceChange audit
     join FertilizationPlanTask occurrence on occurrence.id = audit.occurrenceId
-    where occurrence.planId = :planId order by audit.id desc
+    where occurrence.planId in :planIds order by audit.id desc
     """)
-  List<FertilizationOccurrenceChange> findPlanChanges(@Param("planId") long planId);
+  List<FertilizationOccurrenceChange> findPlanChanges(@Param("planIds") Collection<Long> planIds);
 
-  default List<AuditEntry> listPlanHistory(long planId) {
-    return findPlanChanges(planId).stream().map(FertilizationOccurrenceRepository::toAuditEntry).toList();
+  default List<AuditEntry> listPlanHistory(Collection<Long> planIds) {
+    return findPlanChanges(planIds).stream().map(FertilizationOccurrenceRepository::toAuditEntry).toList();
   }
 
   @Query("""

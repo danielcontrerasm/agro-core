@@ -80,6 +80,7 @@ layouts, a sidebar, global view search, farm selection, and these screens:
 - Structured crop-cycle harvest records alongside legacy harvest events.
 - [Harvest AI](docs/harvest-management.md#harvest-ai) projects weekly banana and plantain quantities from a farm's own records. The [offline comparison](ml/harvest/README.md) uses the public Colombian banana sample.
 - **Probar CatBoost** opens the [V1 and V2 comparison](ml/harvest/SIMULACION_V2.md) for both crops, with synthetic weather, soil, irrigation, nitrogen, bunch age and disease data. The [original simulation](ml/harvest/SIMULACION.md) remains available.
+- **Probar Water AI** in **Riego** opens a [one-week soil moisture simulator](docs/water-management.md#water-ai). Compare LightGBM with observations from the [Varela trial](ml/water/README.md) or explore a scenario in the browser. The model still needs open-field validation.
 - **Probar Sanidad AI**, under pest and disease monitoring, opens a [black Sigatoka visit-priority simulator](ml/sanidad/README.md) with synthetic farms only.
 - **Revisar foto de hoja**, in the same place, runs a [leaf photo prototype](ml/sanidad/foto/README.md) in the browser for Cordana and Sigatoka. It has not been tested on Colombian farms.
 - Event creation and detail, authenticated photo uploads, legacy media references,
@@ -887,6 +888,8 @@ cycle, explicit harvest date, area, estimate, actual quantity, unit, quality, re
 quantity, rejection reason, and notes, and shows per-unit totals plus estimated-versus-
 actual variance. Each record can be opened in a detail view or edited through
 `PATCH /api/v1/monitoring-records/{id}` with the same validation rules as creation.
+Send the `version` that was read: the update returns `409` if the record changed since.
+Without `version`, the update applies to the current record.
 Existing generic harvest events remain available in the activity history for backward
 compatibility.
 

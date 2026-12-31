@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,6 +33,16 @@ interface FertilizationApplicationRepository extends JpaRepository<Fertilization
     order by a.id desc
     """)
   List<ApplicationView> findFarmApplications(@Param("farmId") long farmId);
+
+  // A plan without applications has no row.
+  @Query("""
+    select new com.yourco.agro.fertilization.FertilizationApplicationRepository$PlanQuantity(a.planId, sum(a.quantity))
+    from FertilizationApplication a where a.planId in :planIds group by a.planId
+    """)
+  List<PlanQuantity> sumQuantities(@Param("planIds") Collection<Long> planIds);
+
+  record PlanQuantity(Long planId, BigDecimal quantity) {
+  }
 
   @Query("select coalesce(sum(a.quantity), 0) from FertilizationApplication a where a.planId = :planId")
   BigDecimal sumPlanQuantity(@Param("planId") long planId);

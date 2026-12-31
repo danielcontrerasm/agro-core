@@ -28,6 +28,9 @@ public class SoilAnalysis {
   @Column(name = "details", nullable = false)
   private String details;
 
+  @Column(name = "interpretations")
+  private String interpretations;
+
   @Column(name = "created_by", nullable = false)
   private Long createdBy;
 
@@ -51,6 +54,9 @@ public class SoilAnalysis {
 
   public String getDetails() { return details; }
   public void setDetails(String details) { this.details = details; }
+
+  public String getInterpretations() { return interpretations; }
+  public void setInterpretations(String interpretations) { this.interpretations = interpretations; }
 
   public Long getCreatedBy() { return createdBy; }
   public void setCreatedBy(Long createdBy) { this.createdBy = createdBy; }

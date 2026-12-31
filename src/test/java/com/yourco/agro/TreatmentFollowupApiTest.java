@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.inspections.InspectionController;
@@ -28,7 +29,6 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -256,7 +256,7 @@ class TreatmentFollowupApiTest {
     queries.execute("""
       INSERT INTO farm_financial_entry(farm_id, operation_id, entry_date, entry_type, category, amount, description, created_by, updated_by)
       VALUES (10, ?, ?, 'EXPENSE', 'LABOR', 2, 'Preexistente', 3, 3)
-      """, conflict, LocalDate.now(ZoneOffset.UTC));
+      """, conflict, FarmBusinessDate.today());
     postAs(treatments, 1, application(occurredAt, description, 121, 2, conflict)).andExpect(status().isConflict());
     assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id = 121", BigDecimal.class)).isEqualByComparingTo("10");
     assertThat(queries.value("SELECT COUNT(*) FROM inventory_movement", Long.class)).isZero();
@@ -298,7 +298,7 @@ class TreatmentFollowupApiTest {
     return record(postAs(API, actor, Map.of("blockId", block, "problemCode", "SIGATOKA",
       "inspectedAt", Instant.now().minus(1, ChronoUnit.DAYS).toString(), "inspectedPlants", 20, "affectedPlants", 4,
       "affectedAreaHa", 1, "symptoms", "Observación QA", "severityPercent", 20, "severityMethod", "Evaluación visual",
-      "nextVisit", LocalDate.now(ZoneOffset.UTC).plusDays(3).toString())).andExpect(status().isOk())).get("id").asLong();
+      "nextVisit", FarmBusinessDate.today().plusDays(3).toString())).andExpect(status().isOk())).get("id").asLong();
   }
 
   private ResultActions postAs(String path, int actor, Map<String, ?> payload) throws Exception {

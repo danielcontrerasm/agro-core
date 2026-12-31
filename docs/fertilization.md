@@ -27,7 +27,7 @@ casos del 17 al 26 describen ampliaciones propuestas.
 | Requisito | Qué funciona hoy y qué falta | Casos | Prueba de la parte disponible |
 | --- | --- | --- | --- |
 | `AGR-NUT-01` Expediente de muestreo | **Parcial.** Se guarda muestra, GPS, foto y PDF. Faltan código único por finca, ciclo, protocolo, etapa o tejido, envío, recepción e historial de informes. | 1, 2, 17 | [Muestra con GPS y foto](../frontend/tests/fertilization-sample-evidence.spec.ts) · [PDF foliar](../frontend/tests/fertilization-report.spec.ts) |
-| `AGR-NUT-02` Perfiles e interpretación | **Parcial.** Hay perfiles y revisión técnica. Faltan compatibilidad por método y etapa, vigencia, aprobación, sustitución auditable y conservar la versión que se aplicó al interpretar. | 3–5, 18 | [Selección de perfil y revisión](../frontend/tests/fertilization-diagnosis.spec.ts) |
+| `AGR-NUT-02` Perfiles e interpretación | **Parcial.** Hay perfiles y revisión técnica. Cada rango exige su método y el análisis conserva la interpretación aplicada. Faltan compatibilidad por etapa, vigencia, aprobación y sustitución auditable. | 3–5, 18 | [Selección de perfil y revisión](../frontend/tests/fertilization-diagnosis.spec.ts) |
 | `AGR-NUT-03` Programa nutricional | **Pendiente como programa por ciclo o período.** Ya existen planes individuales por bloque. Falta agruparlos con las enmiendas, versionar el programa y conciliar cantidades y aportes verificables. | 7, 9, 19 | [Planes y saldos por ocurrencia](../frontend/tests/fertilization.spec.ts) |
 | `AGR-NUT-04` Condiciones y prerrequisitos | **Parcial.** Se registran etapa, método y notas. Faltan condiciones de campo estructuradas, verificación de enmiendas obligatorias y excepciones autorizadas. | 7, 10, 20 | [Validaciones de la aplicación](../src/test/java/com/yourco/agro/FertilizationApiTest.java) |
 | `AGR-NUT-05` Elegibilidad y trazabilidad del lote | **Parcial.** Se comprueban producto, unidad, vigencia, saldo y costo. Faltan procedencia, almacenamiento, liberación de lotes orgánicos y consulta de sus aplicaciones por ciclo. | 6, 10, 11, 21 | [Lotes inválidos y reversión](../src/test/java/com/yourco/agro/FertilizationApiTest.java) |
@@ -179,14 +179,14 @@ se ejecutaron están en [Funcionalidades probadas y resultados](#funcionalidades
 
 1. Con un rol agronómico y una finca conectada, abre **Nuevo perfil**.
    Crea un perfil de suelo para un cultivo, con versión y fuente. Para
-   el ejemplo, registra un rango de boro de `0,30 a 0,60 mg/kg`.
+   el ejemplo, registra un rango de boro de `0,30 a 0,60 mg/kg` con el
+   método de laboratorio que figura en el informe.
 2. Crea otro perfil del mismo cultivo con una variedad concreta. Si el
    bloque tiene esa variedad, el perfil específico se aplica primero.
 3. En **Ver análisis → Interpretación preliminar**, un resultado de
    `0,42 mg/kg` aparece **En rango** si usa el primer perfil. Un resultado
-   con una unidad sin rango compatible aparece **Sin interpretar**.
-4. Comprueba el perfil y su versión antes de continuar. El método que
-   figura en el informe sigue formando parte de la revisión técnica.
+   con otra unidad u otro método aparece **Sin interpretar**.
+4. Comprueba el perfil y su versión antes de continuar.
 
 ### 4. Registrar y actualizar la revisión técnica del análisis
 
@@ -613,8 +613,11 @@ Solo se convierte la dosis elegida por el técnico a cantidad total:
 `kg/ha × ha`, `L/ha × ha`, `g/planta × plantas ÷ 1000` o
 `mL/planta × plantas ÷ 1000`. En Análisis y Mapas, el API selecciona el perfil
 activo de la finca por cultivo, variedad opcional y tipo de muestra. Después
-busca rangos por nutriente y unidad. La compatibilidad del método de laboratorio
-requiere revisión técnica. En demo se usa un perfil ilustrativo de suelo para
+busca rangos por nutriente, unidad y método de laboratorio. El método debe coincidir
+con el del informe, sin distinguir mayúsculas ni espacios repetidos. Los rangos
+creados antes de exigir el método no interpretan resultados: hay que crear un
+perfil nuevo que lo indique. La primera interpretación que aplica un perfil se
+guarda con el análisis y no cambia al crear perfiles posteriores. En demo se usa un perfil ilustrativo de suelo para
 banano y plátano.
 La composición se transcribe como texto de etiqueta; no se estima absorción.
 El técnico debe comprobarla con el informe y el contexto del cultivo.
