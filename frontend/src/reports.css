@@ -1,0 +1,8 @@
+.crop-app-shell .reports-page .page-heading,
+.crop-app-shell .reports-page .record-filters,
+.crop-app-shell .reports-page .water-analytics-panel { margin-bottom: 0; }
+#main-content .reports-page .admin-table { min-width: 0; }
+@media (min-width: 681px) {
+  .reports-page .admin-metrics { grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); }
+}
+.crop-app-shell .reports-page .admin-table :is(th, td) { white-space: normal; }

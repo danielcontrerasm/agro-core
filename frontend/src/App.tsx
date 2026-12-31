@@ -30,6 +30,7 @@ const Maps = lazy(() => import('./pages/Maps'));
 const Tasks = lazy(() => import('./pages/Tasks'));
 const Records = lazy(() => import('./pages/Records'));
 const Operations = lazy(() => import('./pages/Operations'));
+const Reports = lazy(() => import('./pages/Reports'));
 const Planting = lazy(() => import('./pages/Planting'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 const FarmAdministration = lazy(() => import('./pages/FarmAdministration'));
@@ -93,10 +94,12 @@ export default function App() {
     void syncDemoVisitWork(farmId).then(() => setVisitWorkRevision(value => value + 1))
       .catch(failure => notify(failure instanceof Error ? failure.message : 'No se pudo actualizar la vigilancia.', true));
   }, [farmId, mode, notify]);
+  const [reportTab, setReportTab] = useState<'Resumen' | 'Historial'>('Resumen');
   const [settingsTab, setSettingsTab] = useState<'profile' | 'calendar'>('profile');
-  const navigate = useCallback((next: Page, initialSettingsTab?: 'calendar') => {
+  const navigate = useCallback((next: Page, section?: 'calendar' | 'history') => {
     setInspectionLink(undefined);
-    setSettingsTab(initialSettingsTab ?? 'profile');
+    setSettingsTab(section === 'calendar' ? section : 'profile');
+    setReportTab(section === 'history' ? 'Historial' : 'Resumen');
     window.location.hash = next;
     setPage(next);
     setMenuOpen(false);
@@ -361,7 +364,7 @@ export default function App() {
       <div className={`environment-bar ${mode === 'live' ? 'live' : ''}`}><span><i />{mode === 'demo' ? 'Espacio de demostración' : 'Conectado a tu finca'}<span className="environment-description">{mode === 'demo' ? 'Explora AgroVision con datos de ejemplo. Los cambios son locales.' : 'Los registros agrícolas se guardan en el servidor.'}</span></span>{mode === 'demo' ? <button onClick={() => setAuthOpen(true)}>Conectar mi finca<ArrowUpRight size={13} /></button> : <button onClick={() => void loadLive().catch(() => {})} disabled={loading}><RefreshCw size={13} />Actualizar</button>}</div>
       <main id="main-content" className={page === 'dashboard' ? 'dashboard-main' : page === 'maps' ? 'maps-main' : ''}><div className={page === 'tasks' ? 'mobile-context workday-filters' : 'mobile-context'}><label><Leaf size={14} /><select aria-label="Finca en móvil" value={farmId} onChange={event => setFarmId(Number(event.target.value))}>{!allData.farms.length && <option value="0">Sin finca</option>}{allData.farms.map(farm => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select></label><label><CalendarDays size={14} /><input type="date" aria-label="Fecha de trabajo en móvil" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="breadcrumbs"><span>{currentFarm?.name ?? 'AgroVision'}</span><span>/</span><strong>{pageLabel}</strong></div>
         {error && <div className="error-banner" role="alert"><AlertCircle size={19} /><div><strong>No se pudieron cargar todos los datos</strong><p>{error}</p></div><button className="button secondary" onClick={() => void loadLive().catch(() => {})}>Reintentar</button></div>}
-        {loading ? <Loading /> : mode === 'live' && error ? <Panel><Empty title="Reconectemos con tu finca" description="No podemos confirmar tus datos en este momento. Reintenta la carga o inicia sesión de nuevo para continuar." action={<button className="button secondary" onClick={() => setAuthOpen(true)}>Iniciar sesión de nuevo<ArrowRight size={16} /></button>} /></Panel> : mode === 'live' && !allData.farms.length ? <div className="onboarding panel"><Sprout size={44} /><span className="eyebrow">BIENVENIDO A AGROVISION</span><h1>Tu próxima cosecha empieza aquí.</h1><p>Crea tu primera finca o pide a su administrador que te asigne acceso con tu correo: <strong>{profile.user.email}</strong>.</p><button className="button" onClick={() => setNewFarm(true)}>Crear mi primera finca<ArrowRight size={17} /></button></div> : <PageLoadBoundary page={page}><Suspense key={`${mode}-${farmId}`} fallback={<Loading />}>{page === 'dashboard' && <Dashboard />}{page === 'maps' && <Maps />}{page === 'tasks' && <Tasks />}{(page === 'fields' || page === 'plants') && <Records page={page} />}{page === 'planting' && <Planting />}{['irrigation', 'fertilization', 'disease', 'harvest', 'reports', 'insights'].includes(page) && <Operations page={page} />}{isFarmAdministration && <FarmAdministration page={page} />}{page === 'settings' && <SettingsPage key={settingsTab} initialTab={settingsTab} />}</Suspense></PageLoadBoundary>}
+        {loading ? <Loading /> : mode === 'live' && error ? <Panel><Empty title="Reconectemos con tu finca" description="No podemos confirmar tus datos en este momento. Reintenta la carga o inicia sesión de nuevo para continuar." action={<button className="button secondary" onClick={() => setAuthOpen(true)}>Iniciar sesión de nuevo<ArrowRight size={16} /></button>} /></Panel> : mode === 'live' && !allData.farms.length ? <div className="onboarding panel"><Sprout size={44} /><span className="eyebrow">BIENVENIDO A AGROVISION</span><h1>Tu próxima cosecha empieza aquí.</h1><p>Crea tu primera finca o pide a su administrador que te asigne acceso con tu correo: <strong>{profile.user.email}</strong>.</p><button className="button" onClick={() => setNewFarm(true)}>Crear mi primera finca<ArrowRight size={17} /></button></div> : <PageLoadBoundary page={page}><Suspense key={`${mode}-${farmId}`} fallback={<Loading />}>{page === 'dashboard' && <Dashboard />}{page === 'maps' && <Maps />}{page === 'tasks' && <Tasks />}{(page === 'fields' || page === 'plants') && <Records page={page} />}{page === 'planting' && <Planting />}{['irrigation', 'fertilization', 'disease', 'harvest', 'insights'].includes(page) && <Operations page={page} />}{page === 'reports' && <Reports key={reportTab} initialTab={reportTab} />}{isFarmAdministration && <FarmAdministration page={page} />}{page === 'settings' && <SettingsPage key={settingsTab} initialTab={settingsTab} />}</Suspense></PageLoadBoundary>}
         <footer className="footer"><span><Sprout size={13} />AgroVision <span>·</span> Cultivos con futuro</span><span>{mode === 'demo' ? 'Datos ilustrativos, decisiones con propósito.' : 'Tu finca, conectada.'}</span></footer>
       </main></div>
     </div>}

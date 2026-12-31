@@ -7,7 +7,7 @@ export interface AppState {
   tasks: Task[]; date: string; search: string; loading: boolean; fieldContextId: number;
   mapFieldId: number; mapBlockId: number; setMapBlockId: (id: number) => void;
   setDate: (date: string) => void; setFarmId: (id: number) => void; setFieldContextId: (id: number) => void;
-  navigate: (page: Page, settingsTab?: 'calendar') => void; notify: (message: string, error?: boolean) => void;
+  navigate: (page: Page, section?: 'calendar' | 'history') => void; notify: (message: string, error?: boolean) => void;
   openInspection: (inspectionId: number) => void; inspectionTarget: number | null; clearInspectionTarget: () => void;
   visitWorkRevision: number; refreshVisitWork: () => void;
   setTasks: Dispatch<SetStateAction<Task[]>>;

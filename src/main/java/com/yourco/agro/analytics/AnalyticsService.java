@@ -9,6 +9,7 @@ import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository;
 import com.yourco.agro.analytics.FarmDashboardRepository.UnitHarvest;
 import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.farm.ReportPeriod;
 import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.monitoring.CropMonitoringRecordRepository;
@@ -17,7 +18,6 @@ import com.yourco.agro.monitoring.CropMonitoringRecordRepository.BlockStage;
 import com.yourco.agro.telemetry.SensorReading;
 import com.yourco.agro.telemetry.SensorReadingRepository;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -136,15 +136,11 @@ public class AnalyticsService {
 
     public Map<String, Object> waterUsage(Long farmId, LocalDate from, LocalDate until) {
         access.require(farmId, false);
-        LocalDate end = until == null ? FarmBusinessDate.today() : until;
-        LocalDate start = from == null ? end.minusDays(29) : from;
-        if (end.isBefore(start))
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "El final del periodo debe ser posterior al inicio");
-        if (start.plusDays(366).isBefore(end))
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "El periodo no puede superar 366 días");
-
-        var periodStart = FarmBusinessDate.startOf(start);
-        var periodEnd = FarmBusinessDate.startOf(end.plusDays(1));
+        var period = ReportPeriod.of(from, until);
+        LocalDate start = period.from();
+        LocalDate end = period.until();
+        var periodStart = period.start();
+        var periodEnd = period.end();
         var sectors = new LinkedHashMap<Long, Map<String, Object>>();
         for (var row : waterRecords.findSectors(farmId)) {
             long sectorId = row.sectorId();

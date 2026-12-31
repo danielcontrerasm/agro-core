@@ -23,7 +23,6 @@ import { productionUnits, qualityGrades, readProductionDemo, saveProductionDemo,
 import { readIrrigationDemo, withIrrigation } from '../lib/irrigation';
 import { readFertilizationDemo, withSoilAnalyses } from '../lib/fertilization';
 import { demoInspections, healthLabels, inspectionDemoKey, withInspectionHealth } from '../lib/inspections';
-import { demoWaterUsageReport, summarizeWaterUsage, type WaterUsageReport } from '../lib/analytics';
 
 const modules = {
   irrigation: { title: 'Riego', subtitle: 'El agua correcta, en el lugar correcto.', eyebrow: 'CUIDA CADA GOTA', type: 'IRRIGATION_EVENT', icon: Droplets, color: 'blue', activity: 'irrigation' },
@@ -50,57 +49,6 @@ function FertilizationWorkspace() {
     <button className="button secondary module-back-button" onClick={() => setLegacy(false)}>Volver a Fertilización</button>
     <OperationsHistory page="fertilization" />
   </> : <Fertilization onHistory={() => setLegacy(true)} />;
-}
-
-function reportStartDate() { const date = new Date(); date.setDate(date.getDate() - 29); return localDate(date); }
-function reportPercent(value: number | null) { return value == null ? 'Sin plan' : `${number(value, 1)}%`; }
-
-function WaterUsageAnalyticsPanel() {
-  const { mode, farmId, data, notify } = useApp();
-  const [from, setFrom] = useState(reportStartDate);
-  const [until, setUntil] = useState(localDate);
-  const [sectorFilter, setSectorFilter] = useState('all');
-  const [report, setReport] = useState<WaterUsageReport>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    setReport(undefined);
-    if (!from || !until || from > until) { setError('Selecciona un periodo válido.'); setLoading(false); return; }
-    let active = true;
-    setLoading(true); setError('');
-    const load = async () => {
-      try {
-        const result = mode === 'demo' ? demoWaterUsageReport(readIrrigationDemo(), data.blocks, from, until) : await api.waterUsageAnalytics(farmId, from, until);
-        if (active) setReport(result);
-      } catch (failure) {
-        if (active) setError(failure instanceof Error ? failure.message : 'No se pudo cargar el consumo de agua.');
-      } finally { if (active) setLoading(false); }
-    };
-    void load();
-    return () => { active = false; };
-  }, [data.blocks, farmId, from, mode, until]);
-
-  const sectors = useMemo(() => report?.sectors.filter(sector => sectorFilter === 'all' || sectorFilter === `sector:${sector.sectorId}` || sectorFilter === `block:${sector.blockId}`) ?? [], [report, sectorFilter]);
-  const blockOptions = useMemo(() => Array.from(new Map((report?.sectors ?? []).map(sector => [sector.blockId, sector.blockCode])).entries()), [report]);
-  const summary = useMemo(() => summarizeWaterUsage(sectors), [sectors]);
-
-  function clearFilters() { setFrom(reportStartDate()); setUntil(localDate()); setSectorFilter('all'); }
-  function exportCsv() {
-    if (!report) return;
-    const records = [['Sector', 'Bloque', 'Área (ha)', 'Planificado (m³)', 'Aplicado (m³)', 'Medido (m³)', 'Estimado (m³)', 'Lluvia (mm)', 'Requerido (m³)', 'Déficit (mm)', 'Humedad promedio', 'Cumplimiento (%)'], ...sectors.map(sector => [sector.sectorName, sector.blockCode, sector.areaHa, sector.plannedVolumeM3, sector.actualVolumeM3, sector.measuredVolumeM3, sector.estimatedVolumeM3, sector.rainfallMm, sector.requiredVolumeM3, sector.deficitMm, sector.moistureAverage == null ? '' : `${sector.moistureAverage} ${sector.moistureUnit ?? ''}`, sector.coveragePercent ?? ''])];
-    const content = '\uFEFF' + records.map(record => record.map(csvCell).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `agrovision-${mode === 'demo' ? 'demo-' : ''}consumo-agua-${from}-${until}.csv`; document.body.appendChild(anchor); anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify(`Exportados ${sectors.length} sectores${mode === 'demo' ? ' de demostración' : ''}.`);
-  }
-
-  return <Panel title="Consumo y balance de agua" action={<div className="water-report-actions"><Badge tone="blue">{from} → {until}</Badge><button className="button secondary small" onClick={exportCsv} disabled={loading || !report || !sectors.length}><Download size={14} />Exportar consumo</button></div>} className="water-analytics-panel">
-    <Notice>Compara el volumen planificado con la ejecución real y separa consumos medidos por contador de estimaciones por caudal. La lluvia y el déficit provienen de los balances registrados; no son una recomendación automática.</Notice>
-    <div className="record-filters water-report-filters"><label>Desde<input aria-label="Consumo desde" type="date" value={from} onChange={event => setFrom(event.target.value)} max={until || undefined} /></label><label>Hasta<input aria-label="Consumo hasta" type="date" value={until} onChange={event => setUntil(event.target.value)} min={from || undefined} /></label><label>Sector o bloque<select aria-label="Filtrar sector o bloque" value={sectorFilter} onChange={event => setSectorFilter(event.target.value)}><option value="all">Todos</option><optgroup label="Bloques">{blockOptions.map(([blockId, blockCode]) => <option key={`block:${blockId}`} value={`block:${blockId}`}>{blockCode}</option>)}</optgroup><optgroup label="Sectores">{(report?.sectors ?? []).map(sector => <option key={`sector:${sector.sectorId}`} value={`sector:${sector.sectorId}`}>{sector.sectorName} · {sector.blockCode}</option>)}</optgroup></select></label>{(sectorFilter !== 'all' || from !== reportStartDate() || until !== localDate()) && <button className="text-button" onClick={clearFilters}>Limpiar</button>}</div>
-    {error && <p className="form-error" role="alert">{error}</p>}
-    {loading ? <Loading /> : report && <><div className="water-analytics-kpis"><div><span>Planificado</span><strong>{number(summary.plannedVolumeM3, 2)} m³</strong><small>{summary.plannedPlanCount} planes</small></div><div><span>Aplicado</span><strong>{number(summary.actualVolumeM3, 2)} m³</strong><small>{summary.executedPlanCount} planes ejecutados</small></div><div><span>Medido</span><strong>{number(summary.measuredVolumeM3, 2)} m³</strong><small>{summary.meteredExecutionCount} ejecuciones</small></div><div><span>Estimado</span><strong>{number(summary.estimatedVolumeM3, 2)} m³</strong><small>{summary.estimatedExecutionCount} ejecuciones</small></div><div><span>Lluvia acumulada</span><strong>{number(summary.rainfallMm, 1)} mm</strong><small>{summary.moistureReadingCount} lecturas de humedad</small></div><div><span>Déficit registrado</span><strong>{number(summary.deficitMm, 1)} mm</strong><small>{reportPercent(summary.balanceCoveragePercent)} del requerido aplicado en balance</small></div></div><div className="table-wrap water-report-table"><table><thead><tr><th>Sector / bloque</th><th>Planificado</th><th>Aplicado</th><th>Medido / estimado</th><th>Lluvia / requerido</th><th>Déficit</th><th>Humedad</th><th>Cumplimiento</th></tr></thead><tbody>{sectors.map(sector => <tr key={sector.sectorId}><td><strong>{sector.sectorName}</strong><small className="table-subtitle">{sector.blockCode} · {sector.areaHa == null ? 'Área sin dato' : `${number(sector.areaHa, 2)} ha`}</small></td><td>{number(sector.plannedVolumeM3, 2)} m³<small className="table-subtitle">{sector.plannedPlanCount} planes</small></td><td>{number(sector.actualVolumeM3, 2)} m³<small className="table-subtitle">{sector.executedPlanCount} planes ejecutados</small></td><td>{number(sector.measuredVolumeM3, 2)} / {number(sector.estimatedVolumeM3, 2)} m³<small className="table-subtitle">{sector.meteredExecutionCount} medido · {sector.estimatedExecutionCount} estimado</small></td><td>{number(sector.rainfallMm, 1)} mm<small className="table-subtitle">Requerido: {number(sector.requiredVolumeM3, 2)} m³</small></td><td>{number(sector.deficitMm, 1)} mm<small className="table-subtitle">{reportPercent(sector.balanceCoveragePercent)} del balance</small></td><td>{sector.moistureAverage == null ? 'Sin dato' : `${number(sector.moistureAverage, 2)} ${sector.moistureUnit ?? ''}`}<small className="table-subtitle">{sector.moistureReadingCount} lecturas</small></td><td>{reportPercent(sector.coveragePercent)}<small className="table-subtitle">Varianza: {sector.varianceM3 >= 0 ? '+' : ''}{number(sector.varianceM3, 2)} m³</small></td></tr>)}</tbody></table>{!sectors.length && <Empty title="Sin datos de consumo" description="No hay planes, ejecuciones o sectores para este periodo y filtro." />}</div><div className="table-pagination"><span>{sectors.length} sectores analizados</span><span>Aplicado = ejecuciones registradas; medido y estimado conservan el origen del volumen.</span></div></>}
-  </Panel>;
 }
 
 function HealthWorkspace() {
@@ -518,36 +466,7 @@ function AgronomicCenter() {
   </>;
 }
 
-function ReportOverview() {
-  const { data, date } = useApp();
-  const monthFormatter = new Intl.DateTimeFormat('es-CO', { month: 'short' });
-  const [year, month] = date.split('-').map(Number);
-  const months = Array.from({ length: 6 }, (_, index) => {
-    const start = new Date(year, month - 6 + index, 1);
-    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
-    const events = data.events.filter(event => new Date(event.occurredAt) >= start && new Date(event.occurredAt) < end);
-    return { label: monthFormatter.format(start), events, key: localDate(start) };
-  });
-  const current = months[months.length - 1].events;
-  const types = [
-    { type: 'HARVEST_EVENT', title: 'Registros de cosecha', icon: Wheat, color: 'gold' },
-    { type: 'IRRIGATION_EVENT', title: 'Registros de riego', icon: Droplets, color: 'blue' },
-    { type: 'FERTILIZER_APPLICATION', title: 'Aplicaciones registradas', icon: FlaskConical, color: 'green' },
-    { type: 'SCOUTING_OBSERVATION', title: 'Observaciones sanitarias', icon: Bug, color: 'orange' },
-  ];
-  const peak = Math.max(1, ...months.map(item => item.events.length));
-  return <>
-    <div className="mini-stat-grid">{types.map(item => <Panel key={item.type}><span className={`icon-tile ${item.color}`}><item.icon size={22} /></span><div>
-      <small>{item.title}</small><strong>{current.filter(event => event.eventType === item.type).length}</strong><em>{monthFormatter.format(new Date(year, month - 1, 1))} {year}</em>
-    </div></Panel>)}</div>
-    <Panel title="Evolución de actividad" className="report-trends">
-      <p className="section-caption">Eventos de campo registrados durante los últimos seis meses de la fecha seleccionada.</p>
-      <ol className="report-bars">{months.map(item => <li key={item.key}><strong>{item.events.length}</strong><div className="report-bar-track"><span style={{ height: `${item.events.length / peak * 100}%` }} /></div><span>{item.label}</span></li>)}</ol>
-    </Panel>
-  </>;
-}
-
-function OperationsHistory({ page }: { page: Page }) {
+export function OperationsHistory({ page }: { page: Page }) {
   const { data, mode, farmId, search, tasks, setDate, navigate, notify, replaceEvent } = useApp();
   const [form, setForm] = useState(false);
   const [selected, setSelected] = useState<FieldEvent | null>(null);
@@ -573,10 +492,11 @@ function OperationsHistory({ page }: { page: Page }) {
     notify(`Exportados ${filtered.length} registros${mode === 'demo' ? ' de demostración' : ''}.`);
   }
 
+  const actions = <div className="heading-buttons"><button className="button secondary" onClick={exportCsv} disabled={!filtered.length}><Download size={16} />Exportar CSV</button><button className="button" disabled={!data.blocks.length} onClick={() => setForm(true)}><Plus size={17} />{page === 'disease' ? 'Nueva observación' : 'Registrar actividad'}</button></div>;
+
   return <>
-    <div className="page-heading"><div><span className="eyebrow">{module?.eyebrow ?? 'ACTIVIDAD DE CAMPO'}</span><h1>{module?.title ?? 'Reportes y analítica'}</h1><p>{module?.subtitle ?? 'Consulta el consumo de agua, compara la ejecución con lo planificado y exporta el historial de labores.'}</p></div><div className="heading-buttons"><button className="button secondary" onClick={exportCsv} disabled={!filtered.length}><Download size={16} />Exportar CSV</button><button className="button" disabled={!data.blocks.length} onClick={() => setForm(true)}><Plus size={17} />{page === 'disease' ? 'Nueva observación' : 'Registrar actividad'}</button></div></div>
+    {module ? <div className="page-heading"><div><span className="eyebrow">{module.eyebrow}</span><h1>{module.title}</h1><p>{module.subtitle}</p></div>{actions}</div> : actions}
     {module && <div className={`operation-banner operation-${page}`}><span className={`stat-icon ${module.color}`}><module.icon size={31} /></span><div><span>HISTORIAL DE {module.title.toLocaleUpperCase('es')}</span><strong>{filtered.length} {filtered.length === 1 ? 'actividad registrada' : 'actividades registradas'}</strong><p>Conoce lo que se ha hecho y conserva cada detalle.</p></div><button className="button secondary small" onClick={() => navigate('maps')}>Explorar mapas<ArrowUpRight size={15} /></button></div>}
-    {page === 'reports' && <><ReportOverview /><WaterUsageAnalyticsPanel /></>}
     <div className="toolbar"><div className="tabs"><button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><ClipboardList size={16} />Historial<span>{filtered.length}</span></button>{module && <button className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}><CalendarDays size={16} />Trabajo programado{mode === 'demo' && <Badge tone="neutral">Demo</Badge>}</button>}</div></div>
     {tab === 'plans' && module ? scheduledTasks.length ? <div className="planned-work">{scheduledTasks.map(task => {
       const location = data.blocks.find(item => item.id === task.blockId)?.code ?? data.fields.find(item => item.id === task.fieldId)?.name;

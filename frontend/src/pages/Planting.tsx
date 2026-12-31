@@ -951,7 +951,7 @@ export default function Planting() {
         return [cycle.code, cycle.crop, cycle.variety, statusLabels[cycle.status] ?? cycle.status, block?.code ?? cycle.blockId, cycle.plannedPlantingFrom, cycle.plannedPlantingTo, block?.areaHa ?? ''];
       }),
     ];
-    const csv = rows.map(row => row.map(csvCell).join(',')).join('\\n');
+    const csv = rows.map(row => row.map(csvCell).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;

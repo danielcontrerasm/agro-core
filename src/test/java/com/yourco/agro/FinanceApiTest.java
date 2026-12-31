@@ -121,6 +121,44 @@ class FinanceApiTest {
       .andExpect(status().isOk()).andExpect(jsonPath("$.totals.entryCount").value(0));
   }
 
+  @Test
+  void reportsAPeriodAgainstThePreviousOneWithCompleteMonthsAndBudgets() throws Exception {
+    create(1, 10, entry("2026-11-05", "EXPENSE", "LABOR", 100, 12));
+    create(1, 10, entry("2026-11-20", "EXPENSE", "FERTILIZERS", 40, 12));
+    create(1, 10, entry("2026-11-25", "INCOME", "CROP_SALE", 300, 12));
+    create(1, 10, Map.of("entryDate", "2026-11-26", "type", "EXPENSE", "category", "MAINTENANCE", "amount", 25,
+      "description", "Taller de la finca"));
+    saveBudget(10, 1, "2026-11", 150);
+
+    // The previous period of the same length is November 1 to 15.
+    mvc.perform(get("/api/v1/finances/report").param("farmId", "10").param("from", "2026-11-16").param("until", "2026-11-30")
+        .with(authentication(login(1))))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.totals.expenses").value(65)).andExpect(jsonPath("$.totals.margin").value(235))
+      .andExpect(jsonPath("$.previousTotals.expenses").value(100))
+      .andExpect(jsonPath("$.unassignedTotals.expenses").value(25))
+      .andExpect(jsonPath("$.blockMargins.length()").value(1)).andExpect(jsonPath("$.blockMargins[0].margin").value(260))
+      .andExpect(jsonPath("$.months.length()").value(1)).andExpect(jsonPath("$.months[0].month").value("2026-11"))
+      .andExpect(jsonPath("$.months[0].expenses").value(165)).andExpect(jsonPath("$.months[0].budget").value(150));
+
+    mvc.perform(get("/api/v1/finances/report").param("farmId", "10").param("from", "2026-11-16").param("until", "2026-11-30")
+        .param("blockId", "12").with(authentication(login(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.totals.expenses").value(40))
+      .andExpect(jsonPath("$.months[0].budget").doesNotExist());
+  }
+
+  @Test
+  void reportRequiresAnAdministratorAValidPeriodAndALocationOfTheFarm() throws Exception {
+    for (long userId : List.of(2L, 3L)) {
+      mvc.perform(get("/api/v1/finances/report").param("farmId", "10").with(authentication(login(userId))))
+        .andExpect(status().isForbidden());
+    }
+    mvc.perform(get("/api/v1/finances/report").param("farmId", "10").param("from", "2026-11-30").param("until", "2026-11-01")
+      .with(authentication(login(1)))).andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/finances/report").param("farmId", "10").param("blockId", "22")
+      .with(authentication(login(1)))).andExpect(status().isNotFound());
+  }
+
   private void create(long userId, long farmId, Map<String, Object> entry) throws Exception {
     mvc.perform(post("/api/v1/finances/entries").with(authentication(login(userId))).with(csrf()).contentType("application/json")
         .content(json.writeValueAsString(Map.of("farmId", farmId, "operationId", UUID.randomUUID(), "entry", entry))))
