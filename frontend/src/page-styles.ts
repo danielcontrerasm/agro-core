@@ -1,5 +1,6 @@
 // Pages load on demand, but their styles must come before the global ones to keep the cascade.
 import 'leaflet/dist/leaflet.css';
+import './workday.css';
 import './components/leaf-photo.css';
 import './components/sigatoka-simulation.css';
 import './components/inspection-monitoring.css';
