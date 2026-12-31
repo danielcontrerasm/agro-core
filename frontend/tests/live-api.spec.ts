@@ -69,6 +69,7 @@ test('real server onboarding and agricultural record creation', async ({ page })
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('table').getByText('R-real', { exact: true })).toBeVisible();
   await page.evaluate(() => { window.location.hash = 'reports'; });
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.getByRole('button', { name: 'Registrar actividad', exact: true }).click();
   dialog = page.getByRole('dialog');
   const activityType = dialog.getByRole('combobox', { name: 'Tipo de actividad', exact: true });

@@ -223,6 +223,22 @@ class InspectionFocusPostgresTest {
       day.plusDays(2), parent)).id();
   }
 
+  @Test
+  void recordRevisionAcceptsAPointSnappedToADiagonalRowAndRejectsOneBesideIt() {
+    long diagonalRowId = queries.insert("""
+      INSERT INTO row_line(block_id, row_code, geom)
+      VALUES (?, 'S-DIAGONAL', ST_GeomFromText('LINESTRING(-74.999 4.001, -74.991 4.009)', 4326))
+      """, blockId);
+    long inspectionId = createVisit(diagonalRowId, null);
+    var onRow = new FocusPoint(List.of(-74.99502477335982, 4.00497522664018));
+    var besideRow = new FocusPoint(List.of(-74.99502477335982, 4.00498522664018));
+
+    assertThatThrownBy(() -> focuses.recordRevision(inspectionId, capture(besideRow, 0)))
+      .isInstanceOfSatisfying(ResponseStatusException.class,
+        error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+    assertThat(focuses.recordRevision(inspectionId, capture(onRow, 0)).geometry()).isEqualTo(onRow);
+  }
+
   private RecordRevision capture(FocusGeometry geometry, long version) {
     return new RecordRevision(geometry, "Recorrido en campo", new BigDecimal("1.500"), version, UUID.randomUUID());
   }
