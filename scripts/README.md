@@ -43,3 +43,10 @@ Ejecuta `scripts/qa-modulos/riego.sh` para ver solo Riego. Cada módulo tiene
 su propio script, un recorrido con pausas y un WebM independiente. El ejecutor
 también admite `all` para grabar todos los módulos en una sola ejecución.
 [Scripts por módulo y ubicación de los videos](../frontend/tests/manual-agricultural-workflow.md#pruebas-independientes-por-módulo)
+
+## Probar un módulo completo
+
+`python3 -B scripts/run_module_tests.py riego` ejecuta las pruebas de Gradle del
+módulo en una base PostGIS desechable, las unitarias del frontend y su recorrido
+de Chrome en segundo plano. `--describe` muestra qué código, pruebas y guías lo
+componen. [Módulos, rotación y resultados](../docs/flujos-qa.md)

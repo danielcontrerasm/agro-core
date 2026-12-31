@@ -135,6 +135,15 @@ def postgis(name, image, env):
         address = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip()
         if not re.fullmatch(r"127\.0\.0\.1:\d+", address):
             raise RuntimeError(f"Unexpected PostGIS port binding: {address}")
+        host, port = address.split(":")
+
+        def reachable():
+            with socket.socket() as probe:
+                probe.settimeout(1)
+                return probe.connect_ex((host, int(port))) == 0
+
+        # PostGIS already answers inside the container, so a closed port here means Docker is not forwarding it.
+        wait_for(f"Docker to forward {address}. If it never does, restart Docker or Colima", reachable, timeout=30)
         jdbc_url = f"jdbc:postgresql://{address}/{QA_DATABASE}"
         spring_config = {
             "spring.datasource.url": jdbc_url,
