@@ -169,12 +169,10 @@ public class AnalyticsService {
             sectors.put(sectorId, value);
         }
 
-        for (var plan : waterRecords.findScheduledPlans(farmId)) {
+        for (var plan : waterRecords.findScheduledPlans(farmId, start, end)) {
             var value = sectors.get(plan.sectorId());
             if (value == null) continue;
             var details = decode(plan.details());
-            LocalDate scheduledOn = LocalDate.parse(Objects.toString(details.get("scheduledOn")));
-            if (scheduledOn.isBefore(start) || scheduledOn.isAfter(end)) continue;
             add(value, "plannedVolumeM3", details.get("volumeM3"));
             increment(value, "plannedPlanCount");
         }

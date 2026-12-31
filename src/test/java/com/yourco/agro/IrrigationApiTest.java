@@ -51,7 +51,8 @@ class IrrigationApiTest {
         "db/migration/V13__irrigation_water_and_maintenance.sql",
         "db/migration/V17__irrigation_recurring_schedules.sql",
         "db/migration/V23__irrigation_management_updates.sql",
-        "db/migration/V50__irrigation_plan_reschedules.sql"
+        "db/migration/V50__irrigation_plan_reschedules.sql",
+        "irrigation-plan-date.sql"
       );
       // Map implicit column names like the application does (soilMoisture -> soil_moisture).
       factory.getJpaPropertyMap().put(AvailableSettings.PHYSICAL_NAMING_STRATEGY, CamelCaseToUnderscoresNamingStrategy.class.getName());
@@ -84,6 +85,47 @@ class IrrigationApiTest {
     if (task) postAs("plans/"+id+"/task",Map.of(),2).andExpect(status().isOk()); return id;
   }
   private Map<String,Object> execution(String start,String end) { return new HashMap<>(Map.of("startedAt",start,"endedAt",end,"interruptionMinutes",0,"volumeMode","METER","meterUnit","L","meterStart",1000,"meterEnd",7000)); }
+
+  private JsonNode listing(String query) throws Exception {
+    var response = mvc.perform(get("/api/v1/irrigation?farmId=10" + query).with(authentication(login(1))))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsString());
+  }
+
+  @Test void listingWithIncludeReturnsOnlyTheRequestedSectionsAsInTheFullListing() throws Exception {
+    long planId = scheduled(true);
+    long sectorId = queries.value("SELECT sector_id FROM irrigation_plan WHERE id=?", Long.class, planId);
+    created("measurements", measurement(sectorId, 27), 1);
+    created("plans/" + planId + "/executions", execution("2026-01-10T13:00:00Z", "2026-01-10T13:30:00Z"), 1);
+    var full = listing("");
+    var fields = new ArrayList<String>();
+    full.fieldNames().forEachRemaining(fields::add);
+    assertThat(fields).containsExactly("sectors", "measurements", "plans", "executions", "recurringSchedules",
+      "waterSources", "waterQuality", "infrastructure", "waterBalances", "maintenance", "sensorChecks");
+    assertThat(listing("&include=")).isEqualTo(full);
+
+    for (var section : IrrigationSection.values()) {
+      var expected = json.createObjectNode();
+      expected.set(section.field(), full.required(section.field()));
+      assertThat(listing("&include=" + section)).as(section.name()).isEqualTo(expected);
+    }
+    var both = listing("&include=EXECUTIONS,SECTORS");
+    assertThat(both.size()).isEqualTo(2);
+    assertThat(both.required("sectors")).isEqualTo(full.required("sectors"));
+    assertThat(both.required("executions")).isEqualTo(full.required("executions"));
+  }
+
+  @Test void listingWithIncludeRejectsUnknownSectionsAndOtherFarms() throws Exception {
+    mvc.perform(get("/api/v1/irrigation?farmId=10&include=UNKNOWN").with(authentication(login(1)))).andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/irrigation?farmId=20&include=WATER_BALANCES").with(authentication(login(1)))).andExpect(status().isForbidden());
+  }
+
+  @Test void scheduleRejectsAYearAfter9999() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var request = new HashMap<>(plan(sectorId));
+    request.put("scheduledOn", "+10000-01-01");
+    postAs("plans", request, 2).andExpect(status().isBadRequest());
+  }
 
   @Test void reschedulePersistsRainReasonAndLaterCreatesTheTaskAtTheNewTime() throws Exception {
     long planId = scheduled(false);

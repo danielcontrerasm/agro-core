@@ -40,7 +40,7 @@ export default function FarmAlertsPanel({ selectedBlockId }: { selectedBlockId: 
       }
       const [problems, fertilization, irrigation] = demo
         ? [loadSanitaryProblemsDemo(), readFertilizationDemo(), readIrrigationDemo()]
-        : await Promise.all([api.sanitaryProblems(farmId), api.fertilization(farmId), api.irrigation(farmId)]);
+        : await Promise.all([api.sanitaryProblems(farmId), api.fertilization(farmId), api.irrigationAlertSources(farmId)]);
       return buildFarmAlerts({
         blocks: data.blocks, problems, monitoringAlerts, inspections,
         analyses: fertilization.analyses,

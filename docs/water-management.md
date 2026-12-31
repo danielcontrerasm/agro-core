@@ -247,6 +247,7 @@ The irrigation controller is rooted at `/api/v1/irrigation`.
 | Operation | Endpoint |
 | --- | --- |
 | List irrigation data | `GET /api/v1/irrigation?farmId={farmId}` |
+| List only some collections | `GET /api/v1/irrigation?farmId={farmId}&include=SECTORS,WATER_BALANCES` |
 | Create sector | `POST /api/v1/irrigation/sectors` |
 | Update sector thresholds | `POST /api/v1/irrigation/sectors/{id}/thresholds` |
 | Record moisture measurement | `POST /api/v1/irrigation/measurements` |
@@ -282,6 +283,15 @@ The analytics controller is rooted at `/api/v1/analytics`.
 | Operation | Endpoint |
 | --- | --- |
 | Water-use report | `GET /api/v1/analytics/water-usage?farmId={farmId}&from={yyyy-mm-dd}&until={yyyy-mm-dd}` |
+
+The full irrigation listing carries the whole history of the farm. A client that needs
+only part of it can pass `include` with one or more of `SECTORS`, `MEASUREMENTS`,
+`PLANS`, `EXECUTIONS`, `RECURRING_SCHEDULES`, `WATER_SOURCES`, `WATER_QUALITY`,
+`INFRASTRUCTURE`, `WATER_BALANCES`, `MAINTENANCE`, and `SENSOR_CHECKS`. The response
+then omits the other fields. Without `include`, it contains every collection.
+
+The water-use report counts a plan on its current date. Rescheduling a plan moves its
+planned volume to the new date.
 
 Farm membership and manager permissions are enforced by the backend. Sensor device
 registration and raw telemetry ingestion are provided by the sensor endpoints and
