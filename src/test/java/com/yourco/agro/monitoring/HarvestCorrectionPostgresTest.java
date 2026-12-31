@@ -14,12 +14,18 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
@@ -134,6 +140,45 @@ class HarvestCorrectionPostgresTest {
     entityManager.flush();
 
     assertThat(queries.value("SELECT count(*) FROM harvest_correction WHERE record_id = ?", Long.class, recordId)).isZero();
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void simultaneousCorrectionsKeepOneEntryForEachAcceptedChange() throws Exception {
+    var workers = Executors.newFixedThreadPool(4);
+    try {
+      var start = new CountDownLatch(1);
+      var responses = new ArrayList<Future<Integer>>();
+      for (int quantity = 101; quantity <= 112; quantity++) {
+        var values = harvest(quantity);
+        responses.add(workers.submit(() -> {
+          start.await();
+          return correct(supervisor, values, "Pesaje simultáneo").andReturn().getResponse().getStatus();
+        }));
+      }
+      start.countDown();
+      var statuses = new ArrayList<Integer>();
+      for (var response : responses) statuses.add(response.get(30, TimeUnit.SECONDS));
+
+      assertThat(statuses).contains(200).isSubsetOf(200, 409);
+      var stored = queries.rows("""
+        SELECT previous_values ->> 'harvestedQuantity' AS before, new_values ->> 'harvestedQuantity' AS after
+        FROM harvest_correction WHERE record_id = ? ORDER BY record_version
+        """, recordId);
+      assertThat(stored).hasSize((int) statuses.stream().filter(status -> status == 200).count());
+      Object expected = "100.0";
+      for (var correction : stored) {
+        assertThat(correction.get("before")).isEqualTo(expected);
+        expected = correction.get("after");
+      }
+      assertThat(queries.value("SELECT harvested_quantity FROM crop_monitoring_record WHERE id = ?", Double.class, recordId))
+        .isEqualTo(Double.parseDouble((String) expected));
+    } finally {
+      workers.shutdownNow();
+      queries.execute("DELETE FROM crop_monitoring_record WHERE id = ?", recordId);
+      queries.execute("DELETE FROM farm WHERE id = ?", farmId);
+      queries.execute("DELETE FROM app_user WHERE id = ?", userId(supervisor));
+    }
   }
 
   private ResultActions correct(Authentication login, Map<String, Object> values, String reason) throws Exception {
