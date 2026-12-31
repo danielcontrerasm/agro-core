@@ -31,7 +31,8 @@ class CropMonitoringRecordServiceTest {
   private final CropMonitoringRecordRepository records = mock(CropMonitoringRecordRepository.class);
   private final FieldRepository fields = mock(FieldRepository.class);
   private final CropMonitoringRecordService service = new CropMonitoringRecordService(records, fields,
-    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(MonitoringCycleRepository.class));
+    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(MonitoringCycleRepository.class),
+    mock(HarvestCorrectionRepository.class));
 
   @BeforeEach
   void createField() {

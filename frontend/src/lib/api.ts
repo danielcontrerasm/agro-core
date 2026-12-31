@@ -5,7 +5,7 @@ import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
-import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
+import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
 import { reportQuery, type FarmReport, type FinanceReport, type ReportFilters } from './farm-report';
@@ -75,6 +75,7 @@ export const api = {
     request<HarvestForecast>(`/analytics/harvest-forecasts?${new URLSearchParams({ farmId: String(farmId), crop, yieldUnit })}`),
   createProductionRecord: (payload: unknown) => request<ProductionRecord>('/monitoring-records', 'POST', payload),
   updateProductionRecord: (id: number, payload: unknown) => request<ProductionRecord>(`/monitoring-records/${id}`, 'PATCH', payload),
+  harvestCorrections: (id: number) => request<HarvestCorrection[]>(`/monitoring-records/${id}/corrections`),
   plantingAction: <T,>(path: string, payload?: unknown) => request<T>(`/planting/${path}`, 'POST', payload),
   photos: (target: PhotoTarget) => request<Photo[]>(`/photos?${photoQuery(target)}`),
   uploadPhoto: (target: PhotoTarget, blob: Blob, name: string) => {

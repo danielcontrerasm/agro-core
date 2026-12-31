@@ -5,16 +5,17 @@ import { useApp } from '../context';
 import { api } from '../lib/api';
 import { localDate, number } from '../lib/domain';
 import { readPlantingDemo, type Cycle } from '../lib/planting';
-import { productionUnits, qualityGrades, readProductionDemo, saveProductionDemo, type ProductionRecord } from '../lib/production';
+import { productionUnits, qualityGrades, readProductionDemo, saveProductionDemo, withDemoCorrection, type HarvestSnapshot, type ProductionRecord } from '../lib/production';
 import { Badge, Donut, Empty, Loading, Modal, Panel } from '../components/ui';
 import FarmMap from '../components/FarmMap';
+import HarvestCorrections from '../components/HarvestCorrections';
 import HarvestForecastPanel from '../components/HarvestForecastPanel';
 
 type HarvestLocation = 'field' | 'block' | 'row';
 type HarvestEditor = 'new' | ProductionRecord;
 
 export default function Harvest() {
-  const { data, mode, farmId, search, notify, tasks, date, navigate } = useApp();
+  const { data, mode, farmId, profile, search, notify, tasks, date, navigate } = useApp();
   const [records, setRecords] = useState<ProductionRecord[]>(() => mode === 'demo' ? readProductionDemo() : []);
   const [cycles, setCycles] = useState<Cycle[]>(() => mode === 'demo' ? readPlantingDemo().cycles : []);
   const [loading, setLoading] = useState(mode === 'live');
@@ -80,7 +81,9 @@ export default function Harvest() {
         setRecords(previous => recordId ? previous.map(record => record.id === recordId ? saved : record) : [saved, ...previous]);
       } else {
         const current = recordId ? records.find(record => record.id === recordId) : undefined;
-        saved = { ...current, ...payload, id: recordId ?? Math.max(0, ...records.map(record => record.id)) + 1, recordType: 'HARVEST' } as ProductionRecord;
+        const { correctionReason, ...values } = payload;
+        saved = { ...current, ...values, id: recordId ?? Math.max(0, ...records.map(record => record.id)) + 1, recordType: 'HARVEST' } as ProductionRecord;
+        if (current) saved = withDemoCorrection(current, saved, String(correctionReason), profile.user);
         const next = recordId ? records.map(record => record.id === recordId ? saved : record) : [saved, ...records];
         if (!saveProductionDemo(next)) throw new Error('No se pudo guardar la demostración en el navegador.');
         setRecords(next);
@@ -92,7 +95,7 @@ export default function Harvest() {
     } finally { setBusy(false); }
   }
 
-  const locationLabel = (record: ProductionRecord) => {
+  const locationLabel = (record: HarvestSnapshot) => {
     const row = data.rows.find(item => item.id === record.rowId);
     const block = data.blocks.find(item => item.id === (record.blockId ?? row?.block.id));
     const field = data.fields.find(item => item.id === (record.fieldId ?? block?.field.id ?? row?.block.field.id));
@@ -175,12 +178,12 @@ export default function Harvest() {
       </div> : <Empty title="Sin cosechas para esta selección" description="Registra una cosecha o ajusta los filtros." />}
       <div className="table-pagination"><span>{filtered.length} registros</span><span>Variación respecto al estimado, con la cantidad rechazada incluida.</span></div>
     </Panel></>}
-    {selected && <HarvestDetail record={selected} cycle={selected.cropCycleId ? cycleById.get(selected.cropCycleId) : undefined} location={locationLabel(selected)} onClose={() => setSelected(null)} onEdit={cyclesError ? undefined : () => openEdit(selected)} />}
+    {selected && <HarvestDetail record={selected} cycle={selected.cropCycleId ? cycleById.get(selected.cropCycleId) : undefined} location={locationLabel(selected)} cycles={cycleById} locationLabel={locationLabel} onClose={() => setSelected(null)} onEdit={cyclesError ? undefined : () => openEdit(selected)} />}
     {form && <HarvestForm record={form === 'new' ? undefined : form} data={data} cycles={cycles} busy={busy} onClose={() => !busy && setForm(null)} onSave={saveRecord} />}
   </>;
 }
 
-function HarvestDetail({ record, cycle, location, onClose, onEdit }: { record: ProductionRecord; cycle?: Cycle; location: string; onClose: () => void; onEdit?: () => void }) {
+function HarvestDetail({ record, cycle, location, cycles, locationLabel, onClose, onEdit }: { record: ProductionRecord; cycle?: Cycle; location: string; cycles: Map<number, Cycle>; locationLabel: (record: HarvestSnapshot) => string; onClose: () => void; onEdit?: () => void }) {
   const unitLabel = productionUnits.find(unit => unit.value === record.yieldUnit)?.label ?? record.yieldUnit;
   const qualityLabel = qualityGrades.find(grade => grade.value === record.qualityGrade)?.label ?? record.qualityGrade;
   const cycleLabel = cycle?.code ?? (record.cropCycleId ? `Ciclo #${record.cropCycleId}` : 'Sin ciclo');
@@ -209,6 +212,7 @@ function HarvestDetail({ record, cycle, location, onClose, onEdit }: { record: P
         </dl>
       </section>
       <section className="activity-detail-section"><div className="panel-heading"><h3>Notas de cosecha</h3></div><p className="activity-detail-note">{record.notes || 'No se registraron notas.'}</p></section>
+      <HarvestCorrections record={record} cycles={cycles} locationLabel={locationLabel} />
       <div className="form-actions">
         <button type="button" className="button secondary" onClick={onClose}>Cerrar</button>
         {onEdit && <button type="button" className="button" onClick={onEdit}><Pencil size={15} />Editar cosecha</button>}
@@ -263,17 +267,22 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
     const rejectedReason = String(form.get('rejectedReason') || '').trim();
     if (!cycleId) { setError('Selecciona el ciclo de cultivo para conservar el historial productivo.'); return; }
     if (rejectedQuantity > 0 && !rejectedReason) { setError('Indica el motivo de la cantidad rechazada.'); return; }
-    const recordedAt = new Date(String(form.get('recordedAt')));
+    const correctionReason = String(form.get('correctionReason') || '').trim();
+    if (record && !correctionReason) { setError('Indica el motivo de la corrección.'); return; }
+    const recordedAtInput = String(form.get('recordedAt'));
+    // The input has no seconds, so an untouched date keeps the saved instant.
+    const keepsRecordedAt = record && recordedAtInput === dateTimeLocalValue(record.recordedAt);
+    const recordedAt = new Date(recordedAtInput);
     if (Number.isNaN(recordedAt.getTime())) { setError('Indica una fecha y hora válida.'); return; }
     const locationBlockId = locationType === 'field' ? undefined : locationType === 'row' ? selectedRow?.block.id : blockId;
     const payload: Record<string, unknown> = {
       recordType: 'HARVEST', fieldId, blockId: locationBlockId, rowId: locationType === 'row' ? rowId : undefined,
-      cropCycleId: cycleId, recordedAt: recordedAt.toISOString(), actualHarvestDate: String(form.get('actualHarvestDate')),
+      cropCycleId: cycleId, recordedAt: keepsRecordedAt ? record.recordedAt : recordedAt.toISOString(), actualHarvestDate: String(form.get('actualHarvestDate')),
       expectedHarvestDate: selectedCycle?.expectedHarvestOn || undefined, crop: selectedCycle?.crop, variety: selectedCycle?.variety,
       growthStage: 'HARVEST', harvestedAreaHa: Number(form.get('harvestedAreaHa')), estimatedYield: Number(form.get('estimatedYield')),
       harvestedQuantity: Number(form.get('harvestedQuantity')), yieldUnit: String(form.get('yieldUnit')), qualityGrade: String(form.get('qualityGrade')),
       rejectedQuantity, rejectedReason: rejectedReason || undefined, notes: String(form.get('notes') || '').trim() || undefined,
-      version: record?.version,
+      version: record?.version, correctionReason: record ? correctionReason : undefined,
     };
     setError(''); await onSave(payload, record?.id);
   }
@@ -310,6 +319,7 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
         <label>Cantidad rechazada o dañada<input name="rejectedQuantity" type="number" min="0" step="0.001" defaultValue={record?.rejectedQuantity ?? 0} /></label>
         <label className="full-span">Motivo del rechazo<input name="rejectedReason" maxLength={1000} placeholder="Obligatorio si hay rechazo" defaultValue={record?.rejectedReason ?? ''} /></label>
         <label className="full-span">Notas de cosecha<textarea name="notes" maxLength={4000} placeholder="Novedades, condiciones del corte o instrucciones de calidad." defaultValue={record?.notes ?? ''} /></label>
+        {record && <label className="full-span">Motivo de la corrección<textarea name="correctionReason" required maxLength={1000} placeholder="Queda en el historial con tu nombre y los valores anteriores." /></label>}
       </fieldset>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-actions">

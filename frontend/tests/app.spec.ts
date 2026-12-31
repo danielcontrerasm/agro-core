@@ -28,6 +28,7 @@ test('harvest records can be viewed and edited from the history', async ({ page 
   await detail.getByRole('button', { name: 'Editar cosecha' }).click();
   const editor = page.getByRole('dialog', { name: 'Editar cosecha' });
   await editor.getByLabel('Cantidad cosechada').fill('1181');
+  await editor.getByLabel('Motivo de la corrección').fill('Pesaje repetido');
   await editor.getByRole('button', { name: 'Guardar cambios' }).click();
   await expect(editor).not.toBeVisible();
   await expect(page.locator('tbody')).toContainText('1.181 kg');

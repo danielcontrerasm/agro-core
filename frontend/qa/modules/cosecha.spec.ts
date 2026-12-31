@@ -23,6 +23,7 @@ test('Cosecha', walkthrough(async ({ page, step, dialog, close }) => {
   await step('Editar la cantidad y comprobar la persistencia', 'Cambiamos la cantidad a 1.181 kg y comprobamos que se conserva tras recargar.', async () => {
     await dialog.getByRole('button', { name: 'Editar cosecha', exact: true }).click();
     await dialog.getByLabel('Cantidad cosechada', { exact: true }).fill('1181');
+    await dialog.getByLabel('Motivo de la corrección', { exact: true }).fill('Pesaje repetido');
     await dialog.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await expect(dialog).toBeHidden();
     await page.reload();
@@ -30,6 +31,7 @@ test('Cosecha', walkthrough(async ({ page, step, dialog, close }) => {
     await expect(updated).toBeVisible();
     await updated.getByRole('button', { name: /Ver cosecha/ }).click();
     await expect(dialog).toContainText('1.181 Kilogramos (kg)');
+    await expect(dialog.getByRole('region', { name: 'Correcciones' })).toContainText('Pesaje repetido');
     await close();
     return updated;
   });

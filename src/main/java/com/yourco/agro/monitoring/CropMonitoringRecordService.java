@@ -27,16 +27,18 @@ public class CropMonitoringRecordService {
   private final RowRepository rows;
   private final FarmAccess access;
   private final MonitoringCycleRepository cycles;
+  private final HarvestCorrectionRepository corrections;
 
   public CropMonitoringRecordService(CropMonitoringRecordRepository records, FieldRepository fields,
                                      BlockRepository blocks, RowRepository rows, FarmAccess access,
-                                     MonitoringCycleRepository cycles) {
+                                     MonitoringCycleRepository cycles, HarvestCorrectionRepository corrections) {
     this.records = records;
     this.fields = fields;
     this.blocks = blocks;
     this.rows = rows;
     this.access = access;
     this.cycles = cycles;
+    this.corrections = corrections;
   }
 
   @Transactional
@@ -76,6 +78,9 @@ public class CropMonitoringRecordService {
     if (request.version != null && !request.version.equals(record.getVersion())) {
       throw staleRecord();
     }
+    if (request.correctionReason != null && request.correctionReason.isBlank()) {
+      throw bad("Indica el motivo de la corrección");
+    }
     var location = resolveLocation(request);
     access.require(location.field().getFarm().getId(), false);
     if (!Objects.equals(farmId, location.field().getFarm().getId())) {
@@ -88,17 +93,30 @@ public class CropMonitoringRecordService {
     var normalizedQuality = request.recordType == MonitoringRecordType.HARVEST
       ? ProductionRecordRules.quality(request.qualityGrade)
       : request.qualityGrade;
+    var previousValues = HarvestSnapshot.of(record);
     record.setField(location.field());
     record.setBlock(location.block());
     record.setRow(location.row());
     record.setCropCycleId(cycle == null ? null : cycle.id());
     record.setRecordedAt(request.recordedAt);
     copy(request, record, cycle, normalizedUnit, normalizedQuality);
+    CropMonitoringRecord saved;
     try {
-      return records.saveAndFlush(record);
+      saved = records.saveAndFlush(record);
     } catch (OptimisticLockingFailureException exception) {
       throw staleRecord();
     }
+    if (saved.getRecordType() == MonitoringRecordType.HARVEST) {
+      recordCorrection(saved, previousValues, request.correctionReason);
+    }
+    return saved;
+  }
+
+  private void recordCorrection(CropMonitoringRecord saved, HarvestSnapshot previousValues, String reason) {
+    var newValues = HarvestSnapshot.of(saved);
+    if (newValues.equals(previousValues)) return;
+    corrections.save(new HarvestCorrection(saved, previousValues, newValues, reason == null ? null : reason.strip(),
+      access.userId()));
   }
 
   private Location resolveLocation(CropMonitoringRecordDtos.CreateRequest request) {
@@ -201,6 +219,11 @@ public class CropMonitoringRecordService {
     var record = records.findById(id).orElseThrow(() -> notFound("Registro no encontrado"));
     access.require(access.monitoringRecordFarm(id), false);
     return record;
+  }
+
+  public List<HarvestCorrectionRepository.CorrectionView> findCorrections(Long id) {
+    get(id);
+    return corrections.findByRecord(id);
   }
 
   @Transactional
