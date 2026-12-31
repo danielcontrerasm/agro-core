@@ -24,6 +24,8 @@ export default function TaskChanges({ task, location, disabled }: { task: Task; 
   const [history, setHistory] = useState<TaskChangeHistory | null>(null);
   const [people, setPeople] = useState<Pick<Member, 'userId' | 'name'>[]>([]);
   const [action, setAction] = useState<'replan' | 'cancel' | null>(null);
+  // The list reloads when the window regains focus. The form keeps the version the user saw when opening it.
+  const [opened, setOpened] = useState(task);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,7 @@ export default function TaskChanges({ task, location, disabled }: { task: Task; 
 
   async function openReplan() {
     setError(''); setBusy(true);
-    try { setPeople(demo ? readDemoMembers(farmId) : await api.plantingAssignees(farmId)); setAction('replan'); }
+    try { setPeople(demo ? readDemoMembers(farmId) : await api.plantingAssignees(farmId)); setOpened(task); setAction('replan'); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo cargar el equipo.'); }
     finally { setBusy(false); }
   }
@@ -53,7 +55,7 @@ export default function TaskChanges({ task, location, disabled }: { task: Task; 
     try {
       if (action === 'cancel') {
         if (!reason) throw new Error('Escribe el motivo de la cancelación.');
-        await cancelTask(task, reason, location);
+        await cancelTask(opened, reason, location);
         notify('Tarea cancelada.');
       } else {
         const [target, id] = String(form.get('location')).split(':');
@@ -65,9 +67,9 @@ export default function TaskChanges({ task, location, disabled }: { task: Task; 
           date: String(form.get('date')), time: String(form.get('time')), assigneeId: person.userId, assignee: person.name,
           fieldId: field?.id, blockId: block?.id, location: block ? `${block.field.name} · ${block.code}` : field!.name,
         };
-        const problem = validateReplan(task, plan, reason);
+        const problem = validateReplan(opened, plan, reason);
         if (problem) throw new Error(problem);
-        await replanTask(task, plan, reason, location);
+        await replanTask(opened, plan, reason, location);
         notify('Tarea reprogramada.');
       }
       setAction(null);
@@ -84,14 +86,14 @@ export default function TaskChanges({ task, location, disabled }: { task: Task; 
     {canChange && history.belongsToPlan && <p className="muted small-text">Esta tarea pertenece a un plan o una visita. Cambia su programación desde ese módulo.</p>}
     {canChange && !history.belongsToPlan && !action && <div className="task-detail-actions">
       <button type="button" className="button secondary" disabled={busy || disabled} onClick={() => void openReplan()}><CalendarClock size={16} />Cambiar programación</button>
-      <button type="button" className="button secondary" disabled={busy || disabled} onClick={() => { setError(''); setAction('cancel'); }}><Ban size={16} />Cancelar tarea</button>
+      <button type="button" className="button secondary" disabled={busy || disabled} onClick={() => { setError(''); setOpened(task); setAction('cancel'); }}><Ban size={16} />Cancelar tarea</button>
     </div>}
     {canChange && action && <form className="form-stack" onSubmit={submit}>
       {action === 'replan' ? <>
-        <div className="form-grid"><label>Nueva fecha<input name="date" type="date" required defaultValue={task.date} /></label><label>Nueva hora<input name="time" type="time" required defaultValue={task.time.slice(0, 5)} /></label></div>
+        <div className="form-grid"><label>Nueva fecha<input name="date" type="date" required defaultValue={opened.date} /></label><label>Nueva hora<input name="time" type="time" required defaultValue={opened.time.slice(0, 5)} /></label></div>
         <div className="form-grid">
-          <label>Nuevo responsable<select name="assignee" required defaultValue={task.assigneeId ?? people.find(person => person.name === task.assignee)?.userId ?? ''}><option value="" disabled>Selecciona una persona</option>{people.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}</select></label>
-          <label>Nueva ubicación<select name="location" required defaultValue={task.blockId ? `block:${task.blockId}` : `field:${task.fieldId}`}>
+          <label>Nuevo responsable<select name="assignee" required defaultValue={opened.assigneeId ?? people.find(person => person.name === opened.assignee)?.userId ?? ''}><option value="" disabled>Selecciona una persona</option>{people.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}</select></label>
+          <label>Nueva ubicación<select name="location" required defaultValue={opened.blockId ? `block:${opened.blockId}` : `field:${opened.fieldId}`}>
             {!demo && <optgroup label="Campos">{data.fields.map(field => <option key={field.id} value={`field:${field.id}`}>{field.name}</option>)}</optgroup>}
             <optgroup label="Bloques">{data.blocks.map(block => <option key={block.id} value={`block:${block.id}`}>{block.field.name} · {block.code}</option>)}</optgroup>
           </select></label>

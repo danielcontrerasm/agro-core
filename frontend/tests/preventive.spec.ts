@@ -164,3 +164,41 @@ test('live reassignment sends the version and shows the saved history', async ({
   await expect(dialog.getByRole('listitem')).toContainText('Owner → Worker');
   expect(writes).toEqual([{ assignedToUserId: 43, version: 0 }]);
 });
+
+test('attaching evidence clears the form without an error and keeps the assignee history on screen', async ({ page }) => {
+  let fails = true;
+  await openLivePrevention(page, 'ADMIN', async (route, path, method) => {
+    if (path === '/preventive-assignments/8/assignee-changes') return [{ id: 1, previousAssigneeId: 43, previousAssigneeName: 'Worker', assigneeId: 42, assigneeName: 'Owner', changedByUserId: 42, changedByName: 'Owner', changedAt: '2026-10-02T12:00:00Z' }];
+    if (path !== '/preventive-assignments/8/evidence' || method !== 'POST') return undefined;
+    if (fails) { fails = false; await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Servicio no disponible' }) }); return 'handled'; }
+    return { id: 1, assignmentId: 8, ...route.request().postDataJSON(), createdByUserId: 42, authorName: 'Owner', createdAt: '2026-10-02T12:00:00Z' };
+  });
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Ver medida 8' }).click();
+  await expect(dialog).toContainText('Worker → Owner');
+  const reference = dialog.getByLabel('Referencia del archivo');
+  await reference.fill('prevencion/bloque-a.jpg');
+  await dialog.getByRole('button', { name: 'Adjuntar evidencia' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(reference).toHaveValue('prevencion/bloque-a.jpg');
+  await dialog.getByRole('button', { name: 'Adjuntar evidencia' }).click();
+  await expect(dialog.locator('.media-record')).toContainText('prevencion/bloque-a.jpg');
+  await expect(reference).toHaveValue('');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog).toContainText('Worker → Owner');
+});
+
+test('says when the team could not be loaded and still allows assigning to oneself', async ({ page }) => {
+  await openLivePrevention(page, 'ADMIN', async (route, path) => {
+    if (path !== '/tasks/assignees') return undefined;
+    await route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+    return 'handled';
+  });
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Ver medida 8' }).click();
+  await expect(dialog).toContainText('No se pudo cargar el equipo');
+  await dialog.getByRole('button', { name: 'Cerrar' }).click();
+  await page.getByRole('button', { name: 'Asignar medida', exact: true }).click();
+  await expect(dialog).toContainText('No se pudo cargar el equipo');
+  await expect(dialog.getByRole('combobox', { name: 'Responsable', exact: true })).toHaveValue('42');
+});

@@ -125,7 +125,7 @@ public class TaskService {
 
   @Transactional
   public TaskDtos.Task replan(Long id, TaskDtos.ReplanRequest request) {
-    var current = requireChangeableTask(id, request.version());
+    var current = requireChangeableTask(id, request.version(), request.reason());
     boolean isRescheduled = !current.date().equals(request.date()) || !current.time().equals(request.time());
     if (!isRescheduled && current.assigneeId().equals(request.assigneeId())
       && Objects.equals(current.fieldId(), request.fieldId()) && Objects.equals(current.blockId(), request.blockId())) {
@@ -145,14 +145,16 @@ public class TaskService {
 
   @Transactional
   public TaskDtos.Task cancel(Long id, TaskDtos.CancelRequest request) {
-    var current = requireChangeableTask(id, request.version());
+    var current = requireChangeableTask(id, request.version(), request.reason());
     if (repository.cancel(id, request.version()) == 0) throw staleTask();
     return recordChange("CANCEL", current, request.reason());
   }
 
-  private TaskDtos.Task requireChangeableTask(Long id, long version) {
+  private TaskDtos.Task requireChangeableTask(Long id, long version, String reason) {
     var task = requireTask(id);
     access.requireAgronomic(task.farmId());
+    // @NotBlank accepts Unicode spaces, which strip() would leave empty.
+    if (reason.isBlank()) throw failure(HttpStatus.BAD_REQUEST, "Escribe el motivo del cambio.");
     if (version != task.version()) throw staleTask();
     if (Boolean.TRUE.equals(task.canceled())) throw failure(HttpStatus.CONFLICT, "La tarea está cancelada.");
     if (task.status() == TaskDtos.Status.review || task.status() == TaskDtos.Status.completed) {

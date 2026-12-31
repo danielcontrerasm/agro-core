@@ -214,6 +214,7 @@ class TaskApiTest {
     String id = created(payload(), owner).get("id").asText();
     cancel(id, worker, 0, "No aplica").andExpect(status().isForbidden());
     cancel(id, owner, 0, " ").andExpect(status().isBadRequest());
+    cancel(id, owner, 0, "\u2003").andExpect(status().isBadRequest());
     cancel(id, owner, 0, "Labor duplicada").andExpect(status().isOk())
       .andExpect(jsonPath("canceled").value(true)).andExpect(jsonPath("status").value("blocked")).andExpect(jsonPath("version").value(1));
     cancel(id, owner, 1, "Otra vez").andExpect(status().isConflict());
