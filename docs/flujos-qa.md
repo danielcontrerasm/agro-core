@@ -81,3 +81,14 @@ Revisión sobre `main` en `2b269be`.
 - **Descartado.** Un sector recién creado muestra `NO_DATA` aunque el sensor tenga lecturas previas. Es correcto: solo cuentan las posteriores a su creación.
 - **Optimización, sin medir.** El PR #18 ya agrupó las consultas de humedad por sector. El historial sin límite sigue en `RIE-04` y `TRA-03`.
 - **Sin verificar.** Los 48 casos conectados de Chrome y los tiempos de respuesta.
+
+### Primera tanda · 2026-12-31
+
+Seis flujos trabajaron a la vez en ramas separadas, cada uno con una revisión
+independiente: riego, sanidad, siembra, fertilización, cosecha y tareas con
+prevención. Se integraron juntos con las migraciones `V55` a `V64`.
+
+- **Hallazgos.** Las 15 sospechas de los cinco últimos flujos quedaron comprobadas. El resultado de cada una está en la [lista por flujo](tareas-por-flujo.md).
+- **Integración.** Las tareas de preparación de siembra no se pueden reprogramar ni cancelar fuera de su ciclo.
+- **Parcial.** `RIE-04`, `TRA-03`, `SAN-T4`, `SIE-06`, `FER-05` y `COS-T6`.
+- **Sin verificar.** Las migraciones sobre una copia de los datos de producción.
