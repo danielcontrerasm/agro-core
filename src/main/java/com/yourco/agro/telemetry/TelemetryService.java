@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +16,9 @@ import java.util.Map;
 
 @Service
 public class TelemetryService {
+  // Field devices drift, so a reading may arrive dated slightly ahead of the server.
+  private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
+
   private final SensorDeviceRepository devices;
   private final SensorReadingRepository readings;
   private final AlertRuleRepository rules;
@@ -54,10 +58,13 @@ public class TelemetryService {
 
   @Transactional
   public SensorReading ingest(Long deviceId, TelemetryDtos.CreateReadingRequest request) {
-    var device = devices.findById(deviceId).orElseThrow();
+    var device = requireDevice(deviceId);
     access.require(device.getFarm().getId(), false);
     if (request.soilMoisture == null && request.airHumidity == null && request.airTemperature == null && request.soilTemperature == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one sensor value is required");
+    }
+    if (request.recordedAt.isAfter(Instant.now().plus(CLOCK_TOLERANCE))) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "recordedAt must not be in the future");
     }
     var reading = new SensorReading(); reading.setDevice(device); reading.setRecordedAt(request.recordedAt);
     reading.setSoilMoisture(request.soilMoisture); reading.setAirHumidity(request.airHumidity);
@@ -68,7 +75,7 @@ public class TelemetryService {
   }
 
   public List<SensorReading> readings(Long deviceId, Instant from, Instant to) {
-    var device = devices.findById(deviceId).orElseThrow();
+    var device = requireDevice(deviceId);
     access.require(device.getFarm().getId(), false);
     return readings.findTop100ByDevice_IdAndRecordedAtBetweenOrderByRecordedAtDesc(deviceId,
       from == null ? Instant.EPOCH : from, to == null ? Instant.now() : to);
@@ -101,6 +108,11 @@ public class TelemetryService {
     Long farmId = alerts.findFarmId(alertId).orElse(null);
     access.require(farmId, false);
     alerts.acknowledge(alertId);
+  }
+
+  private SensorDevice requireDevice(Long deviceId) {
+    return devices.findById(deviceId)
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sensor not found"));
   }
 
   private void evaluateAlerts(SensorDevice device, SensorReading reading) {

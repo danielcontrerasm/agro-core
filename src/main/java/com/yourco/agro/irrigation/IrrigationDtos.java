@@ -5,6 +5,14 @@ import java.math.BigDecimal;
 import java.time.*;
 
 public class IrrigationDtos {
+  // Largest value that each NUMERIC(precision, scale) column of V13 can store.
+  private static final String MAX_NUMERIC_8_2 = "999999.99";
+  private static final String MAX_NUMERIC_8_4 = "9999.9999";
+  private static final String MAX_NUMERIC_12_3 = "999999999.999";
+  private static final String MAX_NUMERIC_12_4 = "99999999.9999";
+  private static final String MAX_NUMERIC_16_3 = "9999999999999.999";
+  private static final String MAX_NUMERIC_16_6 = "9999999999.999999";
+
   public enum WaterSourceType { WELL, RESERVOIR, CANAL, RIVER, RAINWATER, OTHER }
   public enum AssetType { PUMP, VALVE, PIPE, FILTER, METER, DRAIN, CANAL, RESERVOIR, OTHER }
   public enum AssetStatus { ACTIVE, INACTIVE, MAINTENANCE }
@@ -69,17 +77,17 @@ public class IrrigationDtos {
     @Size(max=2000) String varianceReason, @Size(max=2000) String notes) {}
   public record WaterSource(@NotNull Long farmId, @NotBlank @Size(max=150) String name, @NotNull WaterSourceType sourceType,
     @DecimalMin("-90") @DecimalMax("90") BigDecimal latitude, @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude,
-    @DecimalMin("0") BigDecimal capacityM3, @Size(max=2000) String notes) {}
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_3) BigDecimal capacityM3, @Size(max=2000) String notes) {}
   public record WaterSourceUpdate(@NotBlank @Size(max=150) String name, @NotNull WaterSourceType sourceType,
     @DecimalMin("-90") @DecimalMax("90") BigDecimal latitude, @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude,
-    @DecimalMin("0") BigDecimal capacityM3, @NotNull Boolean active, @Size(max=2000) String notes,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_3) BigDecimal capacityM3, @NotNull Boolean active, @Size(max=2000) String notes,
     @NotNull @Min(0) Long version) {}
   public record WaterQuality(@NotNull @PastOrPresent LocalDate sampledOn, @DecimalMin("0") @DecimalMax("14") BigDecimal ph,
-    @DecimalMin("0") BigDecimal conductivityDsM, @DecimalMin("0") BigDecimal salinityPpm,
-    @DecimalMin("0") BigDecimal suspendedSolidsMgL, @Size(max=300) String laboratoryReference, @Size(max=2000) String notes) {}
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_4) BigDecimal conductivityDsM, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal salinityPpm,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal suspendedSolidsMgL, @Size(max=300) String laboratoryReference, @Size(max=2000) String notes) {}
   public record WaterQualityUpdate(@NotNull Long sourceId, @NotNull @PastOrPresent LocalDate sampledOn,
-    @DecimalMin("0") @DecimalMax("14") BigDecimal ph, @DecimalMin("0") BigDecimal conductivityDsM,
-    @DecimalMin("0") BigDecimal salinityPpm, @DecimalMin("0") BigDecimal suspendedSolidsMgL,
+    @DecimalMin("0") @DecimalMax("14") BigDecimal ph, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_4) BigDecimal conductivityDsM,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal salinityPpm, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal suspendedSolidsMgL,
     @Size(max=300) String laboratoryReference, @Size(max=2000) String notes,
     @NotNull @Min(0) Long version) {}
   public record Infrastructure(@NotNull Long farmId, Long blockId, Long sourceId, @NotNull AssetType assetType,
@@ -90,28 +98,28 @@ public class IrrigationDtos {
     @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude, @NotNull AssetStatus status,
     @Size(max=2000) String notes, @NotNull @Min(0) Long version) {}
   public record WaterBalance(@NotNull Long sectorId, @NotNull @PastOrPresent LocalDate balanceDate,
-    @NotNull @DecimalMin("0") BigDecimal rainfallMm, @DecimalMin("0") BigDecimal et0Mm,
-    @DecimalMin("0") BigDecimal cropCoefficient, @DecimalMin(value="0", inclusive=false) BigDecimal rootDepthCm,
-    @DecimalMin("0") BigDecimal availableWaterMm, @DecimalMin("0") BigDecimal requiredVolumeM3,
-    @DecimalMin("0") BigDecimal appliedVolumeM3, @DecimalMin("0") BigDecimal deficitMm, @Size(max=2000) String notes) {}
+    @NotNull @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal rainfallMm, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal et0Mm,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_8_4) BigDecimal cropCoefficient, @DecimalMin("0.01") @DecimalMax(MAX_NUMERIC_8_2) BigDecimal rootDepthCm,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal availableWaterMm, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal requiredVolumeM3,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal appliedVolumeM3, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal deficitMm, @Size(max=2000) String notes) {}
   public record WaterBalanceUpdate(@NotNull Long sectorId, @NotNull @PastOrPresent LocalDate balanceDate,
-    @NotNull @DecimalMin("0") BigDecimal rainfallMm, @DecimalMin("0") BigDecimal et0Mm,
-    @DecimalMin("0") BigDecimal cropCoefficient, @DecimalMin(value="0", inclusive=false) BigDecimal rootDepthCm,
-    @DecimalMin("0") BigDecimal availableWaterMm, @DecimalMin("0") BigDecimal requiredVolumeM3,
-    @DecimalMin("0") BigDecimal appliedVolumeM3, @DecimalMin("0") BigDecimal deficitMm, @Size(max=2000) String notes,
+    @NotNull @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal rainfallMm, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal et0Mm,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_8_4) BigDecimal cropCoefficient, @DecimalMin("0.01") @DecimalMax(MAX_NUMERIC_8_2) BigDecimal rootDepthCm,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal availableWaterMm, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal requiredVolumeM3,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal appliedVolumeM3, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal deficitMm, @Size(max=2000) String notes,
     @NotNull @Min(0) Long version) {}
-  public record Maintenance(@NotNull MaintenanceType maintenanceType, @NotNull @PastOrPresent LocalDate scheduledOn,
+  public record Maintenance(@NotNull MaintenanceType maintenanceType, @NotNull LocalDate scheduledOn,
     Long sectorId, Long infrastructureId, @NotNull MaintenanceStatus status, @PastOrPresent LocalDate completedOn,
-    @DecimalMin("0") BigDecimal pressureKpa, @DecimalMin("0") BigDecimal flowM3h, @Size(max=2000) String notes) {}
-  public record MaintenanceUpdate(@NotNull MaintenanceType maintenanceType, @NotNull @PastOrPresent LocalDate scheduledOn,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal pressureKpa, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal flowM3h, @Size(max=2000) String notes) {}
+  public record MaintenanceUpdate(@NotNull MaintenanceType maintenanceType, @NotNull LocalDate scheduledOn,
     Long sectorId, Long infrastructureId, @NotNull MaintenanceStatus status, @PastOrPresent LocalDate completedOn,
-    @DecimalMin("0") BigDecimal pressureKpa, @DecimalMin("0") BigDecimal flowM3h, @Size(max=2000) String notes,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal pressureKpa, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_12_3) BigDecimal flowM3h, @Size(max=2000) String notes,
     @NotNull @Min(0) Long version) {}
   public record SensorCheck(@NotNull Long sectorId, @NotNull Long sensorDeviceId, @NotNull @PastOrPresent LocalDate checkedOn,
-    @NotNull CalibrationStatus calibrationStatus, @DecimalMin("0") BigDecimal referenceValue,
-    @DecimalMin("0") BigDecimal observedValue, @Size(max=150) String technician, @Size(max=2000) String notes) {}
+    @NotNull CalibrationStatus calibrationStatus, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal referenceValue,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal observedValue, @Size(max=150) String technician, @Size(max=2000) String notes) {}
   public record SensorCheckUpdate(@NotNull Long sectorId, @NotNull Long sensorDeviceId,
     @NotNull @PastOrPresent LocalDate checkedOn, @NotNull CalibrationStatus calibrationStatus,
-    @DecimalMin("0") BigDecimal referenceValue, @DecimalMin("0") BigDecimal observedValue,
+    @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal referenceValue, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal observedValue,
     @Size(max=150) String technician, @Size(max=2000) String notes, @NotNull @Min(0) Long version) {}
 }

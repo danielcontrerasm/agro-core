@@ -17,6 +17,8 @@ import com.yourco.agro.irrigation.IrrigationTaskRepository.TaskStatus;
 import com.yourco.agro.tasks.FarmTask;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,11 +27,16 @@ import java.math.*;
 import java.time.*;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import static com.yourco.agro.irrigation.IrrigationDtos.*;
 
 @Service
 public class IrrigationService {
+  private static final String DUPLICATE_BALANCE = "Ya existe un balance para ese sector y fecha";
+  private static final String DUPLICATE_ASSET = "Ya existe otro activo con ese código en la finca";
+  private static final String UNIQUE_VIOLATION = "23505";
+
   private final FarmAccess access;
   private final TaskService tasks;
   private final ObjectMapper json;
@@ -47,6 +54,17 @@ public class IrrigationService {
   private ResponseStatusException notFound() { return new ResponseStatusException(HttpStatus.NOT_FOUND,"Registro de riego no encontrado"); }
   private void requireVersion(Long currentVersion,Long version,String message) {
     if (currentVersion.longValue()!=version) throw conflict(message);
+  }
+  /** Turns a unique violation into a conflict. Any other integrity failure stays a server error. */
+  private <T> T rejectDuplicate(String detail, Supplier<T> write) {
+    try {
+      return write.get();
+    } catch (DataIntegrityViolationException failure) {
+      if (failure.getCause() instanceof ConstraintViolationException constraint && UNIQUE_VIOLATION.equals(constraint.getSQLState())) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, detail, failure);
+      }
+      throw failure;
+    }
   }
   private String encode(Object value) {
     try { return json.writeValueAsString(value); } catch (Exception exception) { throw new IllegalStateException(exception); }
@@ -414,16 +432,16 @@ public class IrrigationService {
     var asset=new IrrigationInfrastructure();
     asset.setFarmId(request.farmId()); asset.setBlockId(request.blockId()); asset.setSourceId(request.sourceId()); asset.setAssetType(request.assetType().name()); asset.setCode(request.code().trim());
     asset.setLatitude(request.latitude()); asset.setLongitude(request.longitude()); asset.setStatus(request.status().name()); asset.setNotes(request.notes()); asset.setCreatedBy(access.userId());
-    return IrrigationRecordColumns.of(records.infrastructure().insertAndReload(asset));
+    return IrrigationRecordColumns.of(rejectDuplicate(DUPLICATE_ASSET, () -> records.infrastructure().insertAndReload(asset)));
   }
   @Transactional public Map<String,Object> updateInfrastructure(long id,InfrastructureUpdate request) {
     var current=infrastructure(id); long farmId=current.getFarmId(); access.require(farmId,true);
     if (request.blockId()!=null && access.blockFarm(request.blockId())!=farmId) throw bad("El bloque no pertenece a la finca");
     if (request.sourceId()!=null && waterSource(request.sourceId()).getFarmId()!=farmId) throw bad("La fuente no pertenece a la finca");
-    if (records.infrastructure().existsByFarmIdAndCodeAndIdNot(farmId,request.code().trim(),id)) throw conflict("Ya existe otro activo con ese código en la finca");
+    if (records.infrastructure().existsByFarmIdAndCodeAndIdNot(farmId,request.code().trim(),id)) throw conflict(DUPLICATE_ASSET);
     requireVersion(current.getVersion(),request.version(),"La infraestructura cambió; actualiza la vista");
-    int changed=records.infrastructure().updateInfrastructure(id,request.version(),
-      request.blockId(),request.sourceId(),request.assetType().name(),request.code().trim(),request.latitude(),request.longitude(),request.status().name(),request.notes());
+    int changed=rejectDuplicate(DUPLICATE_ASSET, () -> records.infrastructure().updateInfrastructure(id,request.version(),
+      request.blockId(),request.sourceId(),request.assetType().name(),request.code().trim(),request.latitude(),request.longitude(),request.status().name(),request.notes()));
     if (changed==0) throw conflict("La infraestructura cambió; actualiza la vista");
     return IrrigationRecordColumns.of(infrastructure(id));
   }
@@ -434,17 +452,17 @@ public class IrrigationService {
     balance.setSectorId(request.sectorId()); balance.setBalanceDate(request.balanceDate()); balance.setRainfallMm(request.rainfallMm()); balance.setEt0Mm(request.et0Mm()); balance.setCropCoefficient(request.cropCoefficient());
     balance.setRootDepthCm(request.rootDepthCm()); balance.setAvailableWaterMm(request.availableWaterMm()); balance.setRequiredVolumeM3(request.requiredVolumeM3()); balance.setAppliedVolumeM3(request.appliedVolumeM3());
     balance.setDeficitMm(deficitMm); balance.setNotes(request.notes()); balance.setCreatedBy(access.userId());
-    return IrrigationRecordColumns.of(records.waterBalances().insertAndReload(balance));
+    return IrrigationRecordColumns.of(rejectDuplicate(DUPLICATE_BALANCE, () -> records.waterBalances().insertAndReload(balance)));
   }
   @Transactional public Map<String,Object> updateBalance(long id,WaterBalanceUpdate request) {
     var current=records.waterBalances().findById(id).orElseThrow(this::notFound); var currentSector=sector(current.getSectorId(),true,false);
     var targetSector=sector(request.sectorId(),true,false);
     if (!Objects.equals(access.blockFarm(currentSector.getBlockId()),access.blockFarm(targetSector.getBlockId()))) throw bad("El sector no pertenece a la finca");
-    if (records.waterBalances().existsBySectorIdAndBalanceDateAndIdNot(request.sectorId(),request.balanceDate(),id)) throw conflict("Ya existe un balance para ese sector y fecha");
+    if (records.waterBalances().existsBySectorIdAndBalanceDateAndIdNot(request.sectorId(),request.balanceDate(),id)) throw conflict(DUPLICATE_BALANCE);
     requireVersion(current.getVersion(),request.version(),"El balance hídrico cambió; actualiza la vista");
     BigDecimal deficitMm = resolveDeficitMm(targetSector, request.deficitMm(), request.requiredVolumeM3(), request.appliedVolumeM3());
-    int changed=records.waterBalances().updateBalance(id,request.version(),
-      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes());
+    int changed=rejectDuplicate(DUPLICATE_BALANCE, () -> records.waterBalances().updateBalance(id,request.version(),
+      request.sectorId(),request.balanceDate(),request.rainfallMm(),request.et0Mm(),request.cropCoefficient(),request.rootDepthCm(),request.availableWaterMm(),request.requiredVolumeM3(),request.appliedVolumeM3(),deficitMm,request.notes()));
     if (changed==0) throw conflict("El balance hídrico cambió; actualiza la vista");
     return IrrigationRecordColumns.of(records.waterBalances().findById(id).orElseThrow(this::notFound));
   }
@@ -486,13 +504,21 @@ public class IrrigationService {
   private long sectorFarm(long sectorId) {
     return access.blockFarm(records.sectors().findBlockId(sectorId).orElseThrow(this::notFound));
   }
+  private void validateMaintenanceDates(LocalDate scheduledOn, LocalDate completedOn) {
+    if (scheduledOn.getYear() > 9999) {
+      throw bad("La fecha programada está fuera de rango");
+    }
+    if (completedOn != null && completedOn.isBefore(scheduledOn)) {
+      throw bad("La fecha de finalización no puede ser anterior a la programada");
+    }
+  }
   @Transactional public Map<String,Object> addMaintenance(Maintenance request) {
     if ((request.sectorId()==null)==(request.infrastructureId()==null)) throw bad("Selecciona un sector o una infraestructura");
     long farmId;
     if (request.sectorId()!=null) farmId=sectorFarm(request.sectorId());
     else farmId=infrastructure(request.infrastructureId()).getFarmId();
     access.require(farmId,true);
-    if (request.completedOn()!=null && request.completedOn().isBefore(request.scheduledOn())) throw bad("La fecha de finalización no puede ser anterior a la programada");
+    validateMaintenanceDates(request.scheduledOn(), request.completedOn());
     var maintenance=new IrrigationMaintenance();
     maintenance.setSectorId(request.sectorId()); maintenance.setInfrastructureId(request.infrastructureId()); maintenance.setMaintenanceType(request.maintenanceType().name()); maintenance.setScheduledOn(request.scheduledOn());
     maintenance.setCompletedOn(request.completedOn()); maintenance.setStatus(request.status().name()); maintenance.setPressureKpa(request.pressureKpa()); maintenance.setFlowM3h(request.flowM3h());
@@ -509,7 +535,7 @@ public class IrrigationService {
       var targetSector=sector(request.sectorId(),true,false);
       if (access.blockFarm(targetSector.getBlockId())!=currentFarm) throw bad("El sector no pertenece a la finca");
     } else if (infrastructure(request.infrastructureId()).getFarmId()!=currentFarm) throw bad("La infraestructura no pertenece a la finca");
-    if (request.completedOn()!=null && request.completedOn().isBefore(request.scheduledOn())) throw bad("La fecha de finalización no puede ser anterior a la programada");
+    validateMaintenanceDates(request.scheduledOn(), request.completedOn());
     requireVersion(current.getVersion(),request.version(),"El mantenimiento cambió; actualiza la vista");
     int changed=records.maintenance().updateMaintenance(id,request.version(),
       request.sectorId(),request.infrastructureId(),request.maintenanceType().name(),request.scheduledOn(),request.completedOn(),request.status().name(),request.pressureKpa(),request.flowM3h(),request.notes());
