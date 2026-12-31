@@ -12,6 +12,7 @@ import { addDays, change, demoFarmReport, demoFinanceReport, periodError, report
 import { demoInspections, inspectionDemoKey, loadSanitaryProblemsDemo } from '../lib/inspections';
 import { readIrrigationDemo } from '../lib/irrigation';
 import { qualityGrades, readProductionDemo } from '../lib/production';
+import type { FarmData } from '../lib/types';
 import { OperationsHistory } from './Operations';
 
 export type ReportTab = 'Resumen' | 'Producción' | 'Agua' | 'Sanidad' | 'Costos' | 'Historial';
@@ -38,7 +39,7 @@ function comparison(current: number | null, previous: number | null) {
 }
 
 /** Keeps only the answer to the latest request. A null key means that there is nothing to request. */
-function useReport<T>(key: string | null, load: () => T | Promise<T>) {
+function useReport<T>(key: string | null, farmData: FarmData, load: () => T | Promise<T>) {
   const [attempt, setAttempt] = useState(0);
   const requestKey = key == null ? null : `${key}#${attempt}`;
   const [answer, setAnswer] = useState<{ key: string; data?: T; error?: string }>();
@@ -49,8 +50,8 @@ function useReport<T>(key: string | null, load: () => T | Promise<T>) {
       data => { if (active) setAnswer({ key: requestKey, data }); },
       failure => { if (active) setAnswer({ key: requestKey, error: failure instanceof Error ? failure.message : 'No se pudo cargar el reporte.' }); });
     return () => { active = false; };
-    // The key identifies everything that load reads.
-  }, [requestKey]);
+    // farmData changes when the farm is reloaded or an activity is registered, and the totals have to follow it.
+  }, [requestKey, farmData]);
   const current = answer?.key === requestKey ? answer : undefined;
   return { data: current?.data, error: current?.error, retry: () => setAttempt(value => value + 1) };
 }
@@ -63,16 +64,15 @@ export default function Reports({ initialTab = 'Resumen' }: { initialTab?: Repor
   const visibleTab = tab === 'Costos' && !admin ? 'Resumen' : tab;
   const invalidPeriod = periodError(filters.from, filters.until);
   const preset = presets.find(({ days }) => { const range = lastDays(days); return range.from === filters.from && range.until === filters.until; });
-  // Activities registered in the history change the totals.
-  const scopeKey = `${mode}-${farmId}-${JSON.stringify(filters)}-${data.events.length}`;
+  const scopeKey = `${mode}-${farmId}-${JSON.stringify(filters)}`;
   const needsFarmReport = ['Resumen', 'Producción', 'Sanidad'].includes(visibleTab);
   const needsFinances = admin && ['Resumen', 'Costos'].includes(visibleTab);
 
-  const farm = useReport(invalidPeriod || !needsFarmReport ? null : scopeKey, () => mode === 'demo'
+  const farm = useReport(invalidPeriod || !needsFarmReport ? null : scopeKey, data, () => mode === 'demo'
     ? demoFarmReport({ data, harvests: readProductionDemo(), inspections: readDemo(inspectionDemoKey, demoInspections()),
       problems: loadSanitaryProblemsDemo(), irrigation: readIrrigationDemo() }, filters)
     : api.farmReport(farmId, filters));
-  const finances = useReport(invalidPeriod || !needsFinances ? null : scopeKey, () => mode === 'demo'
+  const finances = useReport(invalidPeriod || !needsFinances ? null : scopeKey, data, () => mode === 'demo'
     ? demoFinanceReport(farmId, data.blocks, filters) : api.financeReport(farmId, filters));
 
   const update = (values: Partial<ReportFilters>) => setFilters(current => ({ ...current, ...values }));

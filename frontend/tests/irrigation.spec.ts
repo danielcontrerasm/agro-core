@@ -3,6 +3,7 @@ import { demoProfile, demoTasks } from '../src/lib/demo';
 import { farmDateTimeInput } from '../src/lib/farm-business-date';
 import { demoIrrigation, type IrrigationData, type IrrigationPlan } from '../src/lib/irrigation';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+import { mockEventHistory } from './support/event-history';
 
 test('overdue irrigation stays visible after assignment until execution or task review', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-24T12:00:00-05:00'));
@@ -473,6 +474,7 @@ test('live worker records a unit-aware reading without requesting management per
     }
     await route.fulfill({ status: path.endsWith('/irrigation/measurements') ? 201 : 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await mockEventHistory(page);
   await page.goto('/#irrigation');
   await expect(page.locator('.environment-bar')).toContainText('Conectado a tu finca');
   await page.getByRole('button', { name: 'Sectores', exact: true }).click();

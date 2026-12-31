@@ -27,8 +27,6 @@ export function farmMetrics(data: FarmData) {
   return {
     area: fieldArea || blockArea,
     plants: data.rows.reduce((total, row) => total + (row.plantsEstimated ?? 0), 0),
-    observations: data.events.filter(event => event.eventType === 'SCOUTING_OBSERVATION').length,
-    events: data.events.length,
   };
 }
 

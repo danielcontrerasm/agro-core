@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 interface IrrigationSensorCheckRepository extends JpaRepository<IrrigationSensorCheck, Long>,
@@ -26,8 +27,8 @@ interface IrrigationSensorCheckRepository extends JpaRepository<IrrigationSensor
     """)
   List<IrrigationSensorCheck> findFarmChecks(@Param("farmId") Long farmId);
 
-  @Query(CALIBRATION + " where c.sectorId = :sectorId and" + DECISIVE)
-  List<Calibration> findSectorCalibrations(@Param("sectorId") Long sectorId);
+  @Query(CALIBRATION + " where c.sectorId in :sectorIds and" + DECISIVE)
+  List<Calibration> findSectorCalibrations(@Param("sectorIds") Collection<Long> sectorIds);
 
   @Query(CALIBRATION + """
      join IrrigationSector s on s.id = c.sectorId join Block b on b.id = s.blockId join b.field f

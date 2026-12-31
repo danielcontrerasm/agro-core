@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { mockEventHistory } from './support/event-history';
 
 test('live map displays seven fields without observations and identifies the test plan', async ({ page }) => {
   const farm = { id: 91, name: 'Guasita', region: 'Tasajera, El Guamo, Bolívar' };
@@ -17,6 +18,7 @@ test('live map displays seven fields without observations and identifies the tes
     else if (path.endsWith('/rows/disease')) response = { type: 'FeatureCollection', features: [] };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) });
   });
+  await mockEventHistory(page);
   await page.goto('/#maps');
   await expect(page.getByRole('heading', { name: 'Plano de la finca' })).toBeVisible();
   await expect(page.getByText('Plano de prueba:', { exact: false })).toBeVisible();

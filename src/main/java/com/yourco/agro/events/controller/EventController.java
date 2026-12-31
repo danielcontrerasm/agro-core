@@ -1,8 +1,10 @@
 package com.yourco.agro.events.controller;
 
 import com.yourco.agro.events.dto.CreateEventRequest;
+import com.yourco.agro.events.dto.EventHistoryDtos.EventPage;
 import com.yourco.agro.events.entity.EventType;
 import com.yourco.agro.events.repo.FieldEventRepository;
+import com.yourco.agro.events.service.EventHistoryService;
 import com.yourco.agro.events.service.EventService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
@@ -19,8 +21,10 @@ public class EventController {
   private final EventService service;
   private final FieldEventRepository repo;
   private final FarmAccess access;
+  private final EventHistoryService history;
 
-  public EventController(EventService service, FieldEventRepository repo, FarmAccess access) {
+  public EventController(EventService service, FieldEventRepository repo, FarmAccess access, EventHistoryService history) {
+    this.history = history;
     this.service = service;
     this.repo = repo;
     this.access = access;
@@ -48,6 +52,25 @@ public class EventController {
     if (rowId != null) access.require(access.rowFarm(rowId), false);
     var farmIds = farmId == null ? access.farmIds() : List.of(farmId);
     return repo.search(farmIds, from, to, eventType, blockId, rowId);
+  }
+
+  /** Newest first, without geometries. See EventPage for how to read the next page. */
+  @GetMapping("/history")
+  public EventPage history(
+    @RequestParam long farmId,
+    @RequestParam(required = false) List<EventType> eventType,
+    @RequestParam(required = false) Long fieldId,
+    @RequestParam(required = false) Long blockId,
+    @RequestParam(required = false) Long rowId,
+    @RequestParam(required = false) Instant from,
+    @RequestParam(required = false) Instant to,
+    @RequestParam(required = false) String search,
+    @RequestParam(required = false) List<EventType> searchType,
+    @RequestParam(required = false) String cursor,
+    @RequestParam(defaultValue = "50") int limit
+  ) {
+    var query = new EventHistoryService.Query(farmId, eventType, fieldId, blockId, rowId, from, to, search, searchType);
+    return history.page(query, cursor, limit);
   }
 
   @GetMapping("/{id}")

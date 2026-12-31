@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { IrrigationSector } from '../src/lib/irrigation';
+import { mockEventHistory } from './support/event-history';
 
 const openWater = (page: Page) => page.getByRole('button', { name: 'Probar Water AI' });
 const waterDialog = (page: Page) => page.getByRole('dialog', { name: 'Water AI · Humedad del suelo' });
@@ -206,6 +207,7 @@ async function mockConnectedWorker(page: Page) {
     }
     await route.fulfill({ json });
   });
+  await mockEventHistory(page);
   await page.goto('/#irrigation');
   return calls;
 }

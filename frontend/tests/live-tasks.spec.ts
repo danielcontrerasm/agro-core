@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Task } from '../src/lib/types';
+import { mockEventHistory } from './support/event-history';
 
 test('live task creation targets a field, persists across reloads and saves workflow notes', async ({ page }) => {
   const farm = { id: 91, name: 'Guasita' };
@@ -31,6 +32,7 @@ test('live task creation targets a field, persists across reloads and saves work
     }
     await route.fulfill({ status: request.method() === 'POST' ? 201 : 200, contentType: 'application/json', body: JSON.stringify(response) });
   });
+  await mockEventHistory(page);
   await page.goto('/#tasks');
   await page.getByRole('button', { name: 'Nueva tarea', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -79,6 +81,7 @@ test('live worker cannot create or approve tasks', async ({ page }) => {
     else if (path.endsWith('/tasks')) response = [{ id: '1', farmId: 91, fieldId: 11, assigneeId: 43, assignee: 'Worker', title: 'Inspección', activity: 'scouting', date: today, time: '07:00', priority: 'Media', status: 'review', instructions: 'Inspeccionar el campo.', version: 2 }];
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) });
   });
+  await mockEventHistory(page);
   await page.goto('/#tasks');
   await expect(page.locator('.task-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Nueva tarea' })).toHaveCount(0);

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { FertilizationData } from '../src/lib/fertilization';
 import type { InventoryOverview } from '../src/lib/inventory';
 import type { Profile, Task } from '../src/lib/types';
+import { mockEventHistory } from './support/event-history';
 
 test('a saved fertilizer application remains open for photos when the farm refresh fails', async ({ page }) => {
   const farm = { id: 1, name: 'Finca QA' };
@@ -43,11 +44,12 @@ test('a saved fertilizer application remains open for photos when the farm refre
       records.applications.push(application);
       return route.fulfill({ status: 201, json: application });
     }
-    if (resource === '/events' && records.applications.length) {
-      return route.fulfill({ status: 503, json: { detail: 'Eventos temporalmente no disponibles' } });
+    if (resource === '/tasks' && records.applications.length) {
+      return route.fulfill({ status: 503, json: { detail: 'Tareas temporalmente no disponibles' } });
     }
     return route.fulfill({ json: responses[resource] ?? [] });
   });
+  await mockEventHistory(page);
 
   await page.goto('/#fertilization');
   await page.getByRole('button', { name: 'Planes', exact: true }).click();

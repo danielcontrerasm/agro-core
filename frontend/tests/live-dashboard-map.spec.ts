@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { mockEventHistory } from './support/event-history';
 
 test('connected dashboard and maps reflect backend records and unavailable data', async ({ page }) => {
   const date = '2026-10-15';
@@ -49,6 +50,7 @@ test('connected dashboard and maps reflect backend records and unavailable data'
     }
     await route.fulfill({ json: response });
   });
+  await mockEventHistory(page);
 
   await page.goto('/#dashboard');
   const dashboard = page.locator('.dashboard-screen');

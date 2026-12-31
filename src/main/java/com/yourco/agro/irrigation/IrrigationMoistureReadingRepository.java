@@ -1,5 +1,6 @@
 package com.yourco.agro.irrigation;
 
+import com.yourco.agro.irrigation.IrrigationMeasurementRepository.SectorMeasurement;
 import com.yourco.agro.irrigation.IrrigationSensorCheckRepository.Calibration;
 import com.yourco.agro.irrigation.IrrigationSensorReadingRepository.SectorReading;
 import org.springframework.data.domain.Limit;
@@ -8,11 +9,13 @@ import org.springframework.stereotype.Repository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Reads soil moisture for irrigation sectors and marks the sensor readings taken under a failed calibration.
@@ -37,23 +40,53 @@ public class IrrigationMoistureReadingRepository {
     this.sensorChecks = sensorChecks;
   }
 
-  List<ManualReading> findRecentManual(long sectorId, int limit) {
-    return measurements.findBySectorIdOrderByRecordedAtDescIdDesc(sectorId, Limit.of(limit)).stream()
-      .map(measurement -> new ManualReading(measurement.getId(), measurement.getDetails(), measurement.getCreatedBy(),
-        measurement.getCreatedAt().toString()))
-      .toList();
+  Map<Long, List<ManualReading>> findRecentManual(Collection<Long> sectorIds, int perSector) {
+    if (sectorIds.isEmpty()) {
+      return Map.of();
+    }
+    return measurements.findNewestBySector(sectorIds, perSector).stream()
+      .collect(Collectors.groupingBy(SectorMeasurement::sectorId, Collectors.mapping(
+        measurement -> new ManualReading(measurement.id(), measurement.details(), measurement.createdBy(),
+          measurement.createdAt().toString()), Collectors.toList())));
   }
 
-  List<MoistureReading> findRecent(long sectorId, double maxMoisture) {
-    var calibrations = CalibrationHistory.of(sensorChecks.findSectorCalibrations(sectorId));
-    return sensorReadings.findNewest(sectorId, maxMoisture, Limit.of(RECENT_SENSOR_READINGS)).stream()
+  /** The newest sensor readings of each sector. The argument has the highest admissible value of each sector. */
+  Map<Long, List<MoistureReading>> findRecent(Map<Long, Double> maxMoistureBySector) {
+    if (maxMoistureBySector.isEmpty()) {
+      return Map.of();
+    }
+    var calibrations = CalibrationHistory.of(sensorChecks.findSectorCalibrations(maxMoistureBySector.keySet()));
+    return findNewest(maxMoistureBySector, RECENT_SENSOR_READINGS).stream()
       .map(calibrations::toMoistureReading)
+      .collect(Collectors.groupingBy(MoistureReading::sectorId));
+  }
+
+  /** The newest reading of each sector that was not taken under a failed calibration. */
+  Map<Long, MoistureReading> findLatestReliable(Map<Long, Double> maxMoistureBySector) {
+    if (maxMoistureBySector.isEmpty()) {
+      return Map.of();
+    }
+    var calibrations = CalibrationHistory.of(sensorChecks.findSectorCalibrations(maxMoistureBySector.keySet()));
+    var latest = new HashMap<Long, MoistureReading>();
+    for (var reading : findNewest(maxMoistureBySector, 1)) {
+      findReliable(reading, maxMoistureBySector.get(reading.sectorId()), calibrations)
+        .ifPresent(reliable -> latest.put(reliable.sectorId(), reliable));
+    }
+    return latest;
+  }
+
+  private List<SectorReading> findNewest(Map<Long, Double> maxMoistureBySector, int perSector) {
+    // Sectors share very few limits, one per moisture unit, so this runs one or two queries.
+    var sectorsByLimit = maxMoistureBySector.entrySet().stream()
+      .collect(Collectors.groupingBy(Map.Entry::getValue, Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
+    return sectorsByLimit.entrySet().stream()
+      .flatMap(group -> sensorReadings.findNewestBySector(group.getValue(), group.getKey(), perSector).stream())
       .toList();
   }
 
-  Optional<MoistureReading> findLatestReliable(long sectorId, double maxMoisture) {
-    var calibrations = CalibrationHistory.of(sensorChecks.findSectorCalibrations(sectorId));
-    var candidate = sensorReadings.findNewest(sectorId, maxMoisture, Limit.of(1)).stream().findFirst();
+  private Optional<MoistureReading> findReliable(SectorReading newest, double maxMoisture,
+                                                 CalibrationHistory calibrations) {
+    var candidate = Optional.of(newest);
     while (candidate.isPresent()) {
       var reading = candidate.get();
       var failureStart = calibrations.failureStart(reading);
@@ -61,7 +94,7 @@ public class IrrigationMoistureReadingRepository {
         return Optional.of(calibrations.toMoistureReading(reading));
       }
       // Every reading from the failed check day up to this one is excluded, so continue before that day.
-      candidate = sensorReadings.findNewestBefore(sectorId, maxMoisture, failureStart.get(), Limit.of(1))
+      candidate = sensorReadings.findNewestBefore(reading.sectorId(), maxMoisture, failureStart.get(), Limit.of(1))
         .stream().findFirst();
     }
     return Optional.empty();

@@ -16,6 +16,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -128,6 +129,95 @@ class EventPostgresTest {
 
     assertThat(countQueries("/api/v1/events", login)).isEqualTo(fewForEvents);
     assertThat(countQueries("/api/v1/map/rows/disease", login)).isEqualTo(fewForDisease);
+  }
+
+  @Test
+  void historyPagesReachEveryEventOnceFromNewestToOldest() throws Exception {
+    var login = register();
+    var farm = farmWithRow(login);
+    observation(farmWithRow(register()).rowId(), 5);
+    // Three events share an instant, so the page ends between two of them.
+    var newestFirst = List.of(
+      eventAt(farm, "2026-10-04T10:00:00Z", "HANDLING_EVENT", "Poda"),
+      eventAt(farm, "2026-10-03T10:00:00Z", "HANDLING_EVENT", "c"),
+      eventAt(farm, "2026-10-03T10:00:00Z", "HANDLING_EVENT", "b"),
+      eventAt(farm, "2026-10-03T10:00:00Z", "HANDLING_EVENT", "a"),
+      eventAt(farm, "2026-10-01T10:00:00.123456Z", "HANDLING_EVENT", "Inicio"));
+    var expected = List.of(newestFirst.get(0), newestFirst.get(3), newestFirst.get(2), newestFirst.get(1), newestFirst.get(4));
+
+    String path = "/api/v1/events/history?limit=2&farmId=" + farm.farmId();
+    var page = read(path, login);
+    assertThat(page.get("total").asLong()).isEqualTo(5);
+    var seen = new ArrayList<>(ids(page));
+    while (!page.get("nextCursor").isNull()) {
+      page = read(path + "&cursor=" + page.get("nextCursor").asText(), login);
+      assertThat(page.get("total").isNull()).isTrue();
+      seen.addAll(ids(page));
+    }
+
+    assertThat(seen).isEqualTo(expected);
+  }
+
+  @Test
+  void historyFiltersBySeveralCriteriaAndSearchesPlainText() throws Exception {
+    var login = register();
+    var farm = farmWithRow(login);
+    long rowEvent = observation(farm.rowId(), 2);
+    long pruning = eventAt(farm, "2026-10-04T10:00:00Z", "HANDLING_EVENT", "Poda al 50%");
+    long irrigation = eventAt(farm, "2026-10-03T10:00:00Z", "IRRIGATION_EVENT", "Turno 505");
+    String path = "/api/v1/events/history?farmId=" + farm.farmId();
+
+    var row = read(path + "&rowId=" + farm.rowId(), login).get("events").get(0);
+    assertThat(row.get("id").asLong()).isEqualTo(rowEvent);
+    assertThat(row.get("block").isNull()).isTrue();
+    assertThat(row.at("/row/block/field/farm/id").asLong()).isEqualTo(farm.farmId());
+    assertThat(row.toString()).doesNotContain("geom");
+    assertThat(ids(read(path + "&blockId=" + farm.blockId(), login))).containsExactly(rowEvent, pruning, irrigation);
+    assertThat(ids(read(path + "&eventType=HANDLING_EVENT&eventType=IRRIGATION_EVENT", login))).containsExactly(pruning, irrigation);
+    assertThat(ids(read(path + "&from=2026-10-03T10:00:00Z&to=2026-10-03T23:00:00Z", login))).containsExactly(irrigation);
+    assertThat(history(farm, login, "search", "PODA")).containsExactly(pruning);
+    assertThat(history(farm, login, "search", "50%")).containsExactly(pruning);
+    assertThat(history(farm, login, "search", "poda", "searchType", "IRRIGATION_EVENT")).containsExactly(pruning, irrigation);
+    assertThat(history(farm, login, "search", "sin coincidencias")).isEmpty();
+  }
+
+  @Test
+  void historyRejectsAnotherFarmAndInvalidPaging() throws Exception {
+    var login = register();
+    var farm = farmWithRow(login);
+    var foreign = farmWithRow(register());
+
+    mvc.perform(get("/api/v1/events/history").param("farmId", Long.toString(foreign.farmId())).with(authentication(login)))
+      .andExpect(status().isForbidden());
+    // A block of another farm finds nothing instead of revealing it.
+    observation(foreign.rowId(), 1);
+    assertThat(history(farm, login, "blockId", Long.toString(foreign.blockId()))).isEmpty();
+    for (var invalid : List.of(List.of("limit", "0"), List.of("limit", "201"), List.of("cursor", "no-valido"),
+      List.of("cursor", "MjAyNg"), List.of("eventType", "OTRO"), List.of("search", "a".repeat(101)))) {
+      mvc.perform(get("/api/v1/events/history").param("farmId", Long.toString(farm.farmId()))
+        .param(invalid.get(0), invalid.get(1)).with(authentication(login))).andExpect(status().isBadRequest());
+    }
+  }
+
+  private long eventAt(Location location, String occurredAt, String type, String notes) {
+    return queries.insert("""
+      INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id,notes)
+      SELECT CAST(? AS event_type),CAST(? AS TIMESTAMPTZ),user_id,?,? FROM farm_membership WHERE farm_id=?
+      """, type, occurredAt, location.blockId(), notes, location.farmId());
+  }
+
+  private List<Long> history(Location farm, UsernamePasswordAuthenticationToken login, String... parameters) throws Exception {
+    var request = get("/api/v1/events/history").param("farmId", Long.toString(farm.farmId())).with(authentication(login));
+    for (int index = 0; index < parameters.length; index += 2) {
+      request.param(parameters[index], parameters[index + 1]);
+    }
+    return ids(json.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()));
+  }
+
+  private List<Long> ids(JsonNode page) {
+    var ids = new ArrayList<Long>();
+    page.get("events").forEach(event -> ids.add(event.get("id").asLong()));
+    return ids;
   }
 
   private record Location(long farmId, long blockId, long rowId) {}

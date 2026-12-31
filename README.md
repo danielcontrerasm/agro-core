@@ -773,7 +773,7 @@ To publish the web app and the API as one container, follow the
 | Planting workflow | `/api/v1/planting?farmId={id}` | GET, POST | All cycle, assessment, material, plan, execution, establishment, and stage routes are listed in the [complete crop endpoint inventory](docs/crop-management-requirements.md#complete-endpoint-inventory) |
 | Rows | `/api/v1/rows` | POST, GET | GET, DELETE `/api/v1/rows/{id}` |
 | Tasks | `/api/v1/tasks?farmId={id}` | GET, POST | PATCH `/api/v1/tasks/{id}` |
-| Events | `/api/v1/events` | POST, GET | GET, DELETE `/api/v1/events/{id}` |
+| Events | `/api/v1/events` | POST, GET | GET, DELETE `/api/v1/events/{id}`; paged history with filters and total in GET `/api/v1/events/history?farmId={id}` |
 | Monitoring and harvest records | `/api/v1/monitoring-records` | POST, GET | GET, PATCH, DELETE `/api/v1/monitoring-records/{id}` |
 | Irrigation and water management | `/api/v1/irrigation` | GET, POST, PATCH | Recurring-schedule actions, executions, and water-record routes; see [water management](docs/water-management.md) |
 | Fertilization | `/api/v1/fertilization` | GET, POST | Analysis, product/profile, plan, application, review, and follow-up routes; see [fertilization](docs/fertilization.md) |

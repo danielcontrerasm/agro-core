@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Leaf, Sprout, MapPin, ArrowUpRight, Trash2, Rows3, Grid2X2, LayoutList, ChevronRight, ChevronDown, Download, Wrench, Map as MapIcon, Warehouse, Layers, Eye, CalendarDays } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
+import { useEventHistory } from '../useEventHistory';
 import { readDemo } from '../lib/demo';
 import { csvCell, number, farmMetrics, eventLabels } from '../lib/domain';
 import { demoInspections, inspectionDemoKey, inspectionHealth, type HealthStatus } from '../lib/inspections';
@@ -11,7 +12,7 @@ import { ResourceForm } from '../components/Forms';
 import FieldOverviewMap, { fieldMapColors } from '../components/FieldOverviewMap';
 import FarmMap from '../components/FarmMap';
 import { EventIcon } from './Dashboard';
-import type { Field, FieldEvent, Row } from '../lib/types';
+import type { Field, Row } from '../lib/types';
 
 export default function Records({ page }: { page: 'fields' | 'plants' }) {
   return page === 'fields' ? <FieldsOverview /> : <PlantsOverview />;
@@ -40,8 +41,6 @@ function PlantsOverview() {
     `${row.rowCode} ${row.block.code} ${row.block.field.name}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')));
   const activeRow = rows.find(row => row.id === rowId);
   const selected = activeRow ?? rows[0];
-  const history = selected ? data.events.filter(event => event.row?.id === selected.id)
-    .sort((first, second) => second.occurredAt.localeCompare(first.occurredAt)) : [];
   const metrics = farmMetrics(data);
   const chooseBlock = (id: number) => {
     setBlockId(id);
@@ -118,7 +117,7 @@ function PlantsOverview() {
       {rows.length > limit && <div className="table-pagination"><span>Mostrando {Math.min(limit, rows.length)} de {rows.length} surcos</span><button className="button secondary small" onClick={() => setLimit(value => value + 25)}>Cargar 25 más<ChevronRight size={14} /></button></div>}
     </Panel>
     {creating && <ResourceForm resource="rows" onClose={() => setCreating(false)} />}
-    {detail && activeRow && <RowHistory row={activeRow} events={history} onClose={() => setDetail(false)} />}
+    {detail && activeRow && <RowHistory row={activeRow} onClose={() => setDetail(false)} />}
     {deleting && activeRow && <Modal title="Eliminar registro" onClose={() => !busy && setDeleting(false)}>
       <div className="form-stack"><p>¿Eliminar <strong>{selected.rowCode}</strong>? Esta acción es permanente.</p>
         {error && <p className="form-error" role="alert">{error}</p>}
@@ -128,7 +127,8 @@ function PlantsOverview() {
   </>;
 }
 
-function RowHistory({ row, events, onClose }: { row: Row; events: FieldEvent[]; onClose: () => void }) {
+function RowHistory({ row, onClose }: { row: Row; onClose: () => void }) {
+  const { events, loading, error, retry, hasMore, loadMore, loadingMore } = useEventHistory({ rowId: row.id }, 200);
   const [position, setPosition] = useState<number>();
   const plantCount = row.plantsEstimated ?? 0;
   const visibleEvents = position == null ? events : events.filter(event =>
@@ -166,9 +166,11 @@ function RowHistory({ row, events, onClose }: { row: Row; events: FieldEvent[]; 
             <td>{event.plantIndexStart == null ? 'Todo el surco' : `${event.plantIndexStart}–${event.plantIndexEnd ?? event.plantIndexStart}`}</td>
             <td className="activity-detail-note">{event.notes || '—'}</td>
           </tr>)}</tbody>
-        </table></div> : <Empty title="Sin actividades para esta selección" description={position == null
+        </table></div> : error ? null : loading ? <p className="muted" role="status">Cargando actividades…</p> : <Empty title="Sin actividades para esta selección" description={position == null
           ? 'Aquí aparecerán las labores registradas con este surco como ubicación.'
           : 'Aquí aparecerán las labores cuyo rango registrado incluya esta posición.'} />}
+        {error && <p className="form-error" role="alert">{error} <button className="text-button" onClick={retry}>Reintentar</button></p>}
+        {hasMore && <div className="table-pagination"><span>Hay actividades más antiguas de este surco</span><button className="button secondary small" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Cargando…' : 'Cargar más'}</button></div>}
       </section>
     </div>
   </Modal>;
@@ -210,8 +212,10 @@ function FieldsOverview() {
   const stats = visibleFields.map(fieldStats);
   const selectedStats = activeField ? fieldStats(activeField) : undefined;
   const areaTotal = visibleFields.reduce((total, field) => total + (field.areaHa ?? 0), 0) || visibleBlocks.reduce((total, block) => total + (block.areaHa ?? 0), 0);
-  const latestEvent = (type: string) => data.events.filter(event => event.eventType === type && (event.block?.field.id === activeField?.id || event.row?.block.field.id === activeField?.id)).sort((first, second) => second.occurredAt.localeCompare(first.occurredAt))[0];
-  const eventDate = (type: string) => { const event = latestEvent(type); return event ? new Date(event.occurredAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Sin registrar'; };
+  const lastFertilization = useEventHistory({ fieldId: activeField?.id, eventTypes: ['FERTILIZER_APPLICATION'] }, 1, Boolean(activeField));
+  const lastIrrigation = useEventHistory({ fieldId: activeField?.id, eventTypes: ['IRRIGATION_EVENT'] }, 1, Boolean(activeField));
+  const eventDate = ({ events, loading, error }: ReturnType<typeof useEventHistory>) => error ? 'No disponible' : loading ? 'Cargando…'
+    : events[0] ? new Date(events[0].occurredAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Sin registrar';
 
   useEffect(() => {
     if (!visibleFields.some(field => field.id === selectedFieldId)) setSelectedFieldId(visibleFields[0]?.id ?? 0);
@@ -347,8 +351,8 @@ function FieldsOverview() {
               <div><dt>Bloques</dt><dd>{selectedStats.fieldBlocks.length}</dd></div>
               <div><dt>Filas</dt><dd>{selectedStats.fieldRows.length}</dd></div>
               <div><dt>Plantas estimadas</dt><dd>{number(selectedStats.plants)}</dd></div>
-              <div><dt>Última fertilización</dt><dd>{eventDate('FERTILIZER_APPLICATION')}</dd></div>
-              <div><dt>Último riego</dt><dd>{eventDate('IRRIGATION_EVENT')}</dd></div>
+              <div><dt>Última fertilización</dt><dd>{eventDate(lastFertilization)}</dd></div>
+              <div><dt>Último riego</dt><dd>{eventDate(lastIrrigation)}</dd></div>
             </dl>
             <button className="fields-details-button" onClick={() => viewBlocks(activeField.id)}>Ver bloques del campo<ArrowUpRight size={15} /></button>
           </> : <Empty title="Selecciona un campo" description="Elige un campo en el mapa o en la estructura de la finca." />}

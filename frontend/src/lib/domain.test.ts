@@ -158,7 +158,7 @@ test('farm scoping includes row-linked events and excludes foreign farm records'
 });
 
 test('area is counted once and plant estimates come only from the scoped rows', () => {
-  assert.deepEqual(farmMetrics(scopeFarm(data, 1)), { area: 15, plants: 150, observations: 1, events: 1 });
+  assert.deepEqual(farmMetrics(scopeFarm(data, 1)), { area: 15, plants: 150 });
 });
 
 test('daily work retains closed planting history on its date and carries over only actionable work', () => {

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { closeFarmMenu, openFarmLogin } from './support/qa-account';
+import { mockEventHistory } from './support/event-history';
 
 test('all dashboard views render without script errors or horizontal page overflow', async ({ page }, testInfo) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -146,6 +147,7 @@ test('real login refreshes CSRF, loads API data and never substitutes demo tasks
     else if (path.endsWith('/logout')) { await route.fulfill({ status: 204 }); return; }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) });
   });
+  await mockEventHistory(page);
   await openFarmLogin(page);
   await page.getByLabel('Correo electrónico', { exact: true }).fill('real@example.com');
   await page.getByLabel('Contraseña', { exact: true }).fill('test-password-123');
@@ -176,6 +178,7 @@ test('restoring a connected session shows only backend data and counts blocked t
     else if (path.endsWith('/tasks')) response = [{ id: 'real-task', farmId: 91, title: 'Revisar bomba del campo', activity: 'irrigation', date: '2025-01-01', time: '07:00', assignee: 'Persona Real', assigneeId: 42, priority: 'Alta', status: 'blocked', instructions: 'Registrar el motivo del bloqueo.' }];
     await route.fulfill({ json: response });
   });
+  await mockEventHistory(page);
 
   try {
     await page.goto('/#tasks');

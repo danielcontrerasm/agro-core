@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
-public interface FieldEventRepository extends JpaRepository<FieldEvent, Long> {
+public interface FieldEventRepository extends JpaRepository<FieldEvent, Long>, EventHistoryQueries {
 
   // The event JSON nests the whole location, so it is fetched here. The block decides the farm, as in FarmAccess.eventFarm.
   @Query("select e from FieldEvent e " +

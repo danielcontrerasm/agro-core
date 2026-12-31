@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { mockEventHistory } from './support/event-history';
 
 test('Harvest AI does not present demo data as a forecast', async ({ page }) => {
   const requests: string[] = [];
@@ -173,6 +174,7 @@ test('Harvest AI isolates queries, handles missing history, retries and refreshe
     }
     await route.fulfill({ json: response });
   });
+  await mockEventHistory(page);
 
   await page.goto('/#harvest');
   const panel = page.getByRole('region', { name: /Harvest AI/ });
