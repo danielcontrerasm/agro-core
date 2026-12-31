@@ -12,12 +12,12 @@ export interface SoilResult { nutrient: Nutrient; value: number; unit: keyof typ
 export interface NutrientReview { decision: 'CONFIRMED' | 'REQUIRES_FOLLOWUP' | 'REJECTED'; notes: string; reviewedBy: number; reviewedAt: string }
 export interface Analysis { id: number; blockId: number; sampleType: 'SOIL' | 'FOLIAR'; sampledOn: string; laboratory: string; reference: string; depthCm: number; latitude?: number; longitude?: number; results: SoilResult[]; notes?: string; createdBy: number; hasReport?: boolean; reportData?: string; interpretations?: NutrientInterpretation[]; review?: NutrientReview }
 export type NutrientStatus = 'LOW' | 'ADEQUATE' | 'HIGH' | 'UNKNOWN';
-export interface NutrientRange { nutrient: Nutrient; unit: keyof typeof units; method?: string | null; lower: number; upper: number }
-export interface NutrientReferenceProfile { id: number | string; farmId?: number; name: string; crop?: string; variety?: string; cropAliases?: readonly string[]; version: string; sampleType: Analysis['sampleType']; source: string; ranges: readonly NutrientRange[]; active?: boolean }
+export interface NutrientRange { nutrient: Nutrient; unit: keyof typeof units; method?: string | null; lower: number; upper: number; lowerBound?: number; upperBound?: number }
+export interface NutrientReferenceProfile { id: number | string; farmId?: number; name: string; crop?: string; variety?: string; cropAliases?: readonly string[]; version: string; sampleType: Analysis['sampleType']; source: string; ranges: readonly NutrientRange[]; active?: boolean; revision?: number }
 export interface NutrientInterpretation { nutrient: Nutrient; value: number; unit: keyof typeof units; status: NutrientStatus; label: string; reason: string; profileId?: string | number; profileName?: string; profileVersion?: string; source?: string; requiresTechnicalReview: true }
 export interface InterpretationSummary { interpretations: NutrientInterpretation[]; low: number; adequate: number; high: number; unknown: number; attention: number }
 export interface Followup { id: number; analysisId?: number; observations: string; reviewedBy: number; reviewedAt: string }
-export interface FertilizerProduct { id: number; farmId: number; code: string; name: string; composition: string; defaultDoseUnit: keyof typeof doseUnits; notes?: string; active: boolean; createdBy: number; createdAt: string }
+export interface FertilizerProduct { id: number; farmId: number; code: string; name: string; composition: string; defaultDoseUnit: keyof typeof doseUnits; notes?: string; active: boolean; createdBy: number; createdAt: string; revision?: number }
 export interface FertilizationOccurrenceChange {
   operationId: string;
   action: 'RESCHEDULE' | 'CANCEL_BALANCE';

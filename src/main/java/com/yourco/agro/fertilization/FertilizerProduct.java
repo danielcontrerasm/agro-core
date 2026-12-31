@@ -45,6 +45,15 @@ public class FertilizerProduct {
   @Column(name = "created_at", nullable = false)
   private Instant createdAt = Instant.now();
 
+  @Column(name = "revision", nullable = false)
+  private Long revision = 0L;
+
+  @Column(name = "updated_by")
+  private Long updatedBy;
+
+  @Column(name = "updated_at")
+  private Instant updatedAt;
+
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
 
@@ -74,4 +83,13 @@ public class FertilizerProduct {
 
   public Instant getCreatedAt() { return createdAt; }
   public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+
+  public Long getRevision() { return revision; }
+  public void setRevision(Long revision) { this.revision = revision; }
+
+  public Long getUpdatedBy() { return updatedBy; }
+  public void setUpdatedBy(Long updatedBy) { this.updatedBy = updatedBy; }
+
+  public Instant getUpdatedAt() { return updatedAt; }
+  public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

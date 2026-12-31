@@ -7,8 +7,8 @@
 | ID | Requerimiento | Estado actual |
 | --- | --- | --- |
 | FERT-01 | Registrar muestreo de suelo o foliar por bloque con procedencia, fecha, profundidad, resultados, unidades, método e informe PDF opcional. | Implementado. La revisión técnica se puede actualizar. La corrección de datos requiere un nuevo análisis. |
-| FERT-02 | Interpretar resultados con el perfil compatible de la finca, mostrar la trazabilidad de la muestra y priorizar la revisión por bloque. | Implementado. La validación de compatibilidad por método y el ciclo de edición y desactivación de perfiles están pendientes. |
-| FERT-03 | Preparar un plan con diagnóstico, referencia analítica, contexto sanitario opcional, dosis técnica, cobertura, producto, responsable y fechas. | Implementado para planes únicos y recurrentes. Los productos se pueden crear y consultar. Faltan edición y desactivación de productos. |
+| FERT-02 | Interpretar resultados con el perfil compatible de la finca, mostrar la trazabilidad de la muestra y priorizar la revisión por bloque. | Implementado. Los perfiles exigen método compatible y se pueden editar, desactivar y volver a activar. |
+| FERT-03 | Preparar un plan con diagnóstico, referencia analítica, contexto sanitario opcional, dosis técnica, cobertura, producto, responsable y fechas. | Implementado para planes únicos y recurrentes. Los productos se pueden crear, consultar, editar, desactivar y volver a activar. |
 | FERT-04 | Aprobar o anular con justificación, controlar la versión y generar una tarea por ocurrencia sin duplicados. | Implementado. Los planes recurrentes generan las tareas al aprobarse. Desde el plan aprobado se puede cambiar la fecha de una ocurrencia elegible o cancelar su saldo pendiente, con motivo e historial. |
 | FERT-05 | Registrar aplicaciones parciales con evento, lote, cantidad, cobertura, método y fotos. | Implementado. Valida el saldo por ocurrencia y descuenta del lote la cantidad utilizada. Registra el gasto y permite guardar el perímetro de la zona aplicada. |
 | FERT-06 | Registrar seguimiento técnico, comparar lo programado con lo aplicado y consultar mapas e historial. | Implementado. El mapa del plan distingue la zona cubierta única y el resto del bloque por ocurrencia. Pendientes los avisos externos y la comparación foliar. |
@@ -187,6 +187,11 @@ se ejecutaron están en [Funcionalidades probadas y resultados](#funcionalidades
    `0,42 mg/kg` aparece **En rango** si usa el primer perfil. Un resultado
    con otra unidad u otro método aparece **Sin interpretar**.
 4. Comprueba el perfil y su versión antes de continuar.
+5. Para corregir un perfil, pulsa **Editar** en **Perfiles de referencia**. Si
+   cambias el cultivo, la variedad, el tipo de muestra, la fuente o los rangos,
+   escribe una versión nueva. Los análisis ya interpretados conservan su
+   lectura, el rango y la versión que usaron. **Desactivar** retira el perfil de
+   las interpretaciones nuevas y **Activar** lo recupera.
 
 ### 4. Registrar y actualizar la revisión técnica del análisis
 
@@ -225,6 +230,10 @@ se ejecutaron están en [Funcionalidades probadas y resultados](#funcionalidades
 3. Corrige a **L/ha** y guarda. En el detalle del plan quedan el producto,
    la composición seleccionada y la cantidad total en litros. El lote
    para la aplicación sale del producto compatible en Inventario.
+4. Para corregir el código, el nombre, la composición o la unidad, pulsa
+   **Editar** en **Catálogo de fertilizantes**. **Desactivar** retira el producto
+   de los planes nuevos y **Activar** lo recupera. Los planes ya creados
+   conservan el producto, la composición y la unidad con que se registraron.
 
 ### 7. Crear un plan manualmente o desde una alerta
 
@@ -529,10 +538,14 @@ pertenencia a la finca y los permisos correspondientes:
 | `POST` | `/fertilization/plans/{id}/applications` | Registra una aplicación real, incluso parcial, con `coverageGeometry` opcional. |
 | `GET` | `/fertilization/plans/{id}/coverage?taskId={taskId}` | Devuelve las zonas cubierta y restante del bloque, sus hectáreas y el número de aplicaciones sin perímetro. Omite `taskId` para consultar todas las ocurrencias juntas. |
 | `POST` | `/fertilization/plans/{id}/followups` | Registra el seguimiento técnico y un análisis posterior opcional. |
-| `GET` | `/fertilization/profiles?farmId={id}` | Consulta los perfiles de referencia activos de la finca. |
+| `GET` | `/fertilization/profiles?farmId={id}` | Consulta los perfiles de referencia activos de la finca. Con `includeInactive=true` incluye los inactivos. |
 | `POST` | `/fertilization/profiles` | Crea un perfil por cultivo, variedad, tipo de muestra y rangos de nutrientes. Requiere rol agronómico. |
-| `GET` | `/fertilization/products?farmId={id}` | Consulta el catálogo activo de productos fertilizantes de la finca. |
+| `PUT` | `/fertilization/profiles/{id}` | Edita un perfil y reemplaza sus rangos. Exige la `revision` vigente y una versión nueva si cambia la lectura. Requiere rol agronómico. |
+| `POST` | `/fertilization/profiles/{id}/deactivate` · `/activate` | Desactiva o activa un perfil con su `revision` vigente. Requiere rol agronómico. |
+| `GET` | `/fertilization/products?farmId={id}` | Consulta el catálogo activo de productos fertilizantes de la finca. Con `includeInactive=true` incluye los inactivos. |
 | `POST` | `/fertilization/products` | Crea un producto con código, composición y unidad estándar. Requiere rol agronómico. |
+| `PUT` | `/fertilization/products/{id}` | Edita un producto con su `revision` vigente. Requiere rol agronómico. |
+| `POST` | `/fertilization/products/{id}/deactivate` · `/activate` | Desactiva o activa un producto con su `revision` vigente. Requiere rol agronómico. |
 
 Un plan puede incluir `productId`, `recurrence` (`NONE`, `WEEKLY`, `BIWEEKLY` o
 `MONTHLY`) y `recurrenceUntil`. Al aprobar un plan recurrente se crean todas sus
@@ -587,10 +600,10 @@ los datos de fertilización se conservan localmente en el navegador:
     selecciona la ocurrencia de un plan recurrente, muestra el detalle y permite
     adjuntar fotos de evidencia.
   - **Perfiles y catálogo** son paneles de apoyo en el modo conectado.
-    ADMIN, SUPERVISOR y AGRONOMIST pueden crear perfiles activos por finca,
+    ADMIN, SUPERVISOR y AGRONOMIST pueden crear, editar y desactivar perfiles por finca,
     cultivo, variedad y muestra, y registrar una decisión técnica confirmada,
     pendiente de seguimiento o rechazada desde el detalle del análisis.
-    También pueden registrar productos con composición y unidad estándar.
+    También pueden registrar, editar y desactivar productos con composición y unidad estándar.
 ![Captura de QA · Registro de una aplicación parcial · 26 nov 2026](<qa-evidence/2026-11-26/fertilizacion/04.jpg>)
 ![Captura de QA · Saldos, seguimiento y evidencia recuperados · 26 nov 2026](<qa-evidence/2026-11-26/fertilizacion/11.jpg>)
 

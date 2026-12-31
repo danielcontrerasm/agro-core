@@ -62,7 +62,8 @@ class FertilizationApiTest {
         "db/migration/V36_1__inventory_product_names.sql",
         "db/migration/V36_2__fertilization_inventory_product.sql",
         "db/migration/V49__fertilization_occurrence_changes.sql",
-        "db/migration/V53__analysis_interpretation_and_range_method.sql"
+        "db/migration/V53__analysis_interpretation_and_range_method.sql",
+        "db/migration/V59__fertilization_catalog_updates.sql"
       );
       // H2 has no PostgreSQL named enums: field_event.event_type is TEXT in this schema, so bind it as text.
       factory.getJpaPropertyMap().put("hibernate.type_contributors", (TypeContributorList) () -> List.of(
@@ -352,6 +353,75 @@ class FertilizationApiTest {
     long id=approved(false);
     postAs("plans/"+id+"/cancel",Map.of("version",1,"reason","Revisión del plan"),2).andExpect(status().isOk()).andExpect(jsonPath("$.approvedBy").value(2)).andExpect(jsonPath("$.canceledBy").value(2));
     postAs("plans/"+id+"/task",Map.of(),2).andExpect(status().isBadRequest());
+  }
+  private ResultActions putAs(String path, Object body, long user) throws Exception {
+    return mvc.perform(put("/api/v1/fertilization/" + path).with(authentication(login(user))).with(csrf())
+      .contentType("application/json").content(json.writeValueAsString(body)));
+  }
+  private ResultActions catalog(String path, boolean includeInactive) throws Exception {
+    return mvc.perform(get("/api/v1/fertilization/" + path).param("farmId", "10")
+      .param("includeInactive", Boolean.toString(includeInactive)).with(authentication(login(1)))).andExpect(status().isOk());
+  }
+  @Test void editedAndDeactivatedProductsKeepWhatEarlierPlansApproved() throws Exception {
+    var product = Map.of("farmId", 10, "code", "NPK-1", "name", "NPK Uno", "composition", "10-10-10", "defaultDoseUnit", "KG_HA");
+    long productId = created("products", product, 2).get("id").asLong();
+    created("products", Map.of("farmId", 10, "code", "NPK-2", "name", "NPK Dos", "composition", "5-5-5", "defaultDoseUnit", "KG_HA"), 2);
+    long sampleId = created("analyses", analysis(), 1).get("id").asLong();
+    var plan = plan(sampleId);
+    plan.putAll(Map.of("productId", productId, "doseUnit", "KG_HA", "coverage", 2));
+    created("plans", plan, 2);
+
+    var change = new HashMap<String, Object>(Map.of("revision", 0, "code", "NPK-1B", "name", "NPK Uno B",
+      "composition", "12-12-12", "defaultDoseUnit", "L_HA", "notes", "Etiqueta nueva"));
+    putAs("products/" + productId, change, 1).andExpect(status().isForbidden());
+    putAs("products/999", change, 2).andExpect(status().isNotFound());
+    putAs("products/" + productId, change, 2).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("NPK Uno B"))
+      .andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.updatedBy").value(2)).andExpect(jsonPath("$.updatedAt").isString());
+    putAs("products/" + productId, change, 2).andExpect(status().isConflict());
+    change.putAll(Map.of("revision", 1, "code", "NPK-2"));
+    putAs("products/" + productId, change, 2).andExpect(status().isConflict())
+      .andExpect(jsonPath("$.detail").value("El código del producto ya existe en la finca"));
+
+    postAs("products/" + productId + "/deactivate", Map.of("revision", 1), 1).andExpect(status().isForbidden());
+    postAs("products/" + productId + "/deactivate", Map.of("revision", 1), 2).andExpect(status().isOk())
+      .andExpect(jsonPath("$.active").value(false));
+    catalog("products", false).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].code").value("NPK-2"));
+    catalog("products", true).andExpect(jsonPath("$.length()").value(2));
+    plan.put("doseUnit", "L_HA");
+    postAs("plans", plan, 2).andExpect(status().isNotFound());
+    mvc.perform(get("/api/v1/fertilization?farmId=10").with(authentication(login(1)))).andExpect(status().isOk())
+      .andExpect(jsonPath("$.plans[0].product").value("NPK Uno")).andExpect(jsonPath("$.plans[0].composition").value("10-10-10"))
+      .andExpect(jsonPath("$.plans[0].doseUnit").value("KG_HA"));
+    postAs("products/" + productId + "/activate", Map.of("revision", 2), 2).andExpect(status().isOk())
+      .andExpect(jsonPath("$.active").value(true));
+  }
+  @Test void editedAndDeactivatedProfilesKeepEarlierReadings() throws Exception {
+    long profileId = created("profiles", profile("1", "Acetato", 0.3, 0.6), 2).get("id").asLong();
+    created("analyses", analysis(), 1);
+
+    var change = new HashMap<>(profile("1", "Acetato", 0.5, 0.9));
+    change.remove("farmId");
+    change.put("revision", 0);
+    putAs("profiles/" + profileId, change, 1).andExpect(status().isForbidden());
+    putAs("profiles/" + profileId, change, 2).andExpect(status().isBadRequest());
+    change.put("version", "2");
+    putAs("profiles/" + profileId, change, 2).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1))
+      .andExpect(jsonPath("$.ranges.length()").value(1)).andExpect(jsonPath("$.ranges[0].lowerBound").value(0.5));
+    putAs("profiles/" + profileId, change, 2).andExpect(status().isConflict());
+    change.putAll(Map.of("revision", 1, "name", "Banano suelo corregido"));
+    putAs("profiles/" + profileId, change, 2).andExpect(status().isOk());
+
+    created("analyses", analysis(), 1);
+    postAs("profiles/" + profileId + "/deactivate", Map.of("revision", 1), 2).andExpect(status().isConflict());
+    postAs("profiles/" + profileId + "/deactivate", Map.of("revision", 2), 2).andExpect(status().isOk());
+    catalog("profiles", false).andExpect(jsonPath("$.length()").value(0));
+    catalog("profiles", true).andExpect(jsonPath("$[0].active").value(false));
+    created("analyses", analysis(), 1);
+    firstInterpretation().andExpect(jsonPath("$.analyses[0].interpretations[0].status").value("UNKNOWN"))
+      .andExpect(jsonPath("$.analyses[1].interpretations[0].status").value("LOW"))
+      .andExpect(jsonPath("$.analyses[1].interpretations[0].profileVersion").value("2"))
+      .andExpect(jsonPath("$.analyses[2].interpretations[0].status").value("ADEQUATE"))
+      .andExpect(jsonPath("$.analyses[2].interpretations[0].profileVersion").value("1"));
   }
   @Test void applicationsTakeStockInTheConvertedUnitOfTheDose() throws Exception {
     long liquidLot = stockedLot(10, "LIQ", "Producto técnico", "litros", "LIQ-1", 60, BigDecimal.ONE, null);

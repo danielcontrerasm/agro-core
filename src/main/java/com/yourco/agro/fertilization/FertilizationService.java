@@ -253,16 +253,18 @@ public class FertilizationService {
         return result;
     }
 
-    public List<Map<String, Object>> profiles(long farmId) {
+    public List<Map<String, Object>> profiles(long farmId, boolean includeInactive) {
         access.require(farmId, false);
-        return profiles.findActiveRanges(farmId).stream()
+        var farmRanges = includeInactive ? profiles.findRanges(farmId) : profiles.findActiveRanges(farmId);
+        return farmRanges.stream()
                 .collect(Collectors.groupingBy(ProfileRangeView::id, LinkedHashMap::new, Collectors.toList()))
                 .values().stream().map(this::presentProfile).toList();
     }
 
-    public List<Map<String, Object>> products(long farmId) {
+    public List<Map<String, Object>> products(long farmId, boolean includeInactive) {
         access.require(farmId, false);
-        return products.findActiveProducts(farmId).stream().map(this::presentProduct).toList();
+        var farmProducts = includeInactive ? products.findProducts(farmId) : products.findActiveProducts(farmId);
+        return farmProducts.stream().map(this::presentProduct).toList();
     }
 
     @Transactional
@@ -281,11 +283,46 @@ public class FertilizationService {
         try {
             return product(products.saveAndFlush(product).getId());
         } catch (DataIntegrityViolationException exception) {
-            if (isUniqueViolation(exception)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "El código del producto ya existe en la finca");
-            }
-            throw exception;
+            throw productCodeFailure(exception);
         }
+    }
+
+    /** Plans keep the name, composition and unit they were created with. */
+    @Transactional
+    public Map<String, Object> updateProduct(long id, ProductUpdate request) {
+        requireCatalogProduct(id);
+        int updated;
+        try {
+            updated = products.updateProduct(id, request.revision(), request.code().trim(), request.name().trim(),
+                    request.composition().trim(), request.defaultDoseUnit().name(), request.notes(), access.userId());
+        } catch (DataIntegrityViolationException exception) {
+            throw productCodeFailure(exception);
+        }
+        if (updated == 0) throw staleCatalog();
+        return product(id);
+    }
+
+    @Transactional
+    public Map<String, Object> setProductActive(long id, long revision, boolean active) {
+        requireCatalogProduct(id);
+        if (products.updateActive(id, revision, active, access.userId()) == 0) throw staleCatalog();
+        return product(id);
+    }
+
+    private void requireCatalogProduct(long id) {
+        var product = products.findProduct(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto fertilizante no encontrado"));
+        access.requireAgronomic(product.farmId());
+    }
+
+    private static RuntimeException productCodeFailure(DataIntegrityViolationException exception) {
+        return isUniqueViolation(exception)
+                ? new ResponseStatusException(HttpStatus.CONFLICT, "El código del producto ya existe en la finca")
+                : exception;
+    }
+
+    private static ResponseStatusException staleCatalog() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "El registro cambió. Actualiza la página antes de guardarlo de nuevo.");
     }
 
     private static boolean isUniqueViolation(DataIntegrityViolationException exception) {
@@ -311,6 +348,9 @@ public class FertilizationService {
         result.put("active", row.active());
         result.put("createdBy", row.createdBy());
         result.put("createdAt", row.createdAt());
+        result.put("revision", row.revision());
+        result.put("updatedBy", row.updatedBy());
+        result.put("updatedAt", row.updatedAt());
         return result;
     }
 
@@ -327,11 +367,7 @@ public class FertilizationService {
     @Transactional
     public Map<String, Object> createProfile(Profile request) {
         access.requireAgronomic(request.farmId());
-        var nutrients = new HashSet<Nutrient>();
-        for (var range : request.ranges()) {
-            if (!nutrients.add(range.nutrient())) throw bad("No repitas un nutriente en el perfil");
-            validateRange(range);
-        }
+        validateRanges(request.ranges());
         // Readings already obtained with earlier profiles stay as they are.
         saveInterpretations(request.farmId());
         var profile = new NutrientReferenceProfile();
@@ -344,7 +380,66 @@ public class FertilizationService {
         profile.setSource(request.source());
         profile.setCreatedBy(access.userId());
         long id = profiles.saveAndFlush(profile).getId();
-        for (var range : request.ranges()) {
+        saveRanges(id, request.ranges());
+        saveInterpretations(request.farmId());
+        return profile(id);
+    }
+
+    /**
+     * Saved readings keep the range they used. A change that affects how samples are read needs its own version
+     * label, so a reading and the current profile never show different content under the same version.
+     */
+    @Transactional
+    public Map<String, Object> updateProfile(long id, ProfileUpdate request) {
+        var current = requireReferenceProfile(id);
+        long farmId = current.get(0).farmId();
+        validateRanges(request.ranges());
+        if (current.get(0).version().equals(request.version()) && changesReading(current, request)) {
+            throw bad("Indica una versión nueva del perfil para cambiar su cultivo, variedad, tipo de muestra, fuente o rangos");
+        }
+        saveInterpretations(farmId);
+        int updated = profiles.updateProfile(id, request.revision(), request.name(), request.crop(), request.variety(),
+                request.sampleType().name(), request.version(), request.source(), access.userId());
+        if (updated == 0) throw staleCatalog();
+        ranges.deleteProfileRanges(id);
+        saveRanges(id, request.ranges());
+        saveInterpretations(farmId);
+        return profile(id);
+    }
+
+    @Transactional
+    public Map<String, Object> setProfileActive(long id, long revision, boolean active) {
+        long farmId = requireReferenceProfile(id).get(0).farmId();
+        saveInterpretations(farmId);
+        if (profiles.updateActive(id, revision, active, access.userId()) == 0) throw staleCatalog();
+        saveInterpretations(farmId);
+        return profile(id);
+    }
+
+    private List<ProfileRangeView> requireReferenceProfile(long id) {
+        var rows = profiles.findProfileRanges(id);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil nutricional no encontrado");
+        access.requireAgronomic(rows.get(0).farmId());
+        return rows;
+    }
+
+    private static boolean changesReading(List<ProfileRangeView> current, ProfileUpdate request) {
+        var saved = current.get(0);
+        boolean sameSample = saved.crop().equals(request.crop()) && Objects.equals(saved.variety(), request.variety())
+                && saved.sampleType().equals(request.sampleType().name()) && saved.source().equals(request.source());
+        return !sameSample || current.size() != request.ranges().size()
+                || !request.ranges().stream().allMatch(range -> current.stream().anyMatch(row -> isSameRange(row, range)));
+    }
+
+    private static boolean isSameRange(ProfileRangeView saved, Range range) {
+        return saved.nutrient().equals(range.nutrient().name()) && saved.unit().equals(range.unit().name())
+                && isSameMethod(saved.method(), range.method())
+                && saved.lowerBound().compareTo(range.lowerBound()) == 0
+                && saved.upperBound().compareTo(range.upperBound()) == 0;
+    }
+
+    private void saveRanges(long id, List<Range> profileRanges) {
+        for (var range : profileRanges) {
             var referenceRange = new NutrientReferenceRange();
             referenceRange.setProfileId(id);
             referenceRange.setNutrient(range.nutrient().name());
@@ -355,8 +450,14 @@ public class FertilizationService {
             ranges.save(referenceRange);
         }
         ranges.flush();
-        saveInterpretations(request.farmId());
-        return profile(id);
+    }
+
+    private void validateRanges(List<Range> profileRanges) {
+        var nutrients = new HashSet<Nutrient>();
+        for (var range : profileRanges) {
+            if (!nutrients.add(range.nutrient())) throw bad("No repitas un nutriente en el perfil");
+            validateRange(range);
+        }
     }
 
     private void validateRange(Range range) {
@@ -388,6 +489,7 @@ public class FertilizationService {
         result.put("version", first.version());
         result.put("source", first.source());
         result.put("active", first.active());
+        result.put("revision", first.revision());
         result.put("ranges", rows.stream().map(row -> {
             var range = new LinkedHashMap<String, Object>();
             range.put("nutrient", row.nutrient());

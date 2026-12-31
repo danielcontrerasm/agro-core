@@ -82,4 +82,13 @@ public class FertilizationDtos {
   public record Product(@NotNull Long farmId, @NotBlank @Size(max=80) String code,
     @NotBlank @Size(max=200) String name, @NotBlank @Size(max=1000) String composition,
     @NotNull DoseUnit defaultDoseUnit, @Size(max=4000) String notes) {}
+  public record ProfileUpdate(@NotNull @Min(0) Long revision, @NotBlank @Size(max=150) String name,
+    @NotBlank @Size(max=100) String crop, @Size(max=100) String variety,
+    @NotNull SampleType sampleType, @NotBlank @Size(max=50) String version,
+    @NotBlank @Size(max=1000) String source,
+    @NotEmpty @Size(max=10) List<@Valid Range> ranges) {}
+  public record ProductUpdate(@NotNull @Min(0) Long revision, @NotBlank @Size(max=80) String code,
+    @NotBlank @Size(max=200) String name, @NotBlank @Size(max=1000) String composition,
+    @NotNull DoseUnit defaultDoseUnit, @Size(max=4000) String notes) {}
+  public record CatalogRevision(@NotNull @Min(0) Long revision) {}
 }
