@@ -41,6 +41,7 @@ test('the dashboard shows totals of the whole history without downloading it', a
 test('the activity history loads more pages, filters on the server and exports every record', async ({ page }) => {
   const { historyRequests } = await openFarm(page);
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   const rows = page.getByRole('button', { name: /^Ver actividad/ });
   await expect(rows).toHaveCount(50);
   await expect(page.getByText('Mostrando 50 de 120 registros')).toBeVisible();
@@ -70,6 +71,7 @@ test('a failed history says so and can be retried', async ({ page }) => {
   await page.route('**/api/v1/events/history?**', route => failing
     ? route.fulfill({ status: 503, json: { detail: 'Historial temporalmente no disponible' } }) : route.fallback());
   await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await expect(page.getByText('No se pudo cargar el historial')).toBeVisible();
   await expect(page.getByText('Cada registro es una semilla')).toHaveCount(0);
   failing = false;
