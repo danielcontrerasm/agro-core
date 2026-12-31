@@ -54,7 +54,7 @@
 .crop-app-shell .planting-reference-screen .planting-action-menu button { min-height: 38px; font-size: 14px; }
 .crop-app-shell .planting-reference-screen .planting-reference-tabs {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   overflow: visible;
 }
 .crop-app-shell .planting-reference-screen .planting-reference-tabs button {
@@ -190,4 +190,12 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
+}
+
+.planting-history-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

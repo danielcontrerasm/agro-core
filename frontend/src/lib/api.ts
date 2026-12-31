@@ -69,6 +69,7 @@ export const api = {
   nutrientProfiles: (farmId: number) => request<import('./fertilization').NutrientReferenceProfile[]>(`/fertilization/profiles?farmId=${farmId}`),
   fertilizerProducts: (farmId: number) => request<import('./fertilization').FertilizerProduct[]>(`/fertilization/products?farmId=${farmId}`),
   planting: (farmId: number) => request<import('./planting').PlantingData>(`/planting?farmId=${farmId}`),
+  plantingTimeline: (cycleId: number) => request<import('./planting-timeline').TimelineEntry[]>(`/planting/cycles/${cycleId}/timeline`),
   plantingAssignees: (farmId: number) => request<Pick<Member, 'userId' | 'name'>[]>(`/tasks/assignees?farmId=${farmId}`),
   productionRecords: (farmId: number, params = '') => request<ProductionRecord[]>(`/monitoring-records?farmId=${farmId}&recordType=HARVEST${params}`),
   harvestForecast: (farmId: number, crop: string, yieldUnit: ProductionUnit) =>

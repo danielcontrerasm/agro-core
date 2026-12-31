@@ -917,6 +917,87 @@ class PlantingPostgresTest {
     assertThat(json.readTree(deactivated.getContentAsByteArray()).required(0).required("active").asBoolean()).isFalse();
   }
 
+  @Test
+  void cycleTimelineGathersDecisionsAndFieldWorkNewestFirstWithItsAuthors() throws Exception {
+    var agronomist = addMember("Agrónoma del historial", "AGRONOMIST");
+    var worker = addMember("Operario del historial", "WORKER");
+    String canceled = "planting/plans/" + createDraft(cycleId, 100);
+    save(canceled + "/cancel", Map.of("version", 0, "reason", "Se ajusta la densidad"), 200);
+    String plan = "planting/plans/" + createDraft(cycleId, 300);
+    saveAs(agronomist, plan + "/approve", APPROVAL, 200);
+    generateTask(plan);
+    save(plan + "/executions", execution(FIRST_DAY, "0.25", 75, 3, UUID.randomUUID()), 201);
+    long rowId = createRow(blockId, "H-1");
+    long checkId = save("planting/cycles/" + cycleId + "/establishment-checks", mortalityCheck(rowId), 201)
+      .required("id").asLong();
+    long resowingId = save("planting/establishment-checks/" + checkId + "/resowings", schedule(responsibleId, 8), 201)
+      .required("id").asLong();
+    save("planting/resowings/" + resowingId + "/execution", Map.of("executedOn", RESOWING_DAY, "replantedPlants", 7), 200);
+    save("planting/resowings/" + resowingId + "/verification",
+      Map.of("verifiedOn", VERIFICATION_DAY, "establishedPlants", 6), 200);
+    save("planting/cycles/" + cycleId + "/stages",
+      Map.of("stage", "CLOSED", "observedOn", VERIFICATION_DAY, "notes", "Renovación terminada"), 201);
+
+    // The database and the application stamp these records, so give each step its own hour.
+    stampHour(1, "UPDATE crop_cycle SET created_at=? WHERE id=?", cycleId);
+    stampHour(2, "UPDATE crop_cycle_site_assessment SET created_at=? WHERE cycle_id=?", cycleId);
+    stampHour(3, "UPDATE crop_cycle_site_assessment SET approved_at=? WHERE cycle_id=?", cycleId);
+    stampHour(4, "UPDATE planting_material_lot SET created_at=? WHERE id=?", lotId);
+    stampHour(5, "UPDATE planting_material_lot SET decided_at=? WHERE id=?", lotId);
+    stampHour(6, "UPDATE planting_plan SET created_at=? WHERE status='CANCELED' AND cycle_id=?", cycleId);
+    stampHour(7, "UPDATE planting_plan SET canceled_at=? WHERE status='CANCELED' AND cycle_id=?", cycleId);
+    stampHour(8, "UPDATE planting_plan SET created_at=? WHERE status='APPROVED' AND cycle_id=?", cycleId);
+    stampHour(9, "UPDATE planting_plan SET approved_at=? WHERE status='APPROVED' AND cycle_id=?", cycleId);
+    stampHour(10, "UPDATE farm_task SET created_at=? WHERE title LIKE 'Siembra %' AND farm_id=?", farmId);
+
+    var timeline = readTimeline(worker, cycleId);
+    assertThat(timeline).extracting(entry -> entry.required("type").asText()).containsExactly("STAGE_OBSERVED",
+      "RESOWING_VERIFIED", "RESOWING_EXECUTED", "RESOWING_SCHEDULED", "ESTABLISHMENT_CHECKED", "PLANTING_EXECUTED",
+      "TASK_CREATED", "PLAN_APPROVED", "PLAN_CREATED", "PLAN_CANCELED", "PLAN_CREATED",
+      "MATERIAL_ACCEPTED", "MATERIAL_RECEIVED", "SITE_APPROVED", "SITE_ASSESSED", "CYCLE_CREATED");
+    var closure = timeline.required(0);
+    assertThat(closure.required("stage").asText()).isEqualTo("CLOSED");
+    assertThat(closure.required("occurredOn").asText()).isEqualTo(VERIFICATION_DAY.toString());
+    assertThat(closure.required("notes").asText()).isEqualTo("Renovación terminada");
+    var verification = timeline.required(1);
+    assertThat(verification.required("recordedAt").isNull()).isTrue();
+    assertThat(verification.required("occurredOn").asText()).isEqualTo(VERIFICATION_DAY.toString());
+    assertThat(timeline.required(5).required("detail").asText()).contains("0,25 ha", "Sembradas: 75", "Rechazadas: 3");
+    var approval = timeline.required(7);
+    assertThat(approval.required("actorName").asText()).isEqualTo("Agrónoma del historial");
+    assertThat(approval.required("notes").asText()).isEqualTo("Revisión de campo aprobada");
+    assertThat(approval.required("recordedAt").isNull()).isFalse();
+    assertThat(timeline.required(8).required("detail").asText()).contains("300 plantas", "01/08/2024 a 02/08/2024");
+    assertThat(timeline.required(9).required("notes").asText()).isEqualTo("Se ajusta la densidad");
+  }
+
+  @Test
+  void cycleTimelineOmitsTheDuplicatedCreationStageAndIsPrivateToTheFarm() throws Exception {
+    var today = FarmBusinessDate.today();
+    long newCycle = save("planting/cycles", Map.of("blockId", blockId, "code", "HISTORIAL", "crop", "Plátano",
+      "plannedPlantingFrom", today, "plannedPlantingTo", today), 201).required("id").asLong();
+    assertThat(readTimeline(farmOwner, newCycle)).extracting(entry -> entry.required("type").asText())
+      .containsExactly("CYCLE_CREATED");
+    var outsider = users.register(new AuthDtos.RegisterRequest("Persona externa", UUID.randomUUID() + "@example.com",
+      "test-password-123"));
+    mvc.perform(get("/api/v1/planting/cycles/" + newCycle + "/timeline").with(authentication(principal(outsider))))
+      .andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/planting/cycles/" + Long.MAX_VALUE + "/timeline").with(authentication(principal(farmOwner))))
+      .andExpect(status().isNotFound());
+  }
+
+  private void stampHour(int hour, String update, long recordId) {
+    var moment = FarmBusinessDate.startOf(FIRST_DAY).plus(hour, java.time.temporal.ChronoUnit.HOURS)
+      .atOffset(java.time.ZoneOffset.UTC);
+    queries.execute(update, moment, recordId);
+  }
+
+  private JsonNode readTimeline(AuthDtos.User reader, long timelineCycleId) throws Exception {
+    var response = mvc.perform(get("/api/v1/planting/cycles/" + timelineCycleId + "/timeline")
+        .with(authentication(principal(reader)))).andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsByteArray());
+  }
+
   private static String body(ResultActions result) throws Exception {
     return result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
   }

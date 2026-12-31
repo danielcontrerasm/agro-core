@@ -25,6 +25,12 @@ interface PlantingExecutionRepository extends JpaRepository<PlantingExecution, L
     """)
   List<ExecutionWithCycle> findFarmExecutions(@Param("farmId") Long farmId);
 
+  @Query("""
+    select e from PlantingExecution e join PlantingPlan p on p.id = e.planId
+    where p.cycleId = :cycleId order by e.executedOn, e.id
+    """)
+  List<PlantingExecution> findCycleExecutions(@Param("cycleId") Long cycleId);
+
   // A retry may arrive after another transaction committed it, so read the row instead of a cached entity.
   @Query("""
     select new com.yourco.agro.planting.PlantingExecutionRepository$RecordedExecution(

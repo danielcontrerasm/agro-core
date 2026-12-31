@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  History,
   Home,
   ListChecks,
   MapPin,
@@ -45,6 +46,7 @@ import {
 } from '../lib/planting';
 import { csvCell, localDate } from '../lib/domain';
 import PlantingFollowup from '../components/PlantingFollowup';
+import PlantingTimeline from '../components/PlantingTimeline';
 import FarmMap from '../components/FarmMap';
 import PhotoGallery from '../components/PhotoGallery';
 import { Badge, Empty, Loading, Modal, Notice } from '../components/ui';
@@ -109,7 +111,7 @@ type ExecutionSubmission = {
 };
 
 type ModalName = 'cycle' | 'assessment' | 'material' | 'materialDecision' | 'plan' | 'planDecision' | 'execution' | 'establishment' | 'stage' | null;
-type DetailTab = 'summary' | 'material' | 'plan' | 'execution' | 'followup' | 'files';
+type DetailTab = 'summary' | 'material' | 'plan' | 'execution' | 'followup' | 'timeline' | 'files';
 type DemoUpdate = (current: PlantingData) => PlantingData;
 
 const tabs: { id: DetailTab; label: string; icon: LucideIcon }[] = [
@@ -118,6 +120,7 @@ const tabs: { id: DetailTab; label: string; icon: LucideIcon }[] = [
   { id: 'plan', label: 'Plan de siembra', icon: ClipboardList },
   { id: 'execution', label: 'Ejecución', icon: Play },
   { id: 'followup', label: 'Seguimiento', icon: ListChecks },
+  { id: 'timeline', label: 'Historial', icon: History },
   { id: 'files', label: 'Archivos', icon: FileText },
 ];
 
@@ -1106,6 +1109,8 @@ export default function Planting() {
             materials={planMaterialOptions} assignees={members} onDemoChange={applyDemo} onSaved={reload} />
           <CycleStageHistory cycle={selectedCycle} />
         </div>}
+        {detailTab === 'timeline' && <PlantingTimeline key={selectedCycle.id} cycle={selectedCycle}
+          executions={selectedExecutions} resowings={cycleResowings} stageLabels={stageLabels} />}
         {detailTab === 'files' && <section className="panel planting-files-panel">
           <h3>Archivos del ciclo</h3>
           {selectedExecutions.length ? selectedExecutions.map(execution => <div key={execution.id}>

@@ -8,10 +8,20 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /** Farm task reads and status changes driven by planting plans and resowings. */
 interface PlantingTaskRepository extends Repository<FarmTask, Long> {
+  List<FarmTask> findByIdIn(Collection<Long> taskIds);
+
+  @Query("""
+    select new com.yourco.agro.planting.PlantingTaskRepository$PersonName(u.id, u.name)
+    from AppUser u where u.id in :userIds
+    """)
+  List<PersonName> findPersonNames(@Param("userIds") Collection<Long> userIds);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("""
     select new com.yourco.agro.planting.PlantingTaskRepository$TaskAssignment(t.assigneeId, t.status)
@@ -63,6 +73,8 @@ interface PlantingTaskRepository extends Repository<FarmTask, Long> {
     )
     """)
   int blockScheduledResowingTasks(@Param("cycleId") Long cycleId);
+
+  record PersonName(Long userId, String name) {}
 
   record TaskAssignment(Long assigneeId, String status) {}
 }

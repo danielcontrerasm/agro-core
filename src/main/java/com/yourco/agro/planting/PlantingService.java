@@ -28,6 +28,8 @@ import static com.yourco.agro.planting.PlantingDtos.*;
 
 @Service
 public class PlantingService {
+  // Marks the stage row written with the cycle, so its history does not show the creation twice.
+  static final String CYCLE_CREATED_NOTE = "Ciclo creado";
   private static final String NOT_FOUND = "Registro no encontrado";
 
   private final FarmAccess access;
@@ -412,7 +414,7 @@ public class PlantingService {
     cycle.setNotes(request.notes());
     cycle.setCreatedBy(access.userId());
     long id = cycles.insertAndReload(cycle).getId();
-    recordStage(id, Stage.PLANNED, request.plannedPlantingFrom(), "Ciclo creado");
+    recordStage(id, Stage.PLANNED, request.plannedPlantingFrom(), CYCLE_CREATED_NOTE);
     return presentCycle(cycle(id, false, false));
   }
 
