@@ -19,7 +19,8 @@
 y la revisión técnica, y `FR-27` cubre la generación de tareas. Los ocho
 requisitos agronómicos amplían esos flujos. En la tabla, **parcial** indica
 que hay una función disponible con criterios aún pendientes. El caso 22
-describe la reprogramación y cancelación de saldo disponibles. Los demás
+describe la reprogramación y cancelación de saldo disponibles y el 23, la
+corrección de la cantidad aplicada. Los demás
 casos del 17 al 26 describen ampliaciones propuestas.
 [Requisitos del sistema](system-requirements.md) ·
 [Criterios agronómicos](guias-agronomicas-aplicadas-v2.md#nutrición-y-fertilización)
@@ -32,7 +33,7 @@ casos del 17 al 26 describen ampliaciones propuestas.
 | `AGR-NUT-04` Condiciones y prerrequisitos | **Parcial.** Se registran etapa, método y notas. Faltan condiciones de campo estructuradas, verificación de enmiendas obligatorias y excepciones autorizadas. | 7, 10, 20 | [Validaciones de la aplicación](../src/test/java/com/yourco/agro/FertilizationApiTest.java) |
 | `AGR-NUT-05` Elegibilidad y trazabilidad del lote | **Parcial.** Se comprueban producto, unidad, vigencia, saldo y costo. Faltan procedencia, almacenamiento, liberación de lotes orgánicos y consulta de sus aplicaciones por ciclo. | 6, 10, 11, 21 | [Lotes inválidos y reversión](../src/test/java/com/yourco/agro/FertilizationApiTest.java) |
 | `AGR-NUT-06` Reprogramación y cancelación | **Implementado para fecha y saldo.** Se puede reprogramar una ocurrencia elegible y cancelar solo su saldo sin alterar lo ejecutado. Se registran fecha anterior y nueva, cantidades, autor, fecha del cambio y motivo. Las modificaciones de metas por etapa siguen pendientes. | 8, 9, 12, 22 | [Navegador conectado](../frontend/tests/fertilization-occurrences.spec.ts) · [Pruebas de PostGIS](../src/test/java/com/yourco/agro/FertilizationOccurrencePostgresTest.java) |
-| `AGR-NUT-07` Cobertura real y correcciones | **Parcial.** Ya se dibujan zonas dentro del bloque y se calcula su unión en PostGIS. Falta corregir una aplicación con motivo y conciliar el ajuste de existencias con el movimiento original. | 10, 11, 13, 14, 23 | [Solapamientos en el navegador](../frontend/tests/support/fertilization-spatial-qa.ts) · [Persistencia en PostGIS](../src/test/java/com/yourco/agro/FertilizationPostgresTest.java) |
+| `AGR-NUT-07` Cobertura real y correcciones | **Parcial.** Ya se dibujan zonas dentro del bloque y se calcula su unión en PostGIS. La cantidad aplicada se corrige con motivo, con un ajuste de existencias enlazado al movimiento original y el gasto conciliado. Falta corregir los demás datos y anular una aplicación. | 10, 11, 13, 14, 23 | [Solapamientos en el navegador](../frontend/tests/support/fertilization-spatial-qa.ts) · [Persistencia en PostGIS](../src/test/java/com/yourco/agro/FertilizationPostgresTest.java) |
 | `AGR-NUT-08` Seguimiento y comparabilidad | **Parcial.** El seguimiento guarda autor, conclusión y análisis posterior. Faltan el vínculo con el conjunto de aplicaciones y la visita, evidencia, próximo control y series separadas de suelo y foliar. | 15, 24 | [Seguimiento y validación de fecha y bloque](../src/test/java/com/yourco/agro/FertilizationApiTest.java) |
 
 La [matriz de cobertura agronómica](cobertura-requisitos-agronomicos-v2.md#nutrición-y-fertilización)
@@ -409,6 +410,24 @@ puede cancelar su saldo y seguir el flujo de revisión del trabajo ya
 registrado. Si se cancela el saldo de una ocurrencia sin ejecución, se
 retira de la agenda activa y queda disponible en el historial del plan.
 
+### 23. Corregir una aplicación sin perder el movimiento original
+
+1. Parte de una aplicación de **4 kg** sobre un lote de **16 kg** a
+   **250 COP/kg**. Tras comprobar la bitácora, confirma que se ejecutaron **3 kg**.
+2. Con rol administrador o supervisor, abre **Ver aplicación** y pulsa
+   **Corregir cantidad**. Escribe **3**, el motivo y pulsa **Guardar corrección**.
+   La evidencia se agrega en **Fotos adjuntas**.
+3. La salida original de **4 kg** sigue en Inventario y se suma una entrada de
+   **1 kg** que la menciona. El lote queda en **13 kg** y el gasto pasa de
+   1.000 a **750 COP**. **Historial de correcciones** muestra ambas cantidades,
+   el motivo, el autor, la fecha y el número del ajuste.
+
+La corrección solo cambia la cantidad. Se puede repetir y cada una queda en el
+historial. Un aumento exige saldo en el plan y en el mismo lote. El gasto usa el
+costo unitario de la aplicación original y conserva su fecha contable. Las
+aplicaciones sin salida de inventario y la anulación total no se corrigen aquí.
+El evento de la aplicación agrega la cantidad corregida a sus notas.
+
 ### Casos propuestos para funciones pendientes
 
 Estos son escenarios de aceptación con datos ficticios. Los pasos describen
@@ -471,18 +490,6 @@ el comportamiento que debe incorporarse y verificarse.
    hasta su liberación. Desde su ficha se puede abrir la aplicación filtrada
    por ciclo y desde la aplicación se puede consultar el lote utilizado.
 
-#### 23. Corregir una aplicación sin perder el movimiento original
-
-1. Parte de una aplicación de **4 kg** sobre un lote de **16 kg**. Tras
-   comprobar la bitácora, confirma que se ejecutaron **3 kg** y registra
-   una corrección con motivo y evidencia.
-2. Revisa la aplicación, el saldo, el registro contable y los vínculos
-   de auditoría después de aprobar la corrección.
-3. **Resultado esperado.** El movimiento original de **4 kg** queda
-   consultable y se enlaza con un ajuste de **1 kg**. El saldo conciliado
-   es **13 kg**. La auditoría identifica el cambio y su autor, y la
-   corrección se refleja en la conciliación contable de la aplicación.
-
 #### 24. Comparar resultados antes y después de una visita
 
 1. Vincula a una visita de seguimiento las aplicaciones revisadas, una
@@ -536,6 +543,7 @@ pertenencia a la finca y los permisos correspondientes:
 | `POST` | `/fertilization/plans/{id}/occurrences/{taskId}/reschedule` | Cambia la fecha de la misma tarea y registra su trazabilidad. |
 | `POST` | `/fertilization/plans/{id}/occurrences/{taskId}/cancel-balance` | Cancela la cantidad pendiente de la ocurrencia y conserva la cantidad ya aplicada. |
 | `POST` | `/fertilization/plans/{id}/applications` | Registra una aplicación real, incluso parcial, con `coverageGeometry` opcional. |
+| `POST` | `/fertilization/applications/{id}/corrections` | Corrige la cantidad con `operationId`, `version` vigente, `quantity` y `reason`. Enlaza un ajuste del mismo lote y recalcula el gasto. Requiere administración o supervisión. |
 | `GET` | `/fertilization/plans/{id}/coverage?taskId={taskId}` | Devuelve las zonas cubierta y restante del bloque, sus hectáreas y el número de aplicaciones sin perímetro. Omite `taskId` para consultar todas las ocurrencias juntas. |
 | `POST` | `/fertilization/plans/{id}/followups` | Registra el seguimiento técnico y un análisis posterior opcional. |
 | `GET` | `/fertilization/profiles?farmId={id}` | Consulta los perfiles de referencia activos de la finca. Con `includeInactive=true` incluye los inactivos. |

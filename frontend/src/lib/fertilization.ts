@@ -46,7 +46,18 @@ export interface FertilizationTask {
   history?: FertilizationOccurrenceChange[];
 }
 export interface FertilizationPlan { id: number; blockId: number; analysisId: number; inspectionId?: number; growthStage: string; diagnosis: string; objective: string; product: string; composition: string; dose: number; doseUnit: keyof typeof doseUnits; coverage: number; method: string; scheduledOn: string; scheduledTime: string; assigneeId: number; followUpOn: string; totalQuantity: number; appliedQuantity: number; canceledQuantity?: number; pendingQuantity?: number; status: 'DRAFT' | 'APPROVED' | 'CANCELED'; version: number; taskId?: number; productId?: number; inventoryProductId?: number | null; recurrence?: FertilizerRecurrence; recurrenceUntil?: string; tasks?: FertilizationTask[]; createdBy: number; approvedBy?: number; approvedAt?: string; decisionReason?: string; followups: Followup[] }
-export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; coverageGeometry?: PolygonGeometry | null; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number }
+export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; coverageGeometry?: PolygonGeometry | null; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number; version?: number; corrections?: FertilizationCorrection[] }
+export interface FertilizationCorrection {
+  id: number;
+  previousQuantity: number;
+  quantity: number;
+  reason: string;
+  correctedBy: number;
+  correctedAt: string;
+  inventoryMovementId: number;
+  previousCostCop?: number;
+  costCop?: number;
+}
 export interface FertilizationData { analyses: Analysis[]; plans: FertilizationPlan[]; applications: FertilizationApplication[] }
 export const quantityUnit = (unit: keyof typeof doseUnits) => unit === 'L_HA' || unit === 'ML_PLANT' ? 'L' : 'kg';
 export const coverageUnit = (unit: keyof typeof doseUnits) => unit === 'G_PLANT' || unit === 'ML_PLANT' ? 'plantas' : 'ha';

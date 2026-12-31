@@ -78,6 +78,10 @@ public class FertilizationController {
   }
   @PostMapping("/plans/{id}/applications") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> apply(@PathVariable long id,@Valid @RequestBody Application request) { return service.apply(id,request); }
+  @PostMapping("/applications/{id}/corrections") @ResponseStatus(HttpStatus.CREATED)
+  public Map<String,Object> correctApplication(@PathVariable long id, @Valid @RequestBody ApplicationCorrectionRequest request) {
+    return service.correctApplication(id, request);
+  }
   @GetMapping("/plans/{id}/coverage")
   public PlanCoverage getPlanCoverage(@PathVariable long id, @RequestParam(required = false) Long taskId) {
     return coverage.getPlanCoverage(id, taskId);

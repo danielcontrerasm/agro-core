@@ -18,6 +18,7 @@ import FertilizationOverview from '../components/FertilizationOverview';
 import ApplicationLotSelect, { ApplicationProductSelect, useApplicationLots } from '../components/ApplicationLotSelect';
 import FertilizationPlanCoverage, { FertilizationFarmCoverage } from '../components/FertilizationPlanCoverage';
 import FertilizationOccurrenceForm, { type OccurrenceAction } from '../components/FertilizationOccurrenceForm';
+import FertilizationCorrectionForm from '../components/FertilizationCorrectionForm';
 import FertilizationApplicationCoverage, { FertilizationApplicationCoverageMap } from '../components/FertilizationApplicationCoverage';
 import SampleLocationFields, { SampleLocationMap } from '../components/SampleLocationFields';
 import '../fertilization.css';
@@ -126,6 +127,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [choosingApplication, setChoosingApplication] = useState(false);
   const [editor, setEditor] = useState<Editor>();
   const [occurrenceEditor, setOccurrenceEditor] = useState<OccurrenceEditor>();
+  const [correctingId, setCorrectingId] = useState<number>();
   const [detail, setDetail] = useState<Analysis | FertilizationPlan | FertilizationApplication>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -177,6 +179,19 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
       const saved = await api.fertilizerAction<NutrientReferenceProfile>(`profiles/${item.id}/${item.active ? 'deactivate' : 'activate'}`, { revision: item.revision });
       setReferenceProfiles(previous => previous.map(profile => profile.id === saved.id ? saved : profile));
     });
+  }
+  async function saveCorrection(id: number, correction: Record<string, unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      setDetail(await api.fertilizerAction<FertilizationApplication>(`applications/${id}/corrections`, correction));
+      setCorrectingId(undefined);
+      notify('Corrección registrada.');
+      const updates = await Promise.allSettled([reload(), app.refresh(true)]);
+      if (updates.some(update => update.status === 'rejected')) setError('La corrección se guardó. Recarga la página para actualizar el plan y los saldos.');
+    } finally {
+      setBusy(false);
+    }
   }
   async function saveApplication(planId: number, payload: { operationId: string } & Record<string, unknown>) {
     unconfirmedOperations.current.set(planId, payload.operationId);
@@ -544,7 +559,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     if (readyToApply.length === 1) open({ kind: 'application', plan: readyToApply[0] });
     else setChoosingApplication(true);
   };
-  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setOccurrenceEditor(undefined); setDetail(record); };
+  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setOccurrenceEditor(undefined); setCorrectingId(undefined); setDetail(record); };
   const currentOccurrence = occurrenceEditor && detail && 'product' in detail && detail.id === occurrenceEditor.planId
     ? detail.tasks?.find(task => task.taskId === occurrenceEditor.taskId) : undefined;
   const hasRescheduledOccurrences = detail && 'product' in detail && detail.tasks?.some(task =>
@@ -978,7 +993,24 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
               ...(detail.taskId ? [['Tarea vinculada', `#${detail.taskId}`] as [string, string]] : []),
             ]} />
             {detail.notes && <RecordNotes title="Observaciones de campo">{detail.notes}</RecordNotes>}
+            {manager && !demo && applicationPlan && detail.inventoryMovementId != null && (correctingId === detail.id
+              ? <FertilizationCorrectionForm key={detail.version} application={detail} unit={quantityUnit(applicationPlan.doseUnit)} busy={busy}
+                onClose={() => setCorrectingId(undefined)} onSave={correction => saveCorrection(detail.id, correction)} />
+              : <button type="button" className="button secondary" disabled={busy} onClick={() => setCorrectingId(detail.id)}>Corregir cantidad</button>)}
           </Panel>
+          {Boolean(detail.corrections?.length) && <Panel title="Historial de correcciones">
+            <ul aria-label="Historial de correcciones" className="fertilization-occurrence-history">{detail.corrections?.map(correction => {
+              const unit = applicationPlan ? quantityUnit(applicationPlan.doseUnit) : '';
+              return <li key={correction.id}>
+                <RecordNotes title={`${number(correction.previousQuantity, 6)} → ${number(correction.quantity, 6)} ${unit}`}>
+                  {correction.reason}
+                  <small>{memberName(correction.correctedBy)} · <time dateTime={correction.correctedAt}>{shortDate(correction.correctedAt, farmBusinessTimeZone)} · {timeLabel(correction.correctedAt, farmBusinessTimeZone)}</time></small>
+                  <small>Ajuste de inventario #{correction.inventoryMovementId}</small>
+                  {role === 'ADMIN' && correction.costCop != null && correction.previousCostCop != null && <small>Costo {formatCop(correction.previousCostCop)} → {formatCop(correction.costCop)}</small>}
+                </RecordNotes>
+              </li>;
+            })}</ul>
+          </Panel>}
           {detail.coverageGeometry && <Panel title="Zona registrada en esta aplicación">
             <FertilizationApplicationCoverageMap block={data.blocks.find(block => block.id === applicationPlan?.blockId)}
               geometry={detail.coverageGeometry} />

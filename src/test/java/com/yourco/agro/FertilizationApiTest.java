@@ -63,7 +63,8 @@ class FertilizationApiTest {
         "db/migration/V36_2__fertilization_inventory_product.sql",
         "db/migration/V49__fertilization_occurrence_changes.sql",
         "db/migration/V53__analysis_interpretation_and_range_method.sql",
-        "db/migration/V59__fertilization_catalog_updates.sql"
+        "db/migration/V59__fertilization_catalog_updates.sql",
+        "db/migration/V60__fertilization_application_corrections.sql"
       );
       // H2 has no PostgreSQL named enums: field_event.event_type is TEXT in this schema, so bind it as text.
       factory.getJpaPropertyMap().put("hibernate.type_contributors", (TypeContributorList) () -> List.of(

@@ -1,5 +1,6 @@
 package com.yourco.agro.fertilization;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
@@ -64,6 +65,14 @@ public class FertilizationDtos {
       this(occurredAt, quantity, coverage, method, inventoryLotId, notes, taskId, operationId, null);
     }
   }
+  public record ApplicationCorrectionRequest(@NotNull UUID operationId, @NotNull @Min(0) Long version,
+    @NotNull @DecimalMin(value="0",inclusive=false) @Digits(integer=10,fraction=6) BigDecimal quantity,
+    @NotBlank @Size(max=4000) String reason) {}
+  /** Costs are null for members who cannot read the farm finances. */
+  public record ApplicationCorrection(long id, BigDecimal previousQuantity, BigDecimal quantity, String reason,
+    long correctedBy, Instant correctedAt, long inventoryMovementId,
+    @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal previousCostCop,
+    @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal costCop) {}
   public record CoveragePolygon(@NotNull @Pattern(regexp = "Polygon") String type,
     @NotNull @Size(min = 1, max = 16) List<List<List<BigDecimal>>> coordinates) {}
   public record CoverageGeometry(String type, List<List<List<List<Double>>>> coordinates) {}

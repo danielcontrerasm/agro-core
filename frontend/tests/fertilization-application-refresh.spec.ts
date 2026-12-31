@@ -55,6 +55,15 @@ async function openPlan(page: Page, saveApplication: SaveApplication, canLoadTas
         return application;
       });
     }
+    if (resource === '/fertilization/applications/7/corrections') {
+      const { operationId, version, quantity, reason } = request.postDataJSON();
+      const application = records.applications[0];
+      if (version !== (application.version ?? 0)) return route.fulfill({ status: 409, json: { detail: 'La aplicación cambió.' } });
+      const correction = { id: 1, previousQuantity: application.quantity, quantity, reason, correctedBy: 1, correctedAt: '2024-06-13T12:00:00Z', inventoryMovementId: 12, previousCostCop: 250, costCop: 125 };
+      Object.assign(application, { quantity, version: version + 1, corrections: [correction], costCop: 125 });
+      operationIds.push(operationId);
+      return route.fulfill({ status: 201, json: application });
+    }
     if (resource === '/tasks' && !canLoadTasks(records)) {
       return route.fulfill({ status: 503, json: { detail: 'Tareas temporalmente no disponibles' } });
     }
@@ -116,4 +125,27 @@ test('reopening an application without confirmation repeats the same operation',
   await expect(page.getByRole('dialog', { name: 'Aplicación #7', exact: true })).toBeVisible();
   expect(operationIds).toHaveLength(2);
   expect(operationIds[1]).toBe(operationIds[0]);
+});
+
+test('an administrator corrects the applied quantity with a reason and sees the linked adjustment', async ({ page }) => {
+  const { records, fillApplication, save } = await openPlan(page, (route, saveRecord) =>
+    route.fulfill({ status: 201, json: Object.assign(saveRecord(), { inventoryMovementId: 11 }) }));
+  await fillApplication();
+  await save.click();
+
+  const application = page.getByRole('dialog', { name: 'Aplicación #7', exact: true });
+  await application.getByRole('button', { name: 'Corregir cantidad', exact: true }).click();
+  const form = application.getByRole('form', { name: 'Corregir cantidad aplicada' });
+  await form.getByLabel('Motivo').fill('La bitácora registra medio kilo');
+  await form.getByRole('button', { name: 'Guardar corrección' }).click();
+  await expect(form.getByRole('alert')).toContainText('Indica una cantidad distinta');
+  await form.getByLabel('Cantidad correcta (kg)').fill('0.5');
+  await form.getByRole('button', { name: 'Guardar corrección' }).click();
+
+  const history = application.getByRole('list', { name: 'Historial de correcciones' });
+  await expect(history).toContainText('1 → 0,5 kg');
+  await expect(history).toContainText('La bitácora registra medio kilo');
+  await expect(history).toContainText('Ajuste de inventario #12');
+  await expect(form).toBeHidden();
+  expect(records.applications[0].quantity).toBe(0.5);
 });

@@ -110,7 +110,8 @@ interface FertilizationOccurrenceRepository extends Repository<FertilizationPlan
     @Param("fertilizationCanceled") boolean fertilizationCanceled);
 
   default void cancelBalance(ScheduledOccurrence occurrence, BigDecimal canceledQuantity) {
-    updateCanceledQuantity(occurrence.id(), canceledQuantity);
+    // A correction can leave a balance after an earlier cancellation, so the quantities add up.
+    updateCanceledQuantity(occurrence.id(), occurrence.canceledQuantity().add(canceledQuantity));
     boolean withoutApplications = occurrence.appliedQuantity().signum() == 0;
     updateCanceledTask(occurrence.taskId(), withoutApplications ? "blocked" : occurrence.taskStatus(),
       withoutApplications);
