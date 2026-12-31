@@ -41,7 +41,7 @@ class PreventiveMeasureApiTest {
         "db/migration/V2__users_and_memberships.sql",
         "preventive-schema.sql",
         "db/migration/V16__preventive_measure_workflow.sql",
-        "db/migration/V63__preventive_template_versions.sql"
+        "db/migration/V63__preventive_templates_and_assignees.sql"
       );
     }
 
@@ -59,6 +59,7 @@ class PreventiveMeasureApiTest {
 
   @BeforeEach
   void seed() {
+    queries.execute("DELETE FROM preventive_measure_assignee_change");
     queries.execute("DELETE FROM preventive_measure_evidence");
     queries.execute("DELETE FROM preventive_measure_assignment");
     queries.execute("DELETE FROM preventive_measure_template");
@@ -180,6 +181,48 @@ class PreventiveMeasureApiTest {
     mvc.perform(patch("/api/v1/preventive-assignments/" + assignmentId).with(authentication(login(1))).with(csrf())
         .contentType("application/json").content("{\"status\":\"COMPLETED\",\"completionNotes\":\"Terminada.\",\"version\":0}"))
       .andExpect(status().isOk());
+  }
+
+  @Test
+  void managerReassignsOpenWorkAndTheChangeIsRecorded() throws Exception {
+    long assignmentId = createAssignment(createTemplate(), 1);
+    reassign(assignmentId, 1, 2, 0).andExpect(status().isForbidden());
+    reassign(assignmentId, 2, 1, 0).andExpect(status().isBadRequest());
+    queries.execute("INSERT INTO app_user(id, name, email, password_hash) VALUES (3, 'Outsider', 'outsider@example.com', 'hash')");
+    reassign(assignmentId, 2, 3, 0).andExpect(status().isBadRequest());
+    reassign(assignmentId, 3, 3, 0).andExpect(status().isForbidden());
+
+    reassign(assignmentId, 2, 2, 0).andExpect(status().isOk())
+      .andExpect(jsonPath("assignedToName").value("Manager")).andExpect(jsonPath("version").value(1));
+    reassign(assignmentId, 2, 1, 0).andExpect(status().isConflict());
+    mvc.perform(get("/api/v1/preventive-assignments/" + assignmentId + "/assignee-changes").with(authentication(login(1))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+      .andExpect(jsonPath("$[0].previousAssigneeName").value("Worker")).andExpect(jsonPath("$[0].assigneeName").value("Manager"))
+      .andExpect(jsonPath("$[0].changedByName").value("Manager")).andExpect(jsonPath("$[0].changedAt").isNotEmpty());
+    mvc.perform(get("/api/v1/preventive-assignments/" + assignmentId + "/assignee-changes").with(authentication(login(3))))
+      .andExpect(status().isForbidden());
+
+    mvc.perform(patch("/api/v1/preventive-assignments/" + assignmentId).with(authentication(login(2))).with(csrf())
+        .contentType("application/json").content("{\"status\":\"COMPLETED\",\"completionNotes\":\"Terminada.\",\"version\":1}"))
+      .andExpect(status().isOk());
+    reassign(assignmentId, 2, 1, 2).andExpect(status().isConflict());
+  }
+
+  @Test
+  void workOfSomeoneWhoLeftTheFarmStaysVisibleAndCanBeReassigned() throws Exception {
+    long assignmentId = createAssignment(createTemplate(), 1);
+    queries.execute("DELETE FROM farm_membership WHERE farm_id=10 AND user_id=1");
+    mvc.perform(get("/api/v1/preventive-assignments").param("farmId", "10").with(authentication(login(2))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$[0].assignedToName").value("Worker"));
+    mvc.perform(patch("/api/v1/preventive-assignments/" + assignmentId).with(authentication(login(1))).with(csrf())
+        .contentType("application/json").content("{\"status\":\"IN_PROGRESS\",\"version\":0}"))
+      .andExpect(status().isForbidden());
+    reassign(assignmentId, 2, 2, 0).andExpect(status().isOk()).andExpect(jsonPath("assignedToUserId").value(2));
+  }
+
+  private ResultActions reassign(long assignmentId, long userId, long assigneeId, long version) throws Exception {
+    return mvc.perform(put("/api/v1/preventive-assignments/" + assignmentId + "/assignee").with(authentication(login(userId))).with(csrf())
+      .contentType("application/json").content(json.writeValueAsString(Map.of("assignedToUserId", assigneeId, "version", version))));
   }
 
   private long createTemplate() throws Exception {

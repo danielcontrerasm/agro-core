@@ -19,16 +19,19 @@ public class PreventiveMeasureService {
   private final PreventiveMeasureTemplateRepository templates;
   private final PreventiveMeasureAssignmentRepository assignments;
   private final PreventiveMeasureEvidenceRepository evidence;
+  private final PreventiveMeasureAssigneeChangeRepository assigneeChanges;
   private final FarmMembershipRepository memberships;
   private final FarmAccess access;
 
   public PreventiveMeasureService(PreventiveMeasureTemplateRepository templates,
                                   PreventiveMeasureAssignmentRepository assignments,
                                   PreventiveMeasureEvidenceRepository evidence,
+                                  PreventiveMeasureAssigneeChangeRepository assigneeChanges,
                                   FarmMembershipRepository memberships, FarmAccess access) {
     this.templates = templates;
     this.assignments = assignments;
     this.evidence = evidence;
+    this.assigneeChanges = assigneeChanges;
     this.memberships = memberships;
     this.access = access;
   }
@@ -130,6 +133,32 @@ public class PreventiveMeasureService {
       completedBy);
     if (changed == 0) throw conflict("La asignación cambió; actualiza antes de guardarla");
     return getAssignment(id);
+  }
+
+  @Transactional
+  public Assignment changeAssignee(long id, ChangeAssignee request) {
+    var assignment = getAssignment(id);
+    access.requireAgronomic(assignment.farmId());
+    if (assignment.status() == AssignmentStatus.COMPLETED) {
+      throw conflict("Una medida completada conserva a su responsable");
+    }
+    if (request.version() != assignment.version()) throw conflict("La asignación cambió; actualiza antes de guardarla");
+    if (request.assignedToUserId().equals(assignment.assignedToUserId())) {
+      throw badRequest("Selecciona un responsable distinto del actual");
+    }
+    validateAssignee(assignment.farmId(), request.assignedToUserId());
+    if (assignments.updateAssignee(id, request.version(), request.assignedToUserId()) == 0) {
+      throw conflict("La asignación cambió; actualiza antes de guardarla");
+    }
+    assigneeChanges.save(new PreventiveMeasureAssigneeChange(id, assignment.assignedToUserId(),
+      request.assignedToUserId(), access.userId()));
+    return getAssignment(id);
+  }
+
+  @Transactional(readOnly = true)
+  public List<AssigneeChange> assigneeChanges(long assignmentId) {
+    getAssignment(assignmentId);
+    return assigneeChanges.findChanges(assignmentId);
   }
 
   public List<Evidence> evidence(long assignmentId) {

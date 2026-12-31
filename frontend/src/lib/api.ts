@@ -4,7 +4,7 @@ import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
-import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
+import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
@@ -100,6 +100,8 @@ export const api = {
   preventiveAssignments: (farmId: number, status?: PreventiveAssignmentStatus) => request<PreventiveAssignment[]>(`/preventive-assignments?farmId=${farmId}${status ? `&status=${status}` : ''}`),
   createPreventiveAssignment: (payload: unknown) => request<PreventiveAssignment>('/preventive-assignments', 'POST', payload),
   updatePreventiveAssignment: (id: number, payload: unknown) => request<PreventiveAssignment>(`/preventive-assignments/${id}`, 'PATCH', payload),
+  changePreventiveAssignee: (id: number, assignedToUserId: number, version: number) => request<PreventiveAssignment>(`/preventive-assignments/${id}/assignee`, 'PUT', { assignedToUserId, version }),
+  preventiveAssigneeChanges: (id: number) => request<PreventiveAssigneeChange[]>(`/preventive-assignments/${id}/assignee-changes`),
   preventiveEvidence: (id: number) => request<PreventiveEvidence[]>(`/preventive-assignments/${id}/evidence`),
   addPreventiveEvidence: (id: number, payload: unknown) => request<PreventiveEvidence>(`/preventive-assignments/${id}/evidence`, 'POST', payload),
   me: () => request<Profile>('/auth/me'),

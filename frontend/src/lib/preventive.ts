@@ -16,6 +16,12 @@ export interface PreventiveAssignment {
   status: PreventiveAssignmentStatus; completionNotes?: string | null; completedAt?: string | null;
   completedByUserId?: number | null; completedByName?: string | null; createdByUserId: number;
   creatorName: string; createdAt: string; updatedAt: string; version: number; evidence?: PreventiveEvidence[];
+  assigneeChanges?: PreventiveAssigneeChange[];
+}
+
+export interface PreventiveAssigneeChange {
+  id: number; previousAssigneeId?: number | null; previousAssigneeName?: string | null; assigneeId: number; assigneeName: string;
+  changedByUserId: number; changedByName: string; changedAt: string;
 }
 
 export interface PreventiveEvidence {

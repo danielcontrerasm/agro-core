@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Check, ClipboardCheck, Download, Eye, FileText, Pencil, Play, Plus, ShieldCheck } from 'lucide-react';
+import { Check, ClipboardCheck, Download, Eye, FileText, Pencil, Play, Plus, ShieldCheck, UserRound } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { localDate } from '../lib/domain';
 import { demoPreventiveData, preventiveCategoryLabels, preventiveCsv, preventiveDemoKey, preventiveStatusLabels } from '../lib/preventive';
 import type { PreventiveAssignment, PreventiveAssignmentStatus, PreventiveCategory, PreventiveData, PreventiveEvidenceKind, PreventiveMeasureTemplate } from '../lib/preventive';
-import { readDemo, saveDemo } from '../lib/demo';
+import { readDemo, readDemoMembers, saveDemo } from '../lib/demo';
+import type { Member } from '../lib/types';
+
+type Person = Pick<Member, 'userId' | 'name'>;
 import { Badge, Empty, Modal, Notice, Panel } from '../components/ui';
 
 export default function PreventiveMeasures() {
@@ -20,6 +23,7 @@ export default function PreventiveMeasures() {
   const [deactivating, setDeactivating] = useState<PreventiveMeasureTemplate | null>(null);
   const [busy, setBusy] = useState(false);
   const [assignmentForm, setAssignmentForm] = useState(false);
+  const [people, setPeople] = useState<Person[]>([]);
   const [selected, setSelected] = useState<PreventiveAssignment | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ALL' | PreventiveAssignmentStatus>('ALL');
 
@@ -34,6 +38,17 @@ export default function PreventiveMeasures() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [farmId, mode]);
+
+  const canAssignOthers = role !== 'WORKER';
+  useEffect(() => {
+    let active = true;
+    setPeople([]);
+    if (!canAssignOthers) return;
+    (mode === 'demo' ? Promise.resolve<Person[]>(readDemoMembers(farmId)) : api.plantingAssignees(farmId))
+      .then(members => { if (active) setPeople(members); })
+      .catch(() => { if (active) setPeople([]); });
+    return () => { active = false; };
+  }, [farmId, mode, canAssignOthers]);
 
   function persist(nextTemplates = templates, nextAssignments = assignments) {
     if (mode === 'demo' && !saveDemo(preventiveDemoKey, { templates: nextTemplates, assignments: nextAssignments })) {
@@ -84,14 +99,15 @@ export default function PreventiveMeasures() {
     const templateId = Number(fields.get('templateId')); const blockId = Number(fields.get('blockId'));
     const template = templates.find(item => item.id === templateId); const block = data.blocks.find(item => item.id === blockId);
     if (!template || !block) { setError('Selecciona una medida y un bloque válidos.'); return; }
-    const payload = { templateId, blockId, scheduledFor: String(fields.get('scheduledFor')), assignedToUserId: profile.user.id };
+    const assignee = people.find(person => person.userId === Number(fields.get('assignedToUserId'))) ?? { userId: profile.user.id, name: profile.user.name };
+    const payload = { templateId, blockId, scheduledFor: String(fields.get('scheduledFor')), assignedToUserId: assignee.userId };
     try {
       const now = new Date().toISOString();
       const saved = mode === 'live' ? await api.createPreventiveAssignment(payload) : {
         id: Math.max(0, ...assignments.map(assignment => assignment.id)) + 1, farmId, templateId,
         templateCode: template.code, templateName: template.name, category: template.category, instructions: template.instructions,
-        blockId, blockCode: block.code, scheduledFor: payload.scheduledFor, assignedToUserId: profile.user.id,
-        assignedToName: profile.user.name, status: 'PLANNED' as const, completionNotes: null, completedAt: null,
+        blockId, blockCode: block.code, scheduledFor: payload.scheduledFor, assignedToUserId: assignee.userId,
+        assignedToName: assignee.name, status: 'PLANNED' as const, completionNotes: null, completedAt: null,
         completedByUserId: null, completedByName: null, createdByUserId: profile.user.id, creatorName: profile.user.name,
         createdAt: now, updatedAt: now, version: 0, evidence: [],
       };
@@ -113,7 +129,27 @@ export default function PreventiveMeasures() {
       updatedAt: new Date().toISOString(), version: current.version + 1,
     };
     const next = assignments.map(assignment => assignment.id === id ? { ...saved, evidence: current.evidence } : assignment);
-    persist(templates, next); setSelected(next.find(assignment => assignment.id === id) ?? null); notify(status === 'COMPLETED' ? 'Medida marcada como completada.' : 'Estado de la medida actualizado.');
+    persist(templates, next); setSelected(shown => shown && { ...saved, evidence: shown.evidence, assigneeChanges: shown.assigneeChanges }); notify(status === 'COMPLETED' ? 'Medida marcada como completada.' : 'Estado de la medida actualizado.');
+  }
+
+  async function changeAssignee(id: number, assigneeId: number) {
+    const current = assignments.find(assignment => assignment.id === id);
+    const person = people.find(item => item.userId === assigneeId);
+    if (!current || !person) return;
+    if (mode === 'live') {
+      const saved = await api.changePreventiveAssignee(id, assigneeId, current.version);
+      persist(templates, assignments.map(assignment => assignment.id === id ? { ...saved, evidence: current.evidence } : assignment));
+      setSelected(shown => shown && { ...saved, evidence: shown.evidence, assigneeChanges: shown.assigneeChanges });
+      notify('Responsable actualizado.');
+      const assigneeChanges = await api.preventiveAssigneeChanges(id)
+        .catch(() => { throw new Error('El responsable se guardó, pero no se pudo cargar el historial de cambios.'); });
+      setSelected(shown => shown?.id === id ? { ...shown, assigneeChanges } : shown);
+      return;
+    }
+    const change = { id: (current.assigneeChanges?.length ?? 0) + 1, previousAssigneeId: current.assignedToUserId, previousAssigneeName: current.assignedToName,
+      assigneeId, assigneeName: person.name, changedByUserId: profile.user.id, changedByName: profile.user.name, changedAt: new Date().toISOString() };
+    const saved = { ...current, assignedToUserId: assigneeId, assignedToName: person.name, version: current.version + 1, updatedAt: change.changedAt, assigneeChanges: [change, ...(current.assigneeChanges ?? [])] };
+    persist(templates, assignments.map(assignment => assignment.id === id ? saved : assignment)); setSelected(saved); notify('Responsable actualizado.');
   }
 
   async function addEvidence(id: number, event: FormEvent<HTMLFormElement>) {
@@ -133,8 +169,10 @@ export default function PreventiveMeasures() {
   async function openAssignment(assignment: PreventiveAssignment) {
     setError(''); setSelected(assignment);
     if (mode === 'live') {
-      try { const evidence = await api.preventiveEvidence(assignment.id); setSelected(current => current?.id === assignment.id ? { ...current, evidence } : current); }
-      catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo cargar la evidencia.'); }
+      try {
+        const [evidence, assigneeChanges] = await Promise.all([api.preventiveEvidence(assignment.id), api.preventiveAssigneeChanges(assignment.id)]);
+        setSelected(current => current?.id === assignment.id ? { ...current, evidence, assigneeChanges } : current);
+      } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo cargar el detalle de la medida.'); }
     }
   }
 
@@ -150,6 +188,7 @@ export default function PreventiveMeasures() {
     && (statusFilter === 'ALL' || assignment.status === statusFilter)
     && `${assignment.templateName} ${assignment.blockCode} ${assignment.assignedToName ?? ''} ${assignment.completionNotes ?? ''}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))
     .sort((first, second) => Number(first.status === 'COMPLETED') - Number(second.status === 'COMPLETED') || first.scheduledFor.localeCompare(second.scheduledFor) || second.id - first.id), [assignments, farmId, search, statusFilter]);
+  const assigneeOptions = people.some(person => person.userId === profile.user.id) ? people : [{ userId: profile.user.id, name: profile.user.name }, ...people];
   const activeTemplates = templates.filter(template => template.active);
   const pendingCount = assignments.filter(assignment => assignment.status !== 'COMPLETED').length;
   const pendingFor = (templateId: number) => assignments.filter(assignment => assignment.templateId === templateId && assignment.status !== 'COMPLETED').length;
@@ -176,8 +215,8 @@ export default function PreventiveMeasures() {
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setDeactivating(null)}>Cancelar</button><button type="button" className="button" disabled={busy} onClick={() => void deactivateTemplate(deactivating)}>Desactivar medida</button></div>
     </div></Modal>}
-    {assignmentForm && <Modal title="Asignar medida preventiva" onClose={() => setAssignmentForm(false)}><form className="form-stack" onSubmit={createAssignment}><Notice>La asignación quedará a tu nombre como responsable inicial. El equipo podrá consultar su avance.</Notice><label>Medida<select name="templateId" required>{activeTemplates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label><label>Bloque<select name="blockId" required defaultValue=""> <option value="" disabled>Selecciona un bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label><label>Fecha programada<input name="scheduledFor" type="date" required defaultValue={localDate()} /></label>{error && <p role="alert" className="form-error">{error}</p>}<div className="form-actions"><button type="button" className="button secondary" onClick={() => setAssignmentForm(false)}>Cancelar</button><button className="button"><Check size={16} />Asignar medida</button></div></form></Modal>}
-    {selected && <AssignmentDetail assignment={selected} onClose={() => { setError(''); setSelected(null); }} onUpdate={updateAssignment} onEvidence={addEvidence} error={error} setError={setError} />}
+    {assignmentForm && <Modal title="Asignar medida preventiva" onClose={() => setAssignmentForm(false)}><form className="form-stack" onSubmit={createAssignment}><Notice>{canAssignOthers ? 'Elige a quién le corresponde ejecutarla.' : 'La asignación quedará a tu nombre como responsable inicial.'} El equipo podrá consultar su avance.</Notice><label>Medida<select name="templateId" required>{activeTemplates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label><label>Bloque<select name="blockId" required defaultValue=""> <option value="" disabled>Selecciona un bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label><label>Fecha programada<input name="scheduledFor" type="date" required defaultValue={localDate()} /></label>{canAssignOthers && <label>Responsable<select name="assignedToUserId" required defaultValue={profile.user.id}>{assigneeOptions.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}</select></label>}{error && <p role="alert" className="form-error">{error}</p>}<div className="form-actions"><button type="button" className="button secondary" onClick={() => setAssignmentForm(false)}>Cancelar</button><button className="button"><Check size={16} />Asignar medida</button></div></form></Modal>}
+    {selected && <AssignmentDetail assignment={selected} onClose={() => { setError(''); setSelected(null); }} onUpdate={updateAssignment} onEvidence={addEvidence} people={canAssignOthers ? people : []} onAssignee={changeAssignee} error={error} setError={setError} />}
   </>;
 }
 
@@ -193,7 +232,7 @@ function TemplateForm({ template, busy, error, onClose, onSubmit }: { template?:
   </form></Modal>;
 }
 
-function AssignmentDetail({ assignment, onClose, onUpdate, onEvidence, error, setError }: { assignment: PreventiveAssignment; onClose: () => void; onUpdate: (id: number, status: PreventiveAssignmentStatus, notes: string) => Promise<void>; onEvidence: (id: number, event: FormEvent<HTMLFormElement>) => Promise<void>; error: string; setError: (message: string) => void }) {
+function AssignmentDetail({ assignment, people, onClose, onUpdate, onAssignee, onEvidence, error, setError }: { assignment: PreventiveAssignment; people: Person[]; onAssignee: (id: number, assigneeId: number) => Promise<void>; onClose: () => void; onUpdate: (id: number, status: PreventiveAssignmentStatus, notes: string) => Promise<void>; onEvidence: (id: number, event: FormEvent<HTMLFormElement>) => Promise<void>; error: string; setError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const fields = new FormData(event.currentTarget); setBusy(true); setError('');
@@ -201,11 +240,21 @@ function AssignmentDetail({ assignment, onClose, onUpdate, onEvidence, error, se
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo actualizar la medida.'); }
     finally { setBusy(false); }
   }
+  async function reassign(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const assigneeId = Number(new FormData(event.currentTarget).get('assigneeId')); setBusy(true); setError('');
+    try { await onAssignee(assignment.id, assigneeId); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo cambiar el responsable.'); }
+    finally { setBusy(false); }
+  }
+  const candidates = people.filter(person => person.userId !== assignment.assignedToUserId);
   async function evidence(event: FormEvent<HTMLFormElement>) {
     setBusy(true); setError('');
     try { await onEvidence(assignment.id, event); event.currentTarget.reset(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo adjuntar la evidencia.'); }
     finally { setBusy(false); }
   }
-  return <Modal title="Detalle de medida preventiva" onClose={() => !busy && onClose()} wide><div className="event-detail"><span className="icon-tile orange"><ShieldCheck size={24} /></span><h2>{assignment.templateName}</h2><div className="detail-meta"><span>{assignment.blockCode}</span><span>{assignment.scheduledFor}</span><Badge tone={assignment.status === 'COMPLETED' ? 'green' : assignment.status === 'IN_PROGRESS' ? 'blue' : 'gold'}>{preventiveStatusLabels[assignment.status]}</Badge></div><div className="instructions"><h4>Instrucciones</h4><p>{assignment.instructions}</p></div><dl className="detail-list"><div><dt>Responsable</dt><dd>{assignment.assignedToName ?? 'Sin asignar'}</dd></div><div><dt>Asignó</dt><dd>{assignment.creatorName}</dd></div>{assignment.completedAt && <div><dt>Completó</dt><dd>{assignment.completedByName ?? `Usuario #${assignment.completedByUserId}`} · {new Date(assignment.completedAt).toLocaleString('es-CO')}</dd></div>}</dl><form className="form-stack inline-form" onSubmit={submit}><label>Estado<select name="status" defaultValue={assignment.status} disabled={assignment.status === 'COMPLETED' || busy}>{Object.entries(preventiveStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Resultado o notas de cierre<textarea name="completionNotes" required={assignment.status === 'COMPLETED'} maxLength={4000} defaultValue={assignment.completionNotes ?? ''} placeholder="Describe lo observado o ejecutado." disabled={busy} /></label><button className="button" disabled={busy}>{assignment.status === 'COMPLETED' ? 'Guardar notas' : <><Play size={15} />Actualizar estado</>}</button></form><div className="panel-heading"><h3>Evidencia</h3></div><p className="muted small-text">Conserva la referencia al archivo o informe que demuestra la ejecución.</p>{(assignment.evidence ?? []).map(item => <div className="media-record" key={item.id}><FileText size={19} /><div><strong>{item.s3Key}</strong><small>{item.kind} · {item.contentType || 'Sin tipo'} · {item.authorName}</small></div></div>)}{!(assignment.evidence ?? []).length && <p className="muted">Sin evidencia adjunta.</p>}<form className="form-stack inline-form" onSubmit={evidence}><label>Tipo<select name="kind" disabled={busy}><option value="IMAGE">Imagen</option><option value="DOCUMENT">Documento</option><option value="VIDEO">Video</option></select></label><label>Referencia del archivo<input name="s3Key" required maxLength={1024} placeholder="prevencion/bloque-a.jpg" disabled={busy} /></label><label>Tipo de contenido<input name="contentType" maxLength={150} placeholder="image/jpeg" disabled={busy} /></label><button className="button secondary" disabled={busy}><FileText size={15} />Adjuntar evidencia</button></form>{error && <p role="alert" className="form-error">{error}</p>}</div></Modal>;
+  return <Modal title="Detalle de medida preventiva" onClose={() => !busy && onClose()} wide><div className="event-detail"><span className="icon-tile orange"><ShieldCheck size={24} /></span><h2>{assignment.templateName}</h2><div className="detail-meta"><span>{assignment.blockCode}</span><span>{assignment.scheduledFor}</span><Badge tone={assignment.status === 'COMPLETED' ? 'green' : assignment.status === 'IN_PROGRESS' ? 'blue' : 'gold'}>{preventiveStatusLabels[assignment.status]}</Badge></div><div className="instructions"><h4>Instrucciones</h4><p>{assignment.instructions}</p></div><dl className="detail-list"><div><dt>Responsable</dt><dd>{assignment.assignedToName ?? 'Sin asignar'}</dd></div><div><dt>Asignó</dt><dd>{assignment.creatorName}</dd></div>{assignment.completedAt && <div><dt>Completó</dt><dd>{assignment.completedByName ?? `Usuario #${assignment.completedByUserId}`} · {new Date(assignment.completedAt).toLocaleString('es-CO')}</dd></div>}</dl>
+    {assignment.status !== 'COMPLETED' && candidates.length > 0 && <form key={assignment.version} className="form-stack inline-form" onSubmit={reassign}><label>Nuevo responsable<select name="assigneeId" required defaultValue="" disabled={busy}><option value="" disabled>Selecciona una persona</option>{candidates.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}</select></label><button className="button secondary" disabled={busy}><UserRound size={15} />Cambiar responsable</button></form>}
+    {(assignment.assigneeChanges ?? []).length > 0 && <><div className="panel-heading"><h3>Cambios de responsable</h3></div><ul className="muted small-text">{assignment.assigneeChanges!.map(change => <li key={change.id}>{change.previousAssigneeName ?? 'Sin asignar'} → {change.assigneeName} · {change.changedByName} · {new Date(change.changedAt).toLocaleString('es-CO')}</li>)}</ul></>}
+    <form className="form-stack inline-form" onSubmit={submit}><label>Estado<select name="status" defaultValue={assignment.status} disabled={assignment.status === 'COMPLETED' || busy}>{Object.entries(preventiveStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Resultado o notas de cierre<textarea name="completionNotes" required={assignment.status === 'COMPLETED'} maxLength={4000} defaultValue={assignment.completionNotes ?? ''} placeholder="Describe lo observado o ejecutado." disabled={busy} /></label><button className="button" disabled={busy}>{assignment.status === 'COMPLETED' ? 'Guardar notas' : <><Play size={15} />Actualizar estado</>}</button></form><div className="panel-heading"><h3>Evidencia</h3></div><p className="muted small-text">Conserva la referencia al archivo o informe que demuestra la ejecución.</p>{(assignment.evidence ?? []).map(item => <div className="media-record" key={item.id}><FileText size={19} /><div><strong>{item.s3Key}</strong><small>{item.kind} · {item.contentType || 'Sin tipo'} · {item.authorName}</small></div></div>)}{!(assignment.evidence ?? []).length && <p className="muted">Sin evidencia adjunta.</p>}<form className="form-stack inline-form" onSubmit={evidence}><label>Tipo<select name="kind" disabled={busy}><option value="IMAGE">Imagen</option><option value="DOCUMENT">Documento</option><option value="VIDEO">Video</option></select></label><label>Referencia del archivo<input name="s3Key" required maxLength={1024} placeholder="prevencion/bloque-a.jpg" disabled={busy} /></label><label>Tipo de contenido<input name="contentType" maxLength={150} placeholder="image/jpeg" disabled={busy} /></label><button className="button secondary" disabled={busy}><FileText size={15} />Adjuntar evidencia</button></form>{error && <p role="alert" className="form-error">{error}</p>}</div></Modal>;
 }

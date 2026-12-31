@@ -45,6 +45,12 @@ public final class PreventiveMeasureDtos {
     @Size(max = 4000) String completionNotes,
     @NotNull @Min(0) Long version) {}
 
+  public record ChangeAssignee(@NotNull Long assignedToUserId, @NotNull @Min(0) Long version) {}
+
+  public record AssigneeChange(
+    Long id, Long previousAssigneeId, String previousAssigneeName, Long assigneeId, String assigneeName,
+    Long changedByUserId, String changedByName, Instant changedAt) {}
+
   public record Assignment(
     Long id, Long farmId, Long templateId, String templateCode, String templateName,
     Category category, String instructions, Long blockId, String blockCode,

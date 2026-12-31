@@ -122,4 +122,45 @@ test('live worker cannot edit or deactivate templates', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Nueva medida' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Editar / })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Desactivar / })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ver medida 8' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Owner');
+  await expect(page.getByRole('button', { name: 'Cambiar responsable' })).toHaveCount(0);
+});
+
+test('assigns a measure to another person and changes the assignee keeping who did it', async ({ page }) => {
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Prevención', exact: true }).click();
+  await page.getByRole('button', { name: 'Asignar medida', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Bloque').selectOption({ label: 'Bloque A' });
+  await dialog.getByRole('combobox', { name: 'Responsable', exact: true }).selectOption({ label: 'María Rodríguez' });
+  await dialog.getByRole('button', { name: 'Asignar medida', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  const row = page.locator('tbody tr').filter({ hasText: 'Bloque A' });
+  await expect(row).toContainText('María Rodríguez');
+
+  await row.getByRole('button', { name: /^Ver medida/ }).click();
+  await dialog.getByLabel('Nuevo responsable').selectOption({ label: 'Carlos Mendoza' });
+  await dialog.getByRole('button', { name: 'Cambiar responsable' }).click();
+  await expect(dialog.getByRole('listitem')).toContainText('María Rodríguez → Carlos Mendoza · Daniel Contreras');
+  await dialog.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(row).toContainText('Carlos Mendoza');
+});
+
+test('live reassignment sends the version and shows the saved history', async ({ page }) => {
+  const writes: unknown[] = []; const changes: unknown[] = [];
+  await openLivePrevention(page, 'ADMIN', async (route, path) => {
+    if (path === '/tasks/assignees') return [{ userId: 42, name: 'Owner' }, { userId: 43, name: 'Worker' }];
+    if (path === '/preventive-assignments/8/assignee-changes') return changes;
+    if (path !== '/preventive-assignments/8/assignee') return undefined;
+    writes.push(route.request().postDataJSON());
+    changes.push({ id: 1, previousAssigneeId: 42, previousAssigneeName: 'Owner', assigneeId: 43, assigneeName: 'Worker', changedByUserId: 42, changedByName: 'Owner', changedAt: '2026-10-02T12:00:00Z' });
+    return { id: 8, farmId: 91, templateId: 5, templateCode: 'monitoreo', templateName: 'Monitoreo', category: 'MONITORING', instructions: 'Revisar diez plantas.', blockId: 12, blockCode: 'A', scheduledFor: '2026-10-25', assignedToUserId: 43, assignedToName: 'Worker', status: 'PLANNED', createdByUserId: 42, creatorName: 'Owner', createdAt: '2026-10-01T12:00:00Z', updatedAt: '2026-10-02T12:00:00Z', version: 1, evidence: [] };
+  });
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Ver medida 8' }).click();
+  await dialog.getByLabel('Nuevo responsable').selectOption('43');
+  await dialog.getByRole('button', { name: 'Cambiar responsable' }).click();
+  await expect(dialog.getByRole('listitem')).toContainText('Owner → Worker');
+  expect(writes).toEqual([{ assignedToUserId: 43, version: 0 }]);
 });

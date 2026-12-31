@@ -51,6 +51,16 @@ public class PreventiveMeasureController {
     return service.updateAssignment(id, request);
   }
 
+  @PutMapping("/preventive-assignments/{id}/assignee")
+  @Operation(summary = "Cambiar el responsable de una asignación preventiva", description = "Requiere un rol agronómico "
+    + "y una asignación sin completar. Una versión vencida devuelve 409.")
+  public Assignment changeAssignee(@PathVariable long id, @Valid @RequestBody ChangeAssignee request) {
+    return service.changeAssignee(id, request);
+  }
+
+  @GetMapping("/preventive-assignments/{id}/assignee-changes")
+  public List<AssigneeChange> assigneeChanges(@PathVariable long id) { return service.assigneeChanges(id); }
+
   @GetMapping("/preventive-assignments/{id}/evidence")
   public List<Evidence> evidence(@PathVariable long id) { return service.evidence(id); }
 

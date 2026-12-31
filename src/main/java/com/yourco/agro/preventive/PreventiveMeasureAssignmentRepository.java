@@ -50,6 +50,15 @@ interface PreventiveMeasureAssignmentRepository extends JpaRepository<Preventive
   @Modifying(flushAutomatically = true)
   @Query("""
     update PreventiveMeasureAssignment a
+    set a.assignedToUserId = :assigneeId, a.version = a.version + 1, a.updatedAt = instant
+    where a.id = :assignmentId and a.version = :version and a.status <> 'COMPLETED'
+    """)
+  int updateAssignee(@Param("assignmentId") Long assignmentId, @Param("version") Long version,
+                     @Param("assigneeId") Long assigneeId);
+
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    update PreventiveMeasureAssignment a
     set a.templateName = :name, a.templateCategory = :category, a.templateInstructions = :instructions
     where a.templateId = :templateId and a.templateInstructions is null
     """)
