@@ -17,9 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -115,6 +117,49 @@ class TaskApiTest {
     mvc.perform(patch("/api/v1/tasks/" + id).with(authentication(login(worker))).contentType("application/json")
         .content("{\"status\":\"progress\",\"version\":0}"))
       .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void updateRejectsEveryTransitionOutsideTheWorkflow() throws Exception {
+    Long taskId = Long.valueOf(created(payload(), owner).get("id").asText());
+    var allowed = Map.of("pending", Set.of("progress", "blocked"), "progress", Set.of("review", "blocked"),
+      "blocked", Set.of("progress"), "review", Set.of("completed", "progress"), "completed", Set.<String>of());
+    for (String from : allowed.keySet()) {
+      for (String to : allowed.keySet()) {
+        queries.execute("UPDATE farm_task SET status=?, version=0 WHERE id=?", from, taskId);
+        boolean isAllowed = allowed.get(from).contains(to);
+        update(taskId.toString(), owner, to, 0, "Motivo").andExpect(status().is(isAllowed ? 200 : 400));
+        assertThat(queries.value("SELECT status FROM farm_task WHERE id=?", String.class, taskId))
+          .as("%s -> %s", from, to).isEqualTo(isAllowed ? to : from);
+      }
+    }
+  }
+
+  @Test
+  void listAppliesTheRoleOfEachFarm() throws Exception {
+    Long otherFarmId = queries.value("INSERT INTO farm(name) VALUES ('Second farm') RETURNING id", Long.class);
+    queries.execute("INSERT INTO farm_membership(farm_id,user_id,role) VALUES (?,?,'WORKER'), (?,?,'ADMIN')",
+      otherFarmId, owner.id(), otherFarmId, otherWorker.id());
+    var otherPayload = payload();
+    otherPayload.putAll(Map.of("farmId", otherFarmId, "fieldId", field(otherFarmId), "assigneeId", otherWorker.id()));
+    String otherTask = created(otherPayload, otherWorker).get("id").asText();
+    String ownTask = created(payload(), owner).get("id").asText();
+
+    mvc.perform(get("/api/v1/tasks").with(authentication(login(owner))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(ownTask));
+    mvc.perform(get("/api/v1/tasks").param("farmId", otherFarmId.toString()).with(authentication(login(owner))))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    update(otherTask, owner, "progress", 0, "").andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/tasks/assignees").param("farmId", farmId.toString()).with(authentication(login(worker))))
+      .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void membershipWithTasksCannotBeRemovedEvenAfterCompletion() throws Exception {
+    Long taskId = Long.valueOf(created(payload(), owner).get("id").asText());
+    queries.execute("UPDATE farm_task SET status='completed' WHERE id=?", taskId);
+    assertThatThrownBy(() -> queries.execute("DELETE FROM farm_membership WHERE farm_id=? AND user_id=?", farmId, worker.id()))
+      .isInstanceOf(RuntimeException.class).hasStackTraceContaining("farm_task_farm_id_assignee_id_fkey");
   }
 
   private AuthDtos.User user(String name) { return users.register(new AuthDtos.RegisterRequest(name, UUID.randomUUID() + "@example.com", "test-password-123")); }
