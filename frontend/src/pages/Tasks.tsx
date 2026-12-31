@@ -1,13 +1,43 @@
 import { useEffect, useState } from 'react';
-import { Plus, Clock3, CheckCircle2, Play, ArrowRight, MapPin, UserRound, CalendarDays, AlertTriangle, ClipboardCheck, LayoutGrid, List, Leaf, Droplets, Sprout, Wheat, Bug } from 'lucide-react';
+import { Plus, Clock3, CheckCircle2, Play, ArrowRight, Eye, OctagonAlert, Layers, MapPin, UserRound, CalendarDays, AlertTriangle, ClipboardCheck, LayoutGrid, List, Leaf, Droplets, Sprout, Wheat, Bug } from 'lucide-react';
 import { useApp } from '../context';
 import { todayTasks, statusLabels, activityLabels, localDate, plantingAllowsTransition } from '../lib/domain';
 import type { Task } from '../lib/types';
 import { Badge, Donut, Empty, Modal, Panel } from '../components/ui';
 import { TaskForm } from '../components/Forms';
 import FarmMap from '../components/FarmMap';
+import '../workday.css';
 
 const activityIcons = { fertilization: Sprout, irrigation: Droplets, scouting: Bug, planting: Leaf, harvest: Wheat };
+const statusIcons = { pending: Clock3, progress: Play, review: Eye, blocked: OctagonAlert, completed: CheckCircle2 };
+const statusFilters: { value: 'all' | Task['status']; label: string }[] = [
+  { value: 'all', label: 'Todas' },
+  { value: 'pending', label: 'Pendientes' },
+  { value: 'progress', label: 'En curso' },
+  { value: 'review', label: 'Por revisar' },
+  { value: 'blocked', label: 'Bloqueadas' },
+  { value: 'completed', label: 'Completadas' },
+];
+const workflowSteps: Task['status'][] = ['pending', 'progress', 'review', 'completed'];
+const priorityLevels = { Baja: 1, Media: 2, Alta: 3 };
+
+function StatusPill({ status }: { status: Task['status'] }) {
+  const Icon = statusIcons[status];
+  return <span className="work-status"><span className="work-status-icon"><Icon size={14} strokeWidth={2.4} aria-hidden="true" /></span>{statusLabels[status]}</span>;
+}
+
+// Una tarea bloqueada no conserva la etapa anterior, por eso su recorrido se muestra detenido.
+function StatusTrack({ status }: { status: Task['status'] }) {
+  const reached = workflowSteps.indexOf(status);
+  return <span className="work-track" aria-hidden="true">{workflowSteps.map((step, index) => <i key={step} className={index <= reached ? 'reached' : ''} />)}</span>;
+}
+
+function PriorityLevel({ priority }: { priority: Task['priority'] }) {
+  return <span className={`work-priority ${priority === 'Alta' ? 'high' : ''}`}>
+    <span className="work-priority-bars" aria-hidden="true">{[1, 2, 3].map(level => <i key={level} className={level <= priorityLevels[priority] ? 'on' : ''} />)}</span>
+    Prioridad {priority.toLowerCase()}
+  </span>;
+}
 
 export default function Tasks() {
   const { mode, data, farmId, tasks, updateTask, date, setDate, role, profile, search, notify, openInspection } = useApp();
@@ -31,6 +61,7 @@ export default function Tasks() {
   };
   const responsibleKey = (task: Task) => demo ? task.assignee : String(task.assigneeId);
   const filtered = dayTasks.filter(task => (!block || task.blockId === block) && (filter === 'all' || task.status === filter) && (assignee === 'all' || responsibleKey(task) === assignee) && `${task.title} ${task.assignee} ${location(task)}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')));
+  const countByStatus = (status: 'all' | Task['status']) => status === 'all' ? dayTasks.length : dayTasks.filter(task => task.status === status).length;
   const completed = dayTasks.filter(task => task.status === 'completed').length;
   const responsibleOptions = [...new Map(scoped.map(task => [responsibleKey(task), task.assignee])).entries()];
 
@@ -49,10 +80,10 @@ export default function Tasks() {
     <div className="page-heading"><div><h1>Mi trabajo de hoy<span className="greeting-dot">.</span></h1><p>Consulta tus asignaciones, revisa el avance y registra novedades de las labores.</p></div>{role !== 'WORKER' && <button className="button" onClick={() => setNewTask(true)} disabled={demo ? !data.blocks.length : !data.fields.length && !data.blocks.length}><Plus size={17} />Nueva tarea</button>}</div>
     <div className="mini-stat-grid workday-kpis">
       <Panel><span className="icon-tile blue"><ClipboardCheck size={22} /></span><div><small>Tareas del día</small><strong>{dayTasks.length}</strong></div></Panel>
-      <Panel><span className="icon-tile green"><CheckCircle2 size={22} /></span><div><small>Completadas</small><strong>{completed}</strong></div></Panel>
-      <Panel><span className="icon-tile blue"><Play size={22} /></span><div><small>En curso</small><strong>{dayTasks.filter(task => task.status === 'progress').length}</strong></div></Panel>
-      <Panel><span className="icon-tile gold"><Clock3 size={22} /></span><div><small>Pendientes</small><strong>{dayTasks.filter(task => task.status === 'pending').length}</strong></div></Panel>
-      <Panel><span className="icon-tile orange"><AlertTriangle size={22} /></span><div><small>Bloqueadas</small><strong>{dayTasks.filter(task => task.status === 'blocked').length}</strong></div></Panel>
+      <Panel><span className="icon-tile status-completed"><CheckCircle2 size={22} /></span><div><small>Completadas</small><strong>{completed}</strong></div></Panel>
+      <Panel><span className="icon-tile status-progress"><Play size={22} /></span><div><small>En curso</small><strong>{dayTasks.filter(task => task.status === 'progress').length}</strong></div></Panel>
+      <Panel><span className="icon-tile status-pending"><Clock3 size={22} /></span><div><small>Pendientes</small><strong>{dayTasks.filter(task => task.status === 'pending').length}</strong></div></Panel>
+      <Panel><span className="icon-tile status-blocked"><OctagonAlert size={22} /></span><div><small>Bloqueadas</small><strong>{dayTasks.filter(task => task.status === 'blocked').length}</strong></div></Panel>
     </div>
     <div className="record-overview-grid">
       <Panel title="Ubicación de tareas en la finca" className="record-overview-map" action={block ? <button className="text-button" onClick={() => setBlock(0)}>Todos los bloques</button> : null}>
@@ -72,20 +103,26 @@ export default function Tasks() {
         </div>
       </Panel>
     </div>
-    <div className="toolbar"><div className="tabs scroll-tabs">{[['all', 'Todas'], ['pending', 'Pendientes'], ['progress', 'En curso'], ['review', 'Por revisar'], ['blocked', 'Bloqueadas'], ['completed', 'Completadas']].map(([value, label]) => <button className={filter === value ? 'active' : ''} onClick={() => setFilter(value)} key={value}>{label}<span>{value === 'all' ? dayTasks.length : dayTasks.filter(task => task.status === value).length}</span></button>)}</div><div className="toolbar-controls">{role !== 'WORKER' && <label className="filter-select"><UserRound size={15} /><select aria-label="Filtrar por responsable" value={assignee} onChange={event => setAssignee(event.target.value)}><option value="all">Todo el equipo</option>{responsibleOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}<button className={`icon-button ${view === 'grid' ? 'selected' : ''}`} aria-label="Vista de tarjetas" onClick={() => setView('grid')}><LayoutGrid size={17} /></button><button className={`icon-button ${view === 'list' ? 'selected' : ''}`} aria-label="Vista de lista" onClick={() => setView('list')}><List size={18} /></button></div></div>
+    <div className="toolbar"><div className="work-filters" role="group" aria-label="Filtrar por estado">{statusFilters.map(({ value, label }) => {
+      const Icon = value === 'all' ? Layers : statusIcons[value];
+      return <button type="button" className={`work-filter status-${value}`} aria-pressed={filter === value} onClick={() => setFilter(value)} key={value}><Icon size={16} aria-hidden="true" />{label}<span>{countByStatus(value)}</span></button>;
+    })}</div><div className="toolbar-controls">{role !== 'WORKER' && <label className="filter-select"><UserRound size={15} /><select aria-label="Filtrar por responsable" value={assignee} onChange={event => setAssignee(event.target.value)}><option value="all">Todo el equipo</option>{responsibleOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}<button className={`icon-button ${view === 'grid' ? 'selected' : ''}`} aria-label="Vista de tarjetas" onClick={() => setView('grid')}><LayoutGrid size={17} /></button><button className={`icon-button ${view === 'list' ? 'selected' : ''}`} aria-label="Vista de lista" onClick={() => setView('list')}><List size={18} /></button></div></div>
     <div className="date-context"><CalendarDays size={16} /><strong>{new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>{date !== localDate() && <button className="text-button" onClick={() => setDate(localDate())}>Volver a hoy</button>}<span>Incluye pendientes de días anteriores</span></div>
+    {dayTasks.length > 0 && <div className="work-distribution" aria-hidden="true">{statusFilters.filter(({ value }) => value !== 'all' && countByStatus(value) > 0).map(({ value }) => <i key={value} className={`status-${value}`} style={{ flexGrow: countByStatus(value) }} />)}</div>}
     {filtered.length ? <div className={`task-grid ${view === 'list' ? 'task-list-view' : ''}`}>{filtered.map(task => {
       const Icon = activityIcons[task.activity];
+      const isOverdue = task.date < date && task.status !== 'completed';
       return <button className={`task-card status-${task.status}`} key={task.id} onClick={() => open(task)}>
-        <div className="task-card-top"><span className={`icon-tile ${task.activity === 'irrigation' ? 'blue' : task.activity === 'scouting' ? 'orange' : 'green'}`}><Icon size={22} /></span><Badge tone={task.priority === 'Alta' ? 'red' : task.priority === 'Media' ? 'gold' : 'neutral'}>Prioridad {task.priority.toLowerCase()}</Badge></div>
-        <span className="task-category">{activityLabels[task.activity]}</span><h3>{task.title}</h3><div className="task-location"><MapPin size={14} />{location(task)}</div><p className="task-description">{task.instructions}</p>
-        <div className="task-person"><span className="avatar small-avatar">{task.assignee.split(' ').map(part => part[0]).slice(0, 2).join('')}</span><span>{task.assignee}</span><span className={task.date < date ? 'overdue' : ''}><Clock3 size={13} />{task.date < date ? 'Atrasada' : task.time.slice(0, 5)}</span></div>
-        <div className="task-card-bottom"><Badge tone={task.status === 'blocked' ? 'red' : task.status === 'completed' ? 'green' : task.status === 'progress' ? 'blue' : task.status === 'review' ? 'purple' : 'neutral'}>{statusLabels[task.status]}</Badge><span>Ver tarea<ArrowRight size={15} /></span></div>
+        <div className="work-card-status"><StatusPill status={task.status} /><span className={`work-time ${isOverdue ? 'late' : ''}`}><Clock3 size={14} aria-hidden="true" />{isOverdue ? 'Atrasada' : task.time.slice(0, 5)}</span></div>
+        <StatusTrack status={task.status} />
+        <div className="work-card-main"><span className="work-activity-icon"><Icon size={21} aria-hidden="true" /></span><div><span className="work-activity">{activityLabels[task.activity]}</span><h3>{task.title}</h3><div className="work-location"><MapPin size={14} aria-hidden="true" />{location(task)}</div></div></div>
+        <p className="work-description">{task.instructions}</p>
+        <div className="work-card-footer"><span className="work-person"><span className="avatar small-avatar" aria-hidden="true">{task.assignee.split(' ').map(part => part[0]).slice(0, 2).join('')}</span><span>{task.assignee}</span></span><PriorityLevel priority={task.priority} /><ArrowRight className="work-open" size={17} aria-hidden="true" /></div>
       </button>;
     })}</div> : <Panel><Empty title="Todo despejado por aquí" description="No hay tareas con estos filtros. Prueba otra fecha, estado o responsable." action={<button className="button secondary" onClick={() => { setFilter('all'); setAssignee('all'); setBlock(0); }}>Limpiar filtros</button>} /></Panel>}
     {newTask && <TaskForm key={farmId} onClose={() => setNewTask(false)} />}
     {selected && <Modal title="Detalle de la tarea" onClose={() => { if (!busy) setSelectedId(null); }}><div className="task-detail">
-      <div className="task-detail-type"><Badge>{activityLabels[selected.activity]}</Badge><Badge tone="neutral">{statusLabels[selected.status]}</Badge></div><h2>{selected.title}</h2>
+      <div className={`work-detail-status status-${selected.status}`}><div><StatusPill status={selected.status} /><Badge>{activityLabels[selected.activity]}</Badge></div><StatusTrack status={selected.status} /></div><h2>{selected.title}</h2>
       <div className="detail-meta"><span><MapPin size={16} />{location(selected)}</span><span><UserRound size={16} />{selected.assignee}</span><span><CalendarDays size={16} />{selected.date} · {selected.time.slice(0, 5)}</span></div>
       <div className="instructions"><h4>Instrucciones de trabajo</h4><p>{selected.instructions}</p></div>
       {selected.inspectionId != null && <div className="task-detail-actions">

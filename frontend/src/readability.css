@@ -82,7 +82,7 @@
   color: var(--text-muted);
   font-size: var(--text-caption);
 }
-#main-content :is(table .badge, .task-card .badge),
+#main-content table .badge,
 .modal .badge {
   font-size: var(--text-caption);
   line-height: 1.25;
@@ -151,13 +151,13 @@ body .modal[role="dialog"] .instructions p { white-space: pre-wrap; overflow-wra
 .activity-detail-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .dashboard-screen :is(.dashboard-hero-copy p, .dashboard-subtitle, .dashboard-alert-copy p, .dashboard-alert-copy > span, .dashboard-map-legend, .dashboard-status-list > div, .dashboard-task-table small, .dashboard-mini-stat-grid span, .dashboard-bar span, .dashboard-bar strong, .dashboard-cost-list > div, .dashboard-cost-list strong, .dashboard-ai-intro p, .dashboard-ai-list > button > strong, .dashboard-guidance p),
-#main-content :is(.activity-content small, .info-line, .map-layer-row, .map-legend-list, .maps-range-select, .map-bottom-grid .legend-list, .task-card .task-person, .task-card .task-location, .date-context, .task-card-bottom, .insight-description) {
+#main-content :is(.activity-content small, .info-line, .map-layer-row, .map-legend-list, .maps-range-select, .map-bottom-grid .legend-list, .date-context, .task-card-bottom, .insight-description) {
   color: var(--text-muted);
   font-size: var(--text-caption);
   line-height: 1.4;
 }
 .dashboard-screen :is(.dashboard-alert-title strong, .dashboard-task-table strong, .dashboard-ai-intro strong),
-#main-content :is(.task-card .task-description, .task-summary small) {
+#main-content .task-summary small {
   font-size: var(--text-control);
   line-height: 1.4;
 }
