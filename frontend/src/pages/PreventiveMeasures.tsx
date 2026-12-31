@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Check, ClipboardCheck, Download, Eye, FileText, Play, Plus, ShieldCheck } from 'lucide-react';
+import { Check, ClipboardCheck, Download, Eye, FileText, Pencil, Play, Plus, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { localDate } from '../lib/domain';
@@ -16,14 +16,16 @@ export default function PreventiveMeasures() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
-  const [templateForm, setTemplateForm] = useState(false);
+  const [templateForm, setTemplateForm] = useState<PreventiveMeasureTemplate | 'new' | null>(null);
+  const [deactivating, setDeactivating] = useState<PreventiveMeasureTemplate | null>(null);
+  const [busy, setBusy] = useState(false);
   const [assignmentForm, setAssignmentForm] = useState(false);
   const [selected, setSelected] = useState<PreventiveAssignment | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ALL' | PreventiveAssignmentStatus>('ALL');
 
   useEffect(() => {
     let active = true;
-    setLoading(true); setError(''); setLoadError(''); setSelected(null); setTemplates([]); setAssignments([]);
+    setLoading(true); setError(''); setLoadError(''); setSelected(null); setTemplateForm(null); setDeactivating(null); setAssignmentForm(false); setTemplates([]); setAssignments([]);
     const load = mode === 'demo'
       ? Promise.resolve(readDemo<PreventiveData>(preventiveDemoKey, demoPreventiveData()))
       : Promise.all([api.preventiveMeasures(farmId), api.preventiveAssignments(farmId)]).then(([loadedTemplates, loadedAssignments]) => ({ templates: loadedTemplates, assignments: loadedAssignments }));
@@ -48,8 +50,33 @@ export default function PreventiveMeasures() {
         ...payload, id: Math.max(0, ...templates.map(template => template.id)) + 1, active: true,
         createdByUserId: profile.user.id, creatorName: profile.user.name, createdAt: new Date().toISOString(),
       };
-      persist([saved, ...templates]); setTemplateForm(false); notify('Medida preventiva creada.');
+      persist([saved, ...templates]); setTemplateForm(null); notify('Medida preventiva creada.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo crear la medida.'); }
+  }
+
+  async function editTemplate(event: FormEvent<HTMLFormElement>, template: PreventiveMeasureTemplate) {
+    event.preventDefault(); if (busy) return;
+    const fields = new FormData(event.currentTarget); setError(''); setBusy(true);
+    const content = { name: String(fields.get('name')).trim(), category: String(fields.get('category')) as PreventiveCategory, instructions: String(fields.get('instructions')).trim() };
+    try {
+      if (!content.name || !content.instructions) throw new Error('Escribe el nombre y las instrucciones de la medida.');
+      const version = template.version ?? 0;
+      const saved = mode === 'live' ? await api.updatePreventiveMeasure(template.id, { ...content, version }) : { ...template, ...content, version: version + 1 };
+      persist(templates.map(item => item.id === saved.id ? saved : item)); setTemplateForm(null);
+      notify('Medida actualizada. Las asignaciones anteriores conservan sus instrucciones.');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo actualizar la medida.'); }
+    finally { setBusy(false); }
+  }
+
+  async function deactivateTemplate(template: PreventiveMeasureTemplate) {
+    if (busy) return;
+    setError(''); setBusy(true);
+    try {
+      if (mode === 'live') await api.deactivatePreventiveMeasure(template.id);
+      persist(templates.map(item => item.id === template.id ? { ...item, active: false, version: (item.version ?? 0) + 1 } : item));
+      setDeactivating(null); notify('Medida desactivada.');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo desactivar la medida.'); }
+    finally { setBusy(false); }
   }
 
   async function createAssignment(event: FormEvent<HTMLFormElement>) {
@@ -125,6 +152,7 @@ export default function PreventiveMeasures() {
     .sort((first, second) => Number(first.status === 'COMPLETED') - Number(second.status === 'COMPLETED') || first.scheduledFor.localeCompare(second.scheduledFor) || second.id - first.id), [assignments, farmId, search, statusFilter]);
   const activeTemplates = templates.filter(template => template.active);
   const pendingCount = assignments.filter(assignment => assignment.status !== 'COMPLETED').length;
+  const pendingFor = (templateId: number) => assignments.filter(assignment => assignment.templateId === templateId && assignment.status !== 'COMPLETED').length;
   const completedCount = assignments.filter(assignment => assignment.status === 'COMPLETED').length;
 
   if (loadError) return <Panel title="Medidas preventivas"><p className="form-error" role="alert">{loadError}</p></Panel>;
@@ -132,17 +160,37 @@ export default function PreventiveMeasures() {
   return <>
     <div className="page-heading"><div><span className="eyebrow">PREVENCIÓN FITOSANITARIA</span><h1>Medidas preventivas</h1><p>Convierte las buenas prácticas en trabajo programado y trazable.</p></div><div className="heading-buttons"><button className="button secondary" disabled={!filtered.length} onClick={exportCsv}><Download size={16} />Exportar CSV</button><button className="button" disabled={!activeTemplates.length || !data.blocks.length} onClick={() => { setError(''); setAssignmentForm(true); }}><Plus size={16} />Asignar medida</button></div></div>
     <Notice>{mode === 'demo' ? 'Datos de demostración guardados en este navegador. ' : ''}Programa una medida para un bloque, registra el resultado y conserva la referencia de la evidencia. Las medidas no sustituyen la revisión profesional.</Notice>
-    {error && !selected && <p className="form-error" role="alert">{error}</p>}
+    {error && !selected && !templateForm && !deactivating && !assignmentForm && <p className="form-error" role="alert">{error}</p>}
     <div className="stats-grid"><Panel><span className="stat-icon orange"><ShieldCheck size={23} /></span><div><strong>{activeTemplates.length}</strong><small>Medidas activas</small></div></Panel><Panel><span className="stat-icon gold"><ClipboardCheck size={23} /></span><div><strong>{pendingCount}</strong><small>Asignaciones pendientes</small></div></Panel><Panel><span className="stat-icon green"><Check size={23} /></span><div><strong>{completedCount}</strong><small>Completadas</small></div></Panel></div>
-    <Panel className="preventive-library" title="Biblioteca de medidas" action={role !== 'WORKER' && <button className="button small" onClick={() => { setError(''); setTemplateForm(true); }}><Plus size={15} />Nueva medida</button>}>
-      {loading ? <p role="status">Cargando medidas…</p> : <div className="stack-list">{activeTemplates.length ? activeTemplates.map(template => <div className="list-card" key={template.id}><span className="icon-tile orange"><ShieldCheck size={20} /></span><span><strong>{template.name}</strong><small>{template.code} · {preventiveCategoryLabels[template.category]}</small></span><Badge tone="green">Activa</Badge><p>{template.instructions}</p></div>) : <Empty title="Aún no hay medidas" description="Crea una medida reutilizable para empezar a prevenir riesgos en tus bloques." />}</div>}
+    <Panel className="preventive-library" title="Biblioteca de medidas" action={role !== 'WORKER' && <button className="button small" onClick={() => { setError(''); setTemplateForm('new'); }}><Plus size={15} />Nueva medida</button>}>
+      {loading ? <p role="status">Cargando medidas…</p> : <div className="stack-list">{activeTemplates.length ? activeTemplates.map(template => <div className="list-card" key={template.id}><span className="icon-tile orange"><ShieldCheck size={20} /></span><span><strong>{template.name}</strong><small>{template.code} · {preventiveCategoryLabels[template.category]}</small></span><Badge tone="green">Activa</Badge><p>{template.instructions}</p>{role !== 'WORKER' && <div className="list-card-actions" style={{ gridColumn: '2 / -1' }}><button className="button secondary small" aria-label={`Editar ${template.name}`} onClick={() => { setError(''); setTemplateForm(template); }}><Pencil size={14} />Editar</button><button className="button secondary small" aria-label={`Desactivar ${template.name}`} onClick={() => { setError(''); setDeactivating(template); }}>Desactivar</button></div>}</div>) : <Empty title="Aún no hay medidas" description="Crea una medida reutilizable para empezar a prevenir riesgos en tus bloques." />}</div>}
     </Panel>
     <div className="record-filters"><label>Estado<select value={statusFilter} onChange={event => setStatusFilter(event.target.value as typeof statusFilter)}><option value="ALL">Todos</option>{Object.entries(preventiveStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
     <Panel title="Trabajo preventivo asignado"><div className="table-wrap"><table><thead><tr><th>Medida</th><th>Bloque</th><th>Fecha programada</th><th>Responsable</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>{filtered.map(assignment => <tr key={assignment.id}><td><span className="table-title"><ShieldCheck size={17} />{assignment.templateName}</span><small className="table-subtitle">{preventiveCategoryLabels[assignment.category]}</small></td><td>{assignment.blockCode}</td><td>{assignment.scheduledFor}</td><td>{assignment.assignedToName ?? 'Sin asignar'}</td><td><Badge tone={assignment.status === 'COMPLETED' ? 'green' : assignment.status === 'IN_PROGRESS' ? 'blue' : 'gold'}>{preventiveStatusLabels[assignment.status]}</Badge></td><td><button className="icon-button" aria-label={`Ver medida ${assignment.id}`} onClick={() => void openAssignment(assignment)}><Eye size={18} /></button></td></tr>)}</tbody></table>{!loading && !filtered.length && <Empty title="Sin asignaciones" description="Asigna una medida a un bloque o cambia el filtro." />}</div></Panel>
-    {templateForm && <Modal title="Nueva medida preventiva" onClose={() => setTemplateForm(false)}><form className="form-stack" onSubmit={createTemplate}><Notice>La medida quedará disponible para toda la finca y podrá asignarse a cualquier bloque.</Notice><label>Código interno<input name="code" required maxLength={100} placeholder="Ej. monitoreo-semanal" /></label><label>Nombre visible<input name="name" required maxLength={180} placeholder="Ej. Monitoreo semanal de hojas" /></label><label>Categoría<select name="category" defaultValue="MONITORING">{Object.entries(preventiveCategoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Instrucciones<textarea name="instructions" required maxLength={4000} placeholder="Describe qué debe revisar o ejecutar el equipo." /></label>{error && <p role="alert" className="form-error">{error}</p>}<div className="form-actions"><button type="button" className="button secondary" onClick={() => setTemplateForm(false)}>Cancelar</button><button className="button"><Check size={16} />Guardar medida</button></div></form></Modal>}
+    {templateForm && <TemplateForm template={templateForm === 'new' ? undefined : templateForm} busy={busy} error={error} onClose={() => { if (!busy) setTemplateForm(null); }}
+      onSubmit={event => templateForm === 'new' ? createTemplate(event) : editTemplate(event, templateForm)} />}
+    {deactivating && <Modal title="Desactivar medida preventiva" onClose={() => { if (!busy) setDeactivating(null); }}><div className="form-stack">
+      <p><strong>{deactivating.name}</strong> dejará de estar disponible para nuevas asignaciones. El trabajo ya asignado se conserva y puede completarse.</p>
+      <p>Asignaciones pendientes: {pendingFor(deactivating.id)}</p>
+      <Notice>La medida no se puede reactivar desde la aplicación y su código no se puede volver a usar.</Notice>
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setDeactivating(null)}>Cancelar</button><button type="button" className="button" disabled={busy} onClick={() => void deactivateTemplate(deactivating)}>Desactivar medida</button></div>
+    </div></Modal>}
     {assignmentForm && <Modal title="Asignar medida preventiva" onClose={() => setAssignmentForm(false)}><form className="form-stack" onSubmit={createAssignment}><Notice>La asignación quedará a tu nombre como responsable inicial. El equipo podrá consultar su avance.</Notice><label>Medida<select name="templateId" required>{activeTemplates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label><label>Bloque<select name="blockId" required defaultValue=""> <option value="" disabled>Selecciona un bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label><label>Fecha programada<input name="scheduledFor" type="date" required defaultValue={localDate()} /></label>{error && <p role="alert" className="form-error">{error}</p>}<div className="form-actions"><button type="button" className="button secondary" onClick={() => setAssignmentForm(false)}>Cancelar</button><button className="button"><Check size={16} />Asignar medida</button></div></form></Modal>}
     {selected && <AssignmentDetail assignment={selected} onClose={() => { setError(''); setSelected(null); }} onUpdate={updateAssignment} onEvidence={addEvidence} error={error} setError={setError} />}
   </>;
+}
+
+function TemplateForm({ template, busy, error, onClose, onSubmit }: { template?: PreventiveMeasureTemplate; busy: boolean; error: string; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void> }) {
+  return <Modal title={template ? 'Editar medida preventiva' : 'Nueva medida preventiva'} onClose={onClose}><form className="form-stack" onSubmit={event => void onSubmit(event)}>
+    <Notice>{template ? 'Los cambios se aplican a las próximas asignaciones. El trabajo ya asignado conserva sus instrucciones.' : 'La medida quedará disponible para toda la finca y podrá asignarse a cualquier bloque.'}</Notice>
+    <label>Código interno<input name="code" required maxLength={100} defaultValue={template?.code} disabled={!!template} placeholder="Ej. monitoreo-semanal" /></label>
+    <label>Nombre visible<input name="name" required maxLength={180} defaultValue={template?.name} placeholder="Ej. Monitoreo semanal de hojas" /></label>
+    <label>Categoría<select name="category" defaultValue={template?.category ?? 'MONITORING'}>{Object.entries(preventiveCategoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+    <label>Instrucciones<textarea name="instructions" required maxLength={4000} defaultValue={template?.instructions} placeholder="Describe qué debe revisar o ejecutar el equipo." /></label>
+    {error && <p role="alert" className="form-error">{error}</p>}
+    <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Cancelar</button><button className="button" disabled={busy}><Check size={16} />{template ? 'Guardar cambios' : 'Guardar medida'}</button></div>
+  </form></Modal>;
 }
 
 function AssignmentDetail({ assignment, onClose, onUpdate, onEvidence, error, setError }: { assignment: PreventiveAssignment; onClose: () => void; onUpdate: (id: number, status: PreventiveAssignmentStatus, notes: string) => Promise<void>; onEvidence: (id: number, event: FormEvent<HTMLFormElement>) => Promise<void>; error: string; setError: (message: string) => void }) {

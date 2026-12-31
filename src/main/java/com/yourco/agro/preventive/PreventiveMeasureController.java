@@ -1,5 +1,6 @@
 package com.yourco.agro.preventive;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -21,6 +22,13 @@ public class PreventiveMeasureController {
   @PostMapping("/preventive-measures")
   @ResponseStatus(HttpStatus.CREATED)
   public Template createTemplate(@Valid @RequestBody CreateTemplate request) { return service.createTemplate(request); }
+
+  @PutMapping("/preventive-measures/{id}")
+  @Operation(summary = "Editar una medida preventiva activa", description = "Las asignaciones ya creadas conservan el "
+    + "nombre, la categoría y las instrucciones con que se asignaron. Una versión vencida o una medida inactiva devuelve 409.")
+  public Template updateTemplate(@PathVariable long id, @Valid @RequestBody UpdateTemplate request) {
+    return service.updateTemplate(id, request);
+  }
 
   @DeleteMapping("/preventive-measures/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)

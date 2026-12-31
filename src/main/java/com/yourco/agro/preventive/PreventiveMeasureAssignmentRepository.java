@@ -12,7 +12,8 @@ import java.util.List;
 interface PreventiveMeasureAssignmentRepository extends JpaRepository<PreventiveMeasureAssignment, Long> {
   String ASSIGNMENT_VIEW = """
     select new com.yourco.agro.preventive.PreventiveMeasureAssignmentRepository$AssignmentView(
-      a.id, f.farm.id, a.templateId, t.code, t.name, t.category, t.instructions, a.blockId, b.code,
+      a.id, f.farm.id, a.templateId, t.code, coalesce(a.templateName, t.name),
+      coalesce(a.templateCategory, t.category), coalesce(a.templateInstructions, t.instructions), a.blockId, b.code,
       a.scheduledFor, a.assignedToUserId, assigned.name, a.status, a.completionNotes,
       a.completedAt, a.completedByUserId, completed.name,
       a.createdByUserId, creator.name, a.createdAt, a.updatedAt, a.version)
@@ -45,6 +46,15 @@ interface PreventiveMeasureAssignmentRepository extends JpaRepository<Preventive
   int updateStatus(@Param("assignmentId") Long assignmentId, @Param("version") Long version,
                    @Param("status") String status, @Param("notes") String notes,
                    @Param("completedAt") Instant completedAt, @Param("completedBy") Long completedBy);
+
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    update PreventiveMeasureAssignment a
+    set a.templateName = :name, a.templateCategory = :category, a.templateInstructions = :instructions
+    where a.templateId = :templateId and a.templateInstructions is null
+    """)
+  int keepTemplateText(@Param("templateId") Long templateId, @Param("name") String name,
+                       @Param("category") String category, @Param("instructions") String instructions);
 
   record AssignmentView(Long id, Long farmId, Long templateId, String templateCode, String templateName,
                         String category, String instructions, Long blockId, String blockCode,

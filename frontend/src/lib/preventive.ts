@@ -6,7 +6,7 @@ export type PreventiveEvidenceKind = 'IMAGE' | 'DOCUMENT' | 'VIDEO';
 
 export interface PreventiveMeasureTemplate {
   id: number; farmId: number; code: string; name: string; category: PreventiveCategory;
-  instructions: string; active: boolean; createdByUserId: number; creatorName: string; createdAt: string;
+  instructions: string; active: boolean; createdByUserId: number; creatorName: string; createdAt: string; version?: number;
 }
 
 export interface PreventiveAssignment {

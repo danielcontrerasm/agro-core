@@ -22,6 +22,16 @@ public class PreventiveMeasureAssignment {
   @Column(name = "template_id", nullable = false)
   private Long templateId;
 
+  // Template text in force when the work was assigned. Null in older rows whose template has not changed.
+  @Column(name = "template_name", length = 180)
+  private String templateName;
+
+  @Column(name = "template_category", length = 30)
+  private String templateCategory;
+
+  @Column(name = "template_instructions", length = 4000)
+  private String templateInstructions;
+
   @Column(name = "block_id", nullable = false)
   private Long blockId;
 
@@ -60,6 +70,15 @@ public class PreventiveMeasureAssignment {
 
   public Long getTemplateId() { return templateId; }
   public void setTemplateId(Long templateId) { this.templateId = templateId; }
+
+  public String getTemplateName() { return templateName; }
+  public void setTemplateName(String templateName) { this.templateName = templateName; }
+
+  public String getTemplateCategory() { return templateCategory; }
+  public void setTemplateCategory(String templateCategory) { this.templateCategory = templateCategory; }
+
+  public String getTemplateInstructions() { return templateInstructions; }
+  public void setTemplateInstructions(String templateInstructions) { this.templateInstructions = templateInstructions; }
 
   public Long getBlockId() { return blockId; }
   public void setBlockId(Long blockId) { this.blockId = blockId; }

@@ -12,7 +12,7 @@ interface PreventiveMeasureTemplateRepository extends JpaRepository<PreventiveMe
   @Query("""
     select new com.yourco.agro.preventive.PreventiveMeasureTemplateRepository$TemplateView(
       t.id, t.farmId, t.code, t.name, t.category, t.instructions, t.active,
-      t.createdByUserId, u.name, t.createdAt)
+      t.createdByUserId, u.name, t.createdAt, t.version)
     from PreventiveMeasureTemplate t
     join AppUser u on u.id = t.createdByUserId
     where t.farmId = :farmId
@@ -24,9 +24,23 @@ interface PreventiveMeasureTemplateRepository extends JpaRepository<PreventiveMe
   long countFarmCode(@Param("farmId") Long farmId, @Param("code") String code);
 
   @Modifying(flushAutomatically = true)
-  @Query("update PreventiveMeasureTemplate t set t.active = false, t.updatedAt = instant where t.id = :templateId")
+  @Query("""
+    update PreventiveMeasureTemplate t set t.active = false, t.version = t.version + 1, t.updatedAt = instant
+    where t.id = :templateId and t.active = true
+    """)
   int deactivate(@Param("templateId") Long templateId);
 
+  @Modifying(flushAutomatically = true)
+  @Query("""
+    update PreventiveMeasureTemplate t
+    set t.name = :name, t.category = :category, t.instructions = :instructions, t.version = t.version + 1,
+      t.updatedAt = instant
+    where t.id = :templateId and t.version = :version and t.active = true
+    """)
+  int updateContent(@Param("templateId") Long templateId, @Param("version") Long version, @Param("name") String name,
+                    @Param("category") String category, @Param("instructions") String instructions);
+
   record TemplateView(Long id, Long farmId, String code, String name, String category, String instructions,
-                      Boolean active, Long createdByUserId, String creatorName, Instant createdAt) {}
+                      Boolean active, Long createdByUserId, String creatorName, Instant createdAt,
+                      Long version) {}
 }

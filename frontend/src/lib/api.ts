@@ -95,6 +95,8 @@ export const api = {
   addInspectionEvidence: (id: number, payload: NewEvidence) => request<InspectionEvidence>(`/inspections/${id}/evidence`, 'POST', payload),
   preventiveMeasures: (farmId: number) => request<PreventiveMeasureTemplate[]>(`/preventive-measures?farmId=${farmId}`),
   createPreventiveMeasure: (payload: unknown) => request<PreventiveMeasureTemplate>('/preventive-measures', 'POST', payload),
+  updatePreventiveMeasure: (id: number, payload: unknown) => request<PreventiveMeasureTemplate>(`/preventive-measures/${id}`, 'PUT', payload),
+  deactivatePreventiveMeasure: (id: number) => request<void>(`/preventive-measures/${id}`, 'DELETE'),
   preventiveAssignments: (farmId: number, status?: PreventiveAssignmentStatus) => request<PreventiveAssignment[]>(`/preventive-assignments?farmId=${farmId}${status ? `&status=${status}` : ''}`),
   createPreventiveAssignment: (payload: unknown) => request<PreventiveAssignment>('/preventive-assignments', 'POST', payload),
   updatePreventiveAssignment: (id: number, payload: unknown) => request<PreventiveAssignment>(`/preventive-assignments/${id}`, 'PATCH', payload),

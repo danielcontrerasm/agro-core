@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { mockEventHistory } from './support/event-history';
 
 test('creates, completes and documents a preventive assignment in demo mode', async ({ page }) => {
   await page.goto('/#disease');
@@ -33,4 +35,91 @@ test('creates, completes and documents a preventive assignment in demo mode', as
   await dialog.getByLabel('Tipo de contenido').fill('image/jpeg');
   await dialog.getByRole('button', { name: 'Adjuntar evidencia', exact: true }).click();
   await expect(dialog).toContainText('prevencion/bloque-a.jpg');
+});
+
+test('edits and deactivates a template without changing the work already assigned', async ({ page }) => {
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Prevención', exact: true }).click();
+  const library = page.locator('.preventive-library');
+  const dialog = page.getByRole('dialog');
+
+  await library.getByRole('button', { name: 'Editar Monitoreo semanal de hojas' }).click();
+  await expect(dialog.getByLabel('Código interno')).toBeDisabled();
+  await dialog.getByLabel('Nombre visible').fill('Monitoreo quincenal');
+  await dialog.getByLabel('Instrucciones').fill('Revisar veinte plantas por surco.');
+  await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(library).toContainText('Revisar veinte plantas por surco.');
+  await page.getByRole('button', { name: 'Ver medida 1', exact: true }).click();
+  await expect(dialog).toContainText('Revisa diez plantas por surco');
+  await dialog.getByRole('button', { name: 'Cerrar' }).click();
+
+  await library.getByRole('button', { name: 'Desactivar Monitoreo quincenal' }).click();
+  await expect(dialog).toContainText('Asignaciones pendientes: 1');
+  await dialog.getByRole('button', { name: 'Desactivar medida' }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(library).not.toContainText('Monitoreo quincenal');
+  await page.reload();
+  await page.getByRole('button', { name: 'Prevención', exact: true }).click();
+  await expect(library).toContainText('Retiro de material afectado');
+  await expect(library).not.toContainText('Monitoreo quincenal');
+  await expect(page.getByRole('button', { name: 'Ver medida 1', exact: true })).toBeVisible();
+});
+
+async function openLivePrevention(page: Page, role: 'ADMIN' | 'WORKER', handle: (route: Route, path: string, method: string) => Promise<unknown>) {
+  const farm = { id: 91, name: 'Finca de prueba' };
+  const template = { id: 5, farmId: 91, code: 'monitoreo', name: 'Monitoreo', category: 'MONITORING', instructions: 'Revisar diez plantas.', active: true, createdByUserId: 42, creatorName: 'Owner', createdAt: '2026-10-01T12:00:00Z', version: 3 };
+  const assignment = { id: 8, farmId: 91, templateId: 5, templateCode: 'monitoreo', templateName: 'Monitoreo', category: 'MONITORING', instructions: 'Revisar diez plantas.', blockId: 12, blockCode: 'A', scheduledFor: '2026-10-25', assignedToUserId: 42, assignedToName: 'Owner', status: 'PLANNED', createdByUserId: 42, creatorName: 'Owner', createdAt: '2026-10-01T12:00:00Z', updatedAt: '2026-10-01T12:00:00Z', version: 0, evidence: [] };
+  await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request(); const path = new URL(request.url()).pathname.replace('/api/v1', ''); const method = request.method();
+    let response = await handle(route, path, method);
+    if (response === 'handled') return;
+    if (response === undefined) {
+      response = [];
+      if (path === '/auth/csrf') response = { token: 'preventive-csrf', headerName: 'X-CSRF-TOKEN' };
+      else if (path === '/auth/me') response = { user: { id: 42, name: 'Owner', email: 'owner@example.com' }, memberships: [{ farmId: 91, farmName: farm.name, role }] };
+      else if (path === '/farms') response = [farm];
+      else if (path === '/fields') response = [{ id: 11, name: 'División 1', farm }];
+      else if (path === '/blocks') response = [{ id: 12, code: 'A', field: { id: 11, name: 'División 1', farm } }];
+      else if (path === '/preventive-measures') response = [template];
+      else if (path === '/preventive-assignments' && method === 'GET') response = [assignment];
+      else if (path === '/map/rows/disease') response = { type: 'FeatureCollection', features: [] };
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) });
+  });
+  await mockEventHistory(page);
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Prevención', exact: true }).click();
+  await expect(page.locator('.preventive-library')).toContainText('Monitoreo');
+  return { template, assignment };
+}
+
+test('live template edit sends its version, reports a conflict and deactivates', async ({ page }) => {
+  const writes: unknown[] = [];
+  await openLivePrevention(page, 'ADMIN', async (route, path, method) => {
+    if (path !== '/preventive-measures/5') return undefined;
+    writes.push(method === 'PUT' ? route.request().postDataJSON() : method);
+    if (method === 'PUT') await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'La medida preventiva cambió; actualiza antes de guardarla' }) });
+    else await route.fulfill({ status: 204 });
+    return 'handled';
+  });
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Editar Monitoreo' }).click();
+  await dialog.getByLabel('Instrucciones').fill('Revisar veinte plantas.');
+  await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('La medida preventiva cambió');
+  await expect(dialog.getByLabel('Instrucciones')).toHaveValue('Revisar veinte plantas.');
+  await dialog.getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Desactivar Monitoreo' }).click();
+  await dialog.getByRole('button', { name: 'Desactivar medida' }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(writes).toEqual([{ name: 'Monitoreo', category: 'MONITORING', instructions: 'Revisar veinte plantas.', version: 3 }, 'DELETE']);
+});
+
+test('live worker cannot edit or deactivate templates', async ({ page }) => {
+  await openLivePrevention(page, 'WORKER', async () => undefined);
+  await expect(page.getByRole('button', { name: 'Nueva medida' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Editar / })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Desactivar / })).toHaveCount(0);
 });

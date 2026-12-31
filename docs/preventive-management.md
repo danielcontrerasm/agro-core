@@ -6,7 +6,7 @@ La pestaña **Prevención** de Plagas y enfermedades convierte las medidas de mo
 
 | ID | Requerimiento | Estado y funcionalidad disponible |
 | --- | --- | --- |
-| PRE-01 | Mantener una biblioteca de medidas reutilizables por finca. | Implementado para el alta. Un rol agronómico puede crear plantillas con código único, nombre, categoría e instrucciones. La API admite desactivación. Falta gestionar cambios y desactivación desde la pantalla. |
+| PRE-01 | Mantener una biblioteca de medidas reutilizables por finca. | Implementado. Un rol agronómico crea plantillas con código único, nombre, categoría e instrucciones, las edita con control de versión y las desactiva desde la pantalla. El código no cambia. Las asignaciones ya creadas conservan el nombre, la categoría y las instrucciones con que se asignaron. Una plantilla desactivada no admite asignaciones nuevas ni se puede reactivar. |
 | PRE-02 | Programar una medida para un bloque y un responsable. | Parcial. La pantalla registra plantilla, bloque y fecha, y asigna la medida a quien la crea. La API valida que la plantilla y el responsable pertenezcan a la finca. Falta elegir o cambiar el responsable desde la pantalla. |
 | PRE-03 | Registrar el progreso y el resultado de cada asignación. | Implementado. Los estados son Programada, En curso y Completada. Completar exige notas y conserva autor y fecha de cierre. La API aplica control de versión y evita reabrir una asignación completada. |
 | PRE-04 | Conservar evidencia de ejecución. | Parcial. Se guardan tipo, referencia externa, tipo de contenido, autor y fecha. Falta subir el archivo y consultarlo desde el detalle. |
@@ -30,10 +30,9 @@ La pestaña **Prevención** de Plagas y enfermedades convierte las medidas de mo
 
 | ID | Requerimiento pendiente | Criterio de aceptación propuesto |
 | --- | --- | --- |
-| PRE-06 | Administrar la vigencia de las plantillas desde la interfaz. | Cambiar instrucciones y desactivar plantillas con el rol autorizado. Las asignaciones anteriores deben conservar las instrucciones aplicables a su ejecución. |
 | PRE-07 | Asignar y reasignar responsables. | Elegir entre integrantes activos de la finca y registrar quién cambió la asignación, cuándo y a quién. |
 | PRE-08 | Planificar medidas recurrentes y dar seguimiento a vencimientos. | Configurar frecuencia, generar asignaciones individuales por fecha y bloque, y mostrar vencimientos y responsables en la planificación operativa. |
 | PRE-09 | Incorporar evidencia directamente desde campo. | Permitir subir, abrir y descargar archivos con acceso por finca y conservar autor y fecha. |
 | PRE-10 | Relacionar la medida con su resultado fitosanitario. | Enlazar una asignación con inspecciones, hallazgos y tareas, y consultar la secuencia de observación, acción y verificación. |
 
-Queda por verificar la desactivación de plantillas, la vista **En curso**, el filtro y la exportación CSV en navegador, y el recorrido completo con API local.
+Queda por verificar la vista **En curso**, el filtro y la exportación CSV en navegador, y el recorrido completo con API local.

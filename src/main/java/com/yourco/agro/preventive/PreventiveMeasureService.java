@@ -56,7 +56,20 @@ public class PreventiveMeasureService {
     template.setCreatedAt(null);
     template.setUpdatedAt(null);
     long id = templates.saveAndFlush(template).getId();
-    return templates(request.farmId()).stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow();
+    return getTemplate(request.farmId(), id);
+  }
+
+  @Transactional
+  public Template updateTemplate(long id, UpdateTemplate request) {
+    var template = requireTemplate(id);
+    access.requireAgronomic(template.getFarmId());
+    if (!Boolean.TRUE.equals(template.getActive())) throw conflict("La medida preventiva está inactiva");
+    // The work already assigned keeps the text it was assigned with.
+    assignments.keepTemplateText(id, template.getName(), template.getCategory(), template.getInstructions());
+    int changed = templates.updateContent(id, request.version(), request.name().trim(), request.category().name(),
+      request.instructions().trim());
+    if (changed == 0) throw conflict("La medida preventiva cambió; actualiza antes de guardarla");
+    return getTemplate(template.getFarmId(), id);
   }
 
   @Transactional
@@ -85,6 +98,9 @@ public class PreventiveMeasureService {
     validateAssignee(farmId, request.assignedToUserId());
     var assignment = new PreventiveMeasureAssignment();
     assignment.setTemplateId(request.templateId());
+    assignment.setTemplateName(template.getName());
+    assignment.setTemplateCategory(template.getCategory());
+    assignment.setTemplateInstructions(template.getInstructions());
     assignment.setBlockId(request.blockId());
     assignment.setScheduledFor(request.scheduledFor());
     assignment.setAssignedToUserId(request.assignedToUserId());
@@ -142,6 +158,10 @@ public class PreventiveMeasureService {
       }).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Asignación preventiva no encontrada"));
   }
 
+  private Template getTemplate(long farmId, long id) {
+    return templates(farmId).stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow();
+  }
+
   private PreventiveMeasureTemplate requireTemplate(long id) {
     return templates.findById(id)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Medida preventiva no encontrada"));
@@ -155,7 +175,7 @@ public class PreventiveMeasureService {
   private Template mapTemplate(PreventiveMeasureTemplateRepository.TemplateView row) {
     return new Template(row.id(), row.farmId(), row.code(), row.name(), Category.valueOf(row.category()),
       row.instructions(), Boolean.TRUE.equals(row.active()), row.createdByUserId(), row.creatorName(),
-      row.createdAt());
+      row.createdAt(), row.version());
   }
 
   private List<Assignment> mapAssignments(List<PreventiveMeasureAssignmentRepository.AssignmentView> rows) {
