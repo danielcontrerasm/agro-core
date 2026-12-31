@@ -78,3 +78,29 @@ test('a failed history says so and can be retried', async ({ page }) => {
   await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Ver actividad/ })).toHaveCount(50);
 });
+
+test('registering an activity keeps the history open with its filters and shows the new record', async ({ page }) => {
+  await openFarm(page);
+  const saved = { ...events[0], id: 121, eventType: 'IRRIGATION_EVENT', notes: 'Riego recién registrado' };
+  const history = [...events];
+  await page.route('**/api/v1/auth/csrf', route => route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', parameterName: '_csrf', token: 'test-token' } }));
+  await mockEventHistory(page, history);
+  await page.route('**/api/v1/events', route => {
+    history.unshift(saved);
+    return route.fulfill({ status: 201, json: saved });
+  });
+  await page.goto('/#reports');
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
+  const activity = page.getByRole('combobox', { name: 'Actividad', exact: true });
+  await activity.selectOption('IRRIGATION_EVENT');
+
+  await page.getByRole('button', { name: 'Registrar actividad', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Tipo de actividad', exact: true }).selectOption('IRRIGATION_EVENT');
+  await dialog.getByRole('combobox', { name: 'Bloque', exact: true }).selectOption({ label: 'A' });
+  await dialog.getByRole('button', { name: 'Registrar actividad', exact: true }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(saved.notes, { exact: true })).toBeVisible();
+  await expect(activity).toHaveValue('IRRIGATION_EVENT');
+});

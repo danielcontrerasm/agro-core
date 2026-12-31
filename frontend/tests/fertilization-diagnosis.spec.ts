@@ -79,7 +79,7 @@ test('connected nutrient diagnosis selects the variety profile and persists tech
   await expect(dialog.getByRole('row').filter({ hasText: 'Rango de referencia' }).filter({ hasText: 'Potasio (K)' })).toContainText('Bajo');
   await expect(dialog.getByRole('row').filter({ hasText: 'Rango de referencia' }).filter({ hasText: 'pH en rango' })).toHaveCount(1);
   await expect(dialog.getByRole('row').filter({ hasText: 'Sin interpretar' }).filter({ hasText: 'Fósforo (P)' }))
-    .toContainText('No hay un rango compatible para este nutriente y unidad');
+    .toContainText('No hay un rango compatible para este nutriente, unidad y método de laboratorio');
   await info.attach('01 - Interpretación del perfil de la variedad', { body: await dialog.screenshot(), contentType: 'image/png' });
 
   await dialog.getByRole('button', { name: 'Registrar revisión', exact: true }).click();

@@ -184,10 +184,13 @@ export default function App() {
     });
   }, [loadLive]);
 
+  // Other pages load their own data when they open, so they still need the full reload.
+  const reloadAfterChange = () => loadLive(undefined, page === 'reports');
+
   async function create(resource: string, payload: Record<string, unknown>) {
     if (mode === 'live') {
       const saved = await api.create<{ id: number }>(resource, payload);
-      try { await loadLive(); }
+      try { await reloadAfterChange(); }
       catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Cierra este formulario y pulsa Actualizar; no repitas la creación.'); }
       return saved.id;
     }
@@ -223,7 +226,7 @@ export default function App() {
     }
     if (mode === 'live') {
       await api.remove(resource, id);
-      try { await loadLive(); }
+      try { await reloadAfterChange(); }
       catch { throw new Error('El registro se eliminó, pero no se pudo actualizar la vista. Pulsa Actualizar para consultar el estado actual.'); }
       return;
     }
