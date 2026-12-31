@@ -2,7 +2,9 @@
 
 Revisión del código y de las guías del 30 de diciembre de 2026, sobre la rama
 `feat/water-ai-simulator`. Las tareas salen de leer el código. Las marcadas ya
-están corregidas y probadas. No se midieron tiempos de respuesta.
+están corregidas y probadas. No se midieron tiempos de respuesta. Las que terminan en
+**Propuesta** salieron de la [revisión por módulo](flujos-qa.md) o de las guías y
+esperan aprobación. La [lista por flujo](tareas-por-flujo.md) las ordena.
 
 | Prioridad | Criterio |
 | --- | --- |
@@ -21,7 +23,7 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [x] **TRA-01 · P1 · Unificar la fecha de negocio.** `FarmBusinessDate` ya resuelve la fecha en Colombia, pero varios módulos usan UTC o la zona del servidor. Con UTC, desde las 19:00 en Colombia el sistema ya está en el día siguiente. Corregir `InspectionMonitoringService`, `InspectionService.healthStatus`, `InspectionLaboratoryService`, `AnalyticsService`, `IrrigationService`, `IrrigationRecurrenceJob` y `PlantingCalendarService`. Probar un registro de las 20:00. **Hecho.** La fecha de los controles de calibración sigue en UTC, como define la guía de riego.
 - [ ] **TRA-02 · P2 · Medir antes de optimizar.** Crear una finca de QA con varios años de historial y registrar número de consultas, tiempo y tamaño de respuesta de `/irrigation`, `/planting`, `/fertilization`, `/inspections`, `/monitoring-records` y el mapa. Fijar un límite de consultas en las pruebas PostGIS. **Parcial.** Una prueba PostGIS comprueba que el número de consultas no crece con el historial. Faltan tiempos y tamaños de respuesta.
 - [ ] **TRA-03 · P2 · Paginar los historiales.** Los listados de esos módulos devuelven todo el historial. Añadir período, límite y orden estable sin romper a los clientes actuales.
-- [ ] **TRA-04 · P2 · Ejecutar las pruebas en cada PR.** El repositorio no tiene flujos de GitHub Actions. Incluir Gradle con PostGIS, unitarias y compilación del frontend. **Parcial.** El flujo `tests.yml` está escrito, pero falta publicarlo con una cuenta que tenga el permiso `workflow`.
+- [x] **TRA-04 · P2 · Ejecutar las pruebas en cada PR.** El repositorio no tiene flujos de GitHub Actions. Incluir Gradle con PostGIS, unitarias y compilación del frontend. **Hecho.** `tests.yml` corre en cada PR y en `main`.
 - [x] **TRA-05 · P2 · Cargar las páginas bajo demanda.** `App.tsx` importa todas las páginas al inicio. Usar `React.lazy` por módulo y comparar el tamaño del paquete. **Hecho.** El paquete inicial pasó de 333 a 165 kB comprimidos.
 - [x] **TRA-06 · P2 · Actualizar las guías.** `docs/README.md` aún da por pendiente vincular fertilización con existencias y costos, que ya funciona. La tabla de la auditoría conserva `AGR-SAN-03` y `AGR-SAN-05` como pendientes aunque ya se implementaron. **Hecho.** Se corrigió `docs/README.md`. La tabla de la auditoría conserva a propósito el diagnóstico inicial, así que no se cambió.
 
@@ -31,6 +33,8 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [x] **FIN-02 · P2 · Filtrar por finca en la consulta.** Sin `farmId`, `FieldController`, `BlockController` y `RowController` leen los registros de todas las fincas y filtran después en memoria. No exponen datos ajenos, pero el costo crece con toda la base. **Hecho.**
 - [ ] **FIN-03 · P2 · Mover la lógica a servicios y responder con DTO.** Los controladores consultan repositorios y devuelven entidades JPA.
 - [ ] **FIN-04 · P3 · Editar geometrías** de campo, bloque y surco, con validación y registro de cambios.
+- [ ] **FIN-05 · P3 · Editar y archivar cultivos y variedades.** El catálogo permite consultar y crear. Falta editar, desactivar y conservar los cambios (`CM-01`, `CM-02`). **Propuesta.**
+- [ ] **FIN-06 · P3 · Dar seguimiento a las recomendaciones.** El centro agronómico no convierte un hallazgo en una recomendación revisada y un trabajo asignable. **Propuesta.**
 
 ## Siembra
 
@@ -41,6 +45,8 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [ ] **SIE-05 · P3 · Registrar subáreas geográficas** por jornada y detectar solapamientos (`AGR-SIE-03`, `AGR-SIE-04`).
 - [ ] **SIE-06 · P3 · Generar tareas desde el calendario** para preparación, siembra y resiembra (`AGR-SIE-08`).
 - [ ] **SIE-07 · P3 · Modelar la sucesión** madre, hijo y nieto (`AGR-SIE-07`).
+- [ ] **SIE-08 · P3 · Avisar por mortalidad alta.** Definir umbrales por finca y crear la alerta desde el control de establecimiento (`CM-08`). **Propuesta.**
+- [ ] **SIE-09 · P3 · Reunir el historial del ciclo.** Mostrar en una sola línea de tiempo cambios, aprobaciones y decisiones (`CM-13`). **Propuesta.**
 
 ## Riego y agua
 
@@ -54,6 +60,8 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [ ] **RIE-08 · P3 · Registrar permisos de agua, captaciones y pérdidas** por fuente (`AGR-AGU-01`, `AGR-AGU-07`).
 - [ ] **RIE-09 · P3 · Inspeccionar drenajes por tramo** y crear la orden de mantenimiento desde la incidencia (`AGR-AGU-04`).
 - [ ] **RIE-10 · P3 · Validar Water AI a campo abierto.** Hoy se basa en un solo ensayo bajo cubierta y no sirve para decidir riegos.
+- [ ] **RIE-11 · P2 · Permitir programar mantenimientos futuros.** `IrrigationDtos.Maintenance` y `MaintenanceUpdate` exigen `@PastOrPresent` en `scheduledOn`, así que un mantenimiento `PLANNED` para la próxima semana responde `400`. Limitar solo `completedOn`. **Aprobada.** Corregida en la rama `fix/irrigation-input-failures`, sin fusionar.
+- [ ] **RIE-12 · P2 · Responder `409` o `400` en lugar de `500`.** Crear un segundo balance del mismo sector y fecha, o un activo con un código repetido, viola la restricción única sin traducirla. Las ediciones sí responden `409`. Un valor mayor que la columna, como 10.000.000.000 mm de lluvia, también falla en la base. Traducir los duplicados y limitar el valor máximo según `V13`, sin rechazar decimales de más. **Aprobada.** Corregida en la rama `fix/irrigation-input-failures`, sin fusionar.
 
 ## Fertilización
 
@@ -65,6 +73,8 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [ ] **FER-06 · P3 · Agrupar los planes en un programa** por ciclo (`AGR-NUT-03`).
 - [ ] **FER-07 · P3 · Registrar condiciones de campo y prerrequisitos** antes de aplicar (`AGR-NUT-04`).
 - [ ] **FER-08 · P3 · Seguir la muestra y comparar suelo y foliar** en series separadas (`AGR-NUT-01`, `AGR-NUT-08`).
+- [ ] **FER-09 · P3 · Completar la vigencia de los perfiles.** Falta compatibilidad por etapa, vigencia, aprobación y sustitución auditable (`AGR-NUT-02`). **Propuesta.**
+- [ ] **FER-10 · P3 · Editar y desactivar productos y perfiles.** Hoy los productos solo se crean y consultan (`FERT-02`, `FERT-03`). **Propuesta.**
 
 ## Inspecciones, plagas y enfermedades
 
@@ -82,6 +92,8 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [ ] **PRE-T3 · P3 · Programar medidas recurrentes** y avisar vencimientos (`AGR-PRE-02`).
 - [ ] **PRE-T4 · P3 · Subir archivos de evidencia** en lugar de escribir una referencia (`AGR-PRE-03`).
 - [ ] **PRE-T5 · P3 · Conservar la versión de las instrucciones** usada en cada asignación (`AGR-PRE-01`).
+- [ ] **PRE-T6 · P3 · Editar y desactivar plantillas desde la pantalla.** La API admite desactivarlas, pero la interfaz no (`PRE-06`). **Propuesta.**
+- [ ] **PRE-T7 · P3 · Relacionar la medida con su resultado sanitario.** Enlazar la asignación con inspecciones, hallazgos y tareas (`PRE-10`). **Propuesta.**
 
 ## Monitoreo y sensores
 
@@ -89,6 +101,9 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [x] **MON-02 · P2 · Filtrar por finca en la consulta.** `CropMonitoringRecordService.search` recibe `farmId`, pero lee registros de todas las fincas y filtra en memoria. **Hecho.**
 - [x] **MON-03 · P2 · Agrupar las alertas repetidas.** Cada lectura fuera de rango crea una alerta nueva aunque ya haya una abierta para la misma regla. **Hecho.** Una alerta abierta por regla y sensor.
 - [ ] **MON-04 · P3 · Autenticar los sensores.** Enviar lecturas exige la sesión de un usuario. Definir credenciales por dispositivo y evitar lecturas duplicadas antes de conectar telemetría de campo.
+- [ ] **MON-05 · P1 · Rechazar lecturas con fecha futura.** `TelemetryService.ingest` acepta una lectura de 2099. `SensorReadingRepository.findLatestInBlocks` la toma como la última de ese sensor, y el mapa muestra su temperatura y humedad del aire y su temperatura del suelo en lugar de las reales. La humedad del suelo no se afecta, porque Riego sí excluye fechas futuras. Definir una tolerancia para relojes adelantados y revisar las ya guardadas. **Aprobada.** Corregida en la rama `fix/irrigation-input-failures`, sin fusionar.
+- [ ] **MON-06 · P2 · Responder `404` si el sensor no existe.** `TelemetryService` usa `orElseThrow()` sin excepción HTTP al enviar y consultar lecturas, y termina en `500`. **Aprobada.** Corregida en la rama `fix/irrigation-input-failures`, sin fusionar.
+- [ ] **MON-07 · P3 · Administrar reglas y lecturas desde la interfaz.** Las reglas de alerta solo se crean por la API y falta una vista de sensores. **Propuesta.**
 
 ## Cosecha
 
@@ -103,6 +118,37 @@ están corregidas y probadas. No se midieron tiempos de respuesta.
 - [ ] **COS-T9 · P3 · Identificar racimos** con cinta, embolse, edad y calibre (`COS-08`, `AGR-COS-01`).
 - [ ] **COS-T10 · P3 · Cerrar el ciclo** con su balance productivo (`COS-11`, `AGR-COS-08`).
 - [ ] **COS-T11 · P3 · Validar Harvest AI** con registros semanales de fincas reales.
+
+## Tareas y trabajo diario
+
+- [ ] **TAR-01 · P3 · Reprogramar, reasignar, reubicar y cancelar tareas.** Falta hacerlo desde la tarea, con motivo. **Propuesta.**
+- [ ] **TAR-02 · P3 · Asignar tareas a cuadrillas y surcos.** Hoy se asignan a una persona, en campo o bloque. **Propuesta.**
+- [ ] **TAR-03 · P3 · Adjuntar evidencia y consultar el historial.** Falta mostrar quién cambió cada estado y cuándo. **Propuesta.**
+- [ ] **TAR-04 · P3 · Registrar cantidades y tiempos de ejecución.** Falta guardarlos como datos y vincular la aprobación con la actividad agrícola. **Propuesta.**
+
+## Dashboard, mapas y reportes
+
+- [ ] **REP-01 · P3 · Mostrar clima y pronóstico reales.** El tablero conectado no los tiene. La demostración usa ejemplos. **Propuesta.**
+- [ ] **REP-02 · P3 · Mostrar tendencias históricas en los mapas.** Hay últimas lecturas, pero no series por sector. **Propuesta.**
+- [ ] **REP-03 · P3 · Añadir reportes de nutrición, inventario y horas.** La guía los registra como pendientes. **Propuesta.**
+- [ ] **REP-04 · P3 · Crear la ficha por bloque y el informe imprimible.** Incluir los filtros guardados. **Propuesta.**
+
+## Administración de finca
+
+- [ ] **ADM-01 · P3 · Descontar del inventario los insumos de tratamientos y riego.** Fertilización ya descuenta existencias. Faltan consumos y devoluciones de los demás. **Propuesta.**
+- [ ] **ADM-02 · P3 · Gestionar almacenes, traslados y ajustes.** Incluir la regla de retiro de lotes vencidos. **Propuesta.**
+- [ ] **ADM-03 · P3 · Cerrar la asistencia y calcular jornales.** Falta la liquidación o exportación y su paso a costos. **Propuesta.**
+- [ ] **ADM-04 · P3 · Calcular el costo por kg y por hectárea.** Requiere insumos, jornales y cosecha vinculados. Depende de `ADM-01` y `ADM-03`. **Propuesta.**
+- [ ] **ADM-05 · P3 · Cerrar el mes y auditar correcciones.** Guardar el historial de cambios de gastos e ingresos. **Propuesta.**
+
+## Acceso y configuración
+
+- [ ] **ACC-01 · P3 · Recuperar y cambiar la contraseña.** Sin esto, quien la olvida no puede volver a entrar por su cuenta. **Propuesta.**
+- [ ] **ACC-02 · P3 · Limitar intentos y administrar sesiones.** Incluir el aviso de accesos nuevos. **Propuesta.**
+- [ ] **ACC-03 · P3 · Invitar, suspender y revocar integrantes.** Hoy la persona debe tener cuenta y no se le puede retirar el acceso desde la aplicación. **Propuesta.**
+- [ ] **ACC-04 · P3 · Registrar los cambios de permisos.** Guardar quién cambió qué y cuándo. **Propuesta.**
+- [ ] **ACC-05 · P3 · Verificar el correo.** Confirmar que la cuenta pertenece a quien la crea. **Propuesta.**
+- [ ] **ACC-06 · P3 · Editar el perfil y la zona horaria de la finca.** Definir primero si alguna finca operará fuera de Colombia. **Propuesta.**
 
 ## Para cerrar una tarea
 

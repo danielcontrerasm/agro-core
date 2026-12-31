@@ -27,6 +27,10 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Requisitos transversales | [Requisitos del sistema](system-requirements.md) |
 | Despliegue | [Publicar en Railway](deploy-railway.md) |
 
+La [lista de tareas por flujo](tareas-por-flujo.md) ordena lo que falta en cada
+módulo, desde el desarrollo hasta el QA final. El [tablero de revisión y QA](flujos-qa.md) indica cuándo se revisó cada módulo,
+qué resultó y qué flujos automáticos existen.
+
 ## Aprendizaje automático aplicado
 
 El [informe general de los modelos de IA](ia/informe-modelos-ia.md) explica qué
