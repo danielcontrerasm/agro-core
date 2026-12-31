@@ -103,7 +103,7 @@ interface InspectionFocusRepository extends Repository<InspectionFocusRevision, 
       when cast(st_covers(st_collectionextract(st_makevalid(b.geom), 3), st_geomfromgeojson(:geometry)) as Boolean) = false
         then 'OUTSIDE_BLOCK'
       when i.rowId is null then 'ACCEPTED'
-      when cast(geometrytype(st_geomfromgeojson(:geometry)) as String) = 'POINT' then case
+      when cast(st_geometrytype(st_geomfromgeojson(:geometry)) as String) = 'ST_Point' then case
         when cast(st_dwithin(geography(st_closestpoint(rl.geom, st_geomfromgeojson(:geometry))),
           geography(st_geomfromgeojson(:geometry)), 0.02) as Boolean) = true
         then 'ACCEPTED' else 'OUTSIDE_ROW' end
