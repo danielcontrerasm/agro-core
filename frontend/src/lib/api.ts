@@ -58,6 +58,9 @@ function requireReport<T extends { farmId: number; from: string; until: string }
 
 export const api = {
   irrigation: (farmId: number) => request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}`),
+  // The full listing carries the whole irrigation history. The alerts only need these two collections.
+  irrigationAlertSources: (farmId: number) => request<Pick<import('./irrigation').IrrigationData, 'sectors' | 'waterBalances'>>(
+    `/irrigation?farmId=${farmId}&include=SECTORS,WATER_BALANCES`),
   irrigationReschedules: (planId: number) => request<import('./irrigation').IrrigationReschedule[]>(`/irrigation/plans/${planId}/reschedules`),
   irrigationAction: <T,>(path: string, payload?: unknown) => request<T>(`/irrigation/${path}`, 'POST', payload),
   irrigationUpdate: <T,>(path: string, payload: unknown) => request<T>(`/irrigation/${path}`, 'PATCH', payload),

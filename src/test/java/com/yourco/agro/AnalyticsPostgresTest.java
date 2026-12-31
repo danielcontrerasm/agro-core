@@ -258,7 +258,8 @@ class AnalyticsPostgresTest {
 
   private long irrigationPlan(long userId, long sectorId) {
     return queries.insert("""
-      INSERT INTO irrigation_plan(sector_id,details,created_by) VALUES (?,'{"scheduledOn":"2026-01-10","volumeM3":7}',?)
+      INSERT INTO irrigation_plan(sector_id,details,scheduled_on,created_by)
+      VALUES (?,'{"scheduledOn":"2026-01-10","volumeM3":7}','2026-01-10',?)
       """, sectorId, userId);
   }
 

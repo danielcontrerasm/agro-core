@@ -321,7 +321,7 @@ public class IrrigationService {
       var plan=new Plan(sector.getId(),date,schedule.getScheduledTime(),decimal(schedule.getDurationMinutes()),decimal(schedule.getVolumeM3()),schedule.getAssigneeId(),Objects.toString(schedule.getJustification()),Objects.toString(schedule.getInstructions()));
       var details=json.convertValue(plan,new TypeReference<LinkedHashMap<String,Object>>() {}); details.put("sectorSnapshot",sectorStatus(sector));
       var generated=new IrrigationPlan();
-      generated.setSectorId(sector.getId()); generated.setDetails(encode(details)); generated.setRecurringScheduleId(schedule.getId()); generated.setOccurrenceOn(date); generated.setCreatedBy(schedule.getCreatedBy());
+      generated.setSectorId(sector.getId()); generated.setDetails(encode(details)); generated.setScheduledOn(date); generated.setRecurringScheduleId(schedule.getId()); generated.setOccurrenceOn(date); generated.setCreatedBy(schedule.getCreatedBy());
       generated=records.plans().save(generated);
       long taskId=recurringTask(schedule,sector,date); generated.setTaskId(taskId); generated.setVersion(generated.getVersion()+1);
       planIds.add(generated.getId()); created++;
@@ -336,18 +336,39 @@ public class IrrigationService {
     return rows.stream().map(row -> IrrigationRecordColumns.listing(row,columns)).toList();
   }
   public Map<String,Object> list(long farmId) {
-    access.require(farmId,false);
-    var sectors=records.sectors().findFarmSectors(farmId);
-    var plans=presentPlans(records.plans().findFarmPlans(farmId));
-    var executions=records.executions().findFarmExecutions(farmId).stream().map(this::presentExecution).toList();
-    var sources=listing(records.waterSources().findByFarmIdOrderByNameAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_SOURCE_LISTING);
-    var quality=listing(records.waterQuality().findFarmQuality(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.WATER_QUALITY_LISTING);
-    var infrastructure=listing(records.infrastructure().findByFarmIdOrderByCodeAsc(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.INFRASTRUCTURE_LISTING);
-    var balances=presentBalances(records.waterBalances().findFarmBalances(farmId),sectors);
-    var maintenance=listing(records.maintenance().findFarmMaintenance(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.MAINTENANCE_LISTING);
-    var sensorChecks=listing(records.sensorChecks().findFarmChecks(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SENSOR_CHECK_LISTING);
-    var recurringSchedules=presentRecurringSchedules(records.recurringSchedules().findFarmSchedules(farmId));
-    var result=new LinkedHashMap<String,Object>(); result.put("sectors",sectorStatuses(sectors)); result.put("measurements",measurements(sectors)); result.put("plans",plans); result.put("executions",executions); result.put("recurringSchedules",recurringSchedules); result.put("waterSources",sources); result.put("waterQuality",quality); result.put("infrastructure",infrastructure); result.put("waterBalances",balances); result.put("maintenance",maintenance); result.put("sensorChecks",sensorChecks); return result;
+    return list(farmId, EnumSet.allOf(IrrigationSection.class));
+  }
+  /** Reads only the given sections. The others are absent from the result. */
+  public Map<String,Object> list(long farmId, Set<IrrigationSection> sections) {
+    access.require(farmId, false);
+    var sectors = records.sectors().findFarmSectors(farmId);
+    var result = new LinkedHashMap<String,Object>();
+    for (var section : IrrigationSection.values()) {
+      if (sections.contains(section)) {
+        result.put(section.field(), listSection(section, farmId, sectors));
+      }
+    }
+    return result;
+  }
+  private List<Map<String,Object>> listSection(IrrigationSection section, long farmId, List<IrrigationSector> sectors) {
+    return switch (section) {
+      case SECTORS -> sectorStatuses(sectors);
+      case MEASUREMENTS -> measurements(sectors);
+      case PLANS -> presentPlans(records.plans().findFarmPlans(farmId));
+      case EXECUTIONS -> records.executions().findFarmExecutions(farmId).stream().map(this::presentExecution).toList();
+      case RECURRING_SCHEDULES -> presentRecurringSchedules(records.recurringSchedules().findFarmSchedules(farmId));
+      case WATER_SOURCES -> listing(records.waterSources().findByFarmIdOrderByNameAsc(farmId).stream()
+        .map(IrrigationRecordColumns::of).toList(), IrrigationRecordColumns.WATER_SOURCE_LISTING);
+      case WATER_QUALITY -> listing(records.waterQuality().findFarmQuality(farmId).stream()
+        .map(IrrigationRecordColumns::of).toList(), IrrigationRecordColumns.WATER_QUALITY_LISTING);
+      case INFRASTRUCTURE -> listing(records.infrastructure().findByFarmIdOrderByCodeAsc(farmId).stream()
+        .map(IrrigationRecordColumns::of).toList(), IrrigationRecordColumns.INFRASTRUCTURE_LISTING);
+      case WATER_BALANCES -> presentBalances(records.waterBalances().findFarmBalances(farmId), sectors);
+      case MAINTENANCE -> listing(records.maintenance().findFarmMaintenance(farmId).stream()
+        .map(IrrigationRecordColumns::of).toList(), IrrigationRecordColumns.MAINTENANCE_LISTING);
+      case SENSOR_CHECKS -> listing(records.sensorChecks().findFarmChecks(farmId).stream()
+        .map(IrrigationRecordColumns::of).toList(), IrrigationRecordColumns.SENSOR_CHECK_LISTING);
+    };
   }
 
   @Transactional public Map<String,Object> createRecurringSchedule(RecurringSchedule request) {
@@ -605,10 +626,13 @@ public class IrrigationService {
   }
   @Transactional public Map<String,Object> schedule(Plan request) {
     var sector=sector(request.sectorId(),true,false); long farmId=access.blockFarm(sector.getBlockId());
+    if (request.scheduledOn().getYear() > 9999) {
+      throw bad("La fecha programada no puede superar el año 9999.");
+    }
     if (records.memberships().findRole(farmId,request.assigneeId()).isEmpty()) throw bad("El responsable debe pertenecer a la finca");
     var details=json.convertValue(request,new TypeReference<LinkedHashMap<String,Object>>() {}); details.put("sectorSnapshot",sectorStatus(sector));
     var plan=new IrrigationPlan();
-    plan.setSectorId(request.sectorId()); plan.setDetails(encode(details)); plan.setCreatedBy(access.userId());
+    plan.setSectorId(request.sectorId()); plan.setDetails(encode(details)); plan.setScheduledOn(request.scheduledOn()); plan.setCreatedBy(access.userId());
     long id=records.plans().insertAndReload(plan).getId(); return presentPlan(plan(id,true,false));
   }
   @Transactional public Map<String,Object> task(long id) {
@@ -658,6 +682,7 @@ public class IrrigationService {
     details.put("scheduledTime", request.scheduledTime());
     // occurrence_on keeps identifying the generated turn when the recurring schedule runs again.
     current.setDetails(encode(details));
+    current.setScheduledOn(request.scheduledOn());
     current.setVersion(current.getVersion() + 1);
     var change = new IrrigationPlanReschedule();
     change.setPlanId(planId);

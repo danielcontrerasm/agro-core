@@ -25,6 +25,10 @@ public class IrrigationPlan {
   @Column(name = "details", nullable = false)
   private String details;
 
+  /** The current date of the turn, equal to scheduledOn in the details. */
+  @Column(name = "scheduled_on", nullable = false)
+  private LocalDate scheduledOn;
+
   @Column(name = "task_id")
   private Long taskId;
 
@@ -63,6 +67,9 @@ public class IrrigationPlan {
 
   public String getDetails() { return details; }
   public void setDetails(String details) { this.details = details; }
+
+  public LocalDate getScheduledOn() { return scheduledOn; }
+  public void setScheduledOn(LocalDate scheduledOn) { this.scheduledOn = scheduledOn; }
 
   public Long getTaskId() { return taskId; }
   public void setTaskId(Long taskId) { this.taskId = taskId; }

@@ -22,9 +22,10 @@ interface WaterUsageRepository extends Repository<IrrigationSector, Long> {
     select new com.yourco.agro.analytics.WaterUsageRepository$PlanRow(p.sectorId, p.details)
     from IrrigationPlan p
     join IrrigationSector s on s.id = p.sectorId join Block b on b.id = s.blockId join b.field f
-    where f.farm.id = :farmId and p.status = 'SCHEDULED'
+    where f.farm.id = :farmId and p.status = 'SCHEDULED' and p.scheduledOn between :start and :end
     """)
-  List<PlanRow> findScheduledPlans(@Param("farmId") Long farmId);
+  List<PlanRow> findScheduledPlans(@Param("farmId") Long farmId, @Param("start") LocalDate start,
+                                   @Param("end") LocalDate end);
 
   @Query("""
     select new com.yourco.agro.analytics.WaterUsageRepository$ExecutionRow(
