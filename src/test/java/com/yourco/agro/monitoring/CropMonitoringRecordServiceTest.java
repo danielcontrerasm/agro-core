@@ -65,6 +65,20 @@ class CropMonitoringRecordServiceTest {
     }
   }
 
+  @Test
+  void createWithoutHarvestDateRejectsARecordOnAFutureColombianDay() {
+    try (var calendar = mockStatic(FarmBusinessDate.class, CALLS_REAL_METHODS)) {
+      calendar.when(FarmBusinessDate::today).thenReturn(SUNDAY);
+
+      // Midnight on Monday in Colombia, the first instant after the current day.
+      assertThatThrownBy(() -> service.create(harvestRecordedAt("2026-01-05T05:00:00Z")))
+        .isInstanceOf(ResponseStatusException.class).hasMessageContaining("no puede estar en el futuro");
+      verify(records, never()).save(any());
+
+      assertThat(service.create(harvestRecordedAt("2026-01-05T04:59:59Z")).getActualHarvestDate()).isEqualTo(SUNDAY);
+    }
+  }
+
   private static CropMonitoringRecordDtos.CreateRequest harvestRecordedAt(String instant) {
     var request = new CropMonitoringRecordDtos.CreateRequest();
     request.recordType = MonitoringRecordType.HARVEST;

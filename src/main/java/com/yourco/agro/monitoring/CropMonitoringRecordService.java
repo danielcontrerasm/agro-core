@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 
@@ -147,13 +148,18 @@ public class CropMonitoringRecordService {
         (request.rejectedReason == null || request.rejectedReason.isBlank())) {
       throw bad("Indica el motivo de la cantidad rechazada");
     }
-    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(FarmBusinessDate.today())) {
+    if (harvestDate(request).isAfter(FarmBusinessDate.today())) {
       throw bad("La fecha de cosecha no puede estar en el futuro");
     }
     if (request.yieldUnit == null || request.yieldUnit.isBlank()) throw bad("La unidad de rendimiento es obligatoria");
     if (request.qualityGrade == null || request.qualityGrade.isBlank()) throw bad("El grado de calidad es obligatorio");
     if (cycle == null && request.cropCycleId != null) throw bad("El ciclo de cultivo no es válido");
     return ProductionRecordRules.unit(request.yieldUnit);
+  }
+
+  /** The Colombian day of the record stands in for a harvest date that was not sent. */
+  private static LocalDate harvestDate(CropMonitoringRecordDtos.CreateRequest request) {
+    return request.actualHarvestDate == null ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate;
   }
 
   private void copy(CropMonitoringRecordDtos.CreateRequest request, CropMonitoringRecord record,
@@ -163,8 +169,8 @@ public class CropMonitoringRecordService {
     record.setPlantingDate(request.plantingDate);
     record.setGrowthStage(request.growthStage); record.setExpectedHarvestDate(request.expectedHarvestDate == null && cycle != null && cycle.expectedHarvestOn() != null
       ? cycle.expectedHarvestOn() : request.expectedHarvestDate);
-    record.setActualHarvestDate(request.actualHarvestDate == null && request.recordType == MonitoringRecordType.HARVEST
-      ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate);
+    record.setActualHarvestDate(request.recordType == MonitoringRecordType.HARVEST
+      ? harvestDate(request) : request.actualHarvestDate);
     record.setSampleType(request.sampleType);
     record.setPh(request.ph); record.setNitrogen(request.nitrogen); record.setPhosphorus(request.phosphorus);
     record.setPotassium(request.potassium); record.setNutrientDeficiencies(request.nutrientDeficiencies);
