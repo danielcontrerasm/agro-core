@@ -55,6 +55,16 @@ interface FarmFinancialEntryRepository extends JpaRepository<FarmFinancialEntry,
                         @Param("category") String category, @Param("amount") BigDecimal amount,
                         @Param("description") String description, @Param("updatedBy") Long updatedBy);
 
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmFinancialEntry e set e.amount = :amount, e.updatedBy = :updatedBy, e.updatedAt = instant,
+      e.version = e.version + 1
+    where e.farmId = :farmId and e.id = :entryId and e.sourceType = :sourceType and e.sourceId = :sourceId
+    """)
+  int updateApplicationAmount(@Param("farmId") Long farmId, @Param("entryId") Long entryId,
+                              @Param("sourceType") String sourceType, @Param("sourceId") Long sourceId,
+                              @Param("amount") BigDecimal amount, @Param("updatedBy") Long updatedBy);
+
   record EntryView(Long id, Long farmId, LocalDate entryDate, String entryType, String category, BigDecimal amount,
                    String description, Long fieldId, String fieldName, Long blockId, String blockCode, Long version,
                    String sourceType, Long sourceId) {

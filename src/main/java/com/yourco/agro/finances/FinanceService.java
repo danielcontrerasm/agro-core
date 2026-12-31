@@ -173,6 +173,18 @@ public class FinanceService {
     }
   }
 
+  /** The caller keeps the previous amount and the reason with the correction of the application. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void correctApplicationExpense(long farmId, long entryId, String sourceType, long sourceId, BigDecimal amount) {
+    access.require(farmId, true);
+    if (amount.signum() < 0 || amount.compareTo(AMOUNT_LIMIT) >= 0) {
+      throw badRequest("El costo de la aplicación está fuera del rango permitido.");
+    }
+    if (entries.updateApplicationAmount(farmId, entryId, sourceType, sourceId, amount, access.userId()) == 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "No se encontró el gasto de la aplicación.");
+    }
+  }
+
   @Transactional
   public Entry updateEntry(long id, UpdateEntry request) {
     long farmId = request.farmId();

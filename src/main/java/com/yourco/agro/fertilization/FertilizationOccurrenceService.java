@@ -97,6 +97,11 @@ public class FertilizationOccurrenceService {
     return repository.isBalanceCanceled(planId, taskId);
   }
 
+  BigDecimal findCanceledQuantity(long planId, Long taskId) {
+    return taskId == null ? BigDecimal.ZERO : repository.findOccurrence(planId, taskId)
+      .map(ScheduledOccurrence::canceledQuantity).orElse(BigDecimal.ZERO);
+  }
+
   private ScheduledOccurrence requireOccurrenceForChange(long planId, long taskId) {
     long blockId = repository.findPlanBlockId(planId).orElseThrow(FertilizationOccurrenceService::notFound);
     access.require(access.blockFarm(blockId), true);
