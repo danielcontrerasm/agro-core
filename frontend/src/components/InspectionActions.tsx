@@ -13,6 +13,7 @@ import InspectionFocusNotices from './InspectionFocusNotices';
 import InspectionVisitWork from './InspectionVisitWork';
 import InspectionEvolution from './InspectionEvolution';
 import type { InspectionSample } from '../lib/inspection-samples';
+import InspectionMeasurements from './InspectionMeasurements';
 import InspectionLaboratoryResults from './InspectionLaboratoryResults';
 import PhotoGallery from './PhotoGallery';
 import TreatmentFollowups from './TreatmentFollowups';
@@ -156,6 +157,7 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
     onBusyChange={setDetailBusy} revision={labRevision} onChange={() => setLabRevision(value => value + 1)} />;
   return <>
     {inspection.canceledAt && <p className="inspection-cancellation" role="status"><strong>Anulada: {inspection.cancellationReason}</strong><span>{new Date(inspection.canceledAt).toLocaleString('es-CO')} · Usuario #{inspection.canceledByUserId}</span></p>}
+    <InspectionMeasurements key={`measurements-${inspection.id}`} inspection={inspection} disabled={busy} onSaved={onUpdate} onBusyChange={setDetailBusy} />
     <InspectionEvolution key={inspection.id} inspection={inspection} related={related} revision={evolutionRevision} />
     <InspectionVisitWork inspection={inspection} disabled={busy} onBusyChange={setDetailBusy} onOpen={onOpen}
       onSchedule={onSchedule} />

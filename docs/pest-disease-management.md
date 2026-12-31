@@ -41,6 +41,25 @@ El foco se identifica por la inspección de origen. Las visitas de seguimiento c
 
 [Servicio de focos](../src/main/java/com/yourco/agro/inspections/InspectionFocusService.java) · [Pruebas PostGIS](../src/test/java/com/yourco/agro/InspectionFocusPostgresTest.java) · [Recorrido en navegador](../frontend/tests/inspection-focus.spec.ts)
 
+## Mediciones por unidad de observación
+
+La incidencia de la inspección se calcula sobre plantas. En **Ver detalle → Mediciones por unidad de observación**, cualquier integrante de la finca puede añadir otras mediciones de la misma visita. Cada una conserva sus dos cantidades, la unidad, el método, la fecha de la visita y el autor.
+
+| Unidad | Cantidad observada | Cantidad evaluada | Resultado |
+| --- | --- | --- | --- |
+| Hojas | Hojas afectadas | Hojas evaluadas | Porcentaje por hojas |
+| Área | Hectáreas afectadas, iguales a las de la inspección | Hectáreas evaluadas, hasta el área del bloque | Porcentaje por área |
+| Trampas | Capturas en las trampas revisadas | Trampas revisadas | Capturas por trampa revisada |
+
+- En hojas y área, la cantidad afectada no puede superar la evaluada.
+- Las trampas sin revisión se guardan aparte y no entran en el cálculo.
+- Si falta la cantidad evaluada, la medición aparece como **Sin evaluación**.
+- Una visita admite una medición por unidad y método. Repetir la misma conserva la original y otra distinta recibe `409`. Las mediciones no se editan. Una inspección anulada solo permite consultarlas.
+
+La API es `GET` y `POST /api/v1/inspections/{id}/measurements`. La gráfica de evolución, el CSV y las alertas siguen usando solo los datos de la inspección. Las escalas foliares por cultivo o problema quedan pendientes del protocolo que defina el responsable técnico.
+
+[Reglas](../src/main/java/com/yourco/agro/inspections/InspectionMeasurementService.java) · [Migración V56](../src/main/resources/db/migration/V56__inspection_measurements.sql) · [Pruebas PostGIS](../src/test/java/com/yourco/agro/InspectionMeasurementPostgresTest.java) · [Recorrido en navegador](../frontend/tests/inspection-measurements.spec.ts)
+
 ## Fechas, cambios simultáneos y archivos
 
 - **Fechas.** La próxima visita, el inicio del plan y los resultados de laboratorio se comparan con el día de Colombia, también después de las 19:00, cuando el día UTC ya es el siguiente. La próxima visita puede ser el mismo día de la inspección. La API responde `400` a fechas fuera de los años 1 a 9999.

@@ -3,6 +3,7 @@ import { csvCell } from './domain.ts';
 import { farmDay } from './farm-business-date.ts';
 import type { TreatmentFollowup } from './treatment-followups.ts';
 import type { LaboratoryResult } from './laboratory-results.ts';
+import type { InspectionMeasurement } from './inspection-measurements.ts';
 
 export interface SanitaryProblem { code: string; name: string; category: 'DISEASE' | 'PEST'; active: boolean }
 export type AssessmentStatus = 'SUSPECTED' | 'CONFIRMED' | 'DISCARDED';
@@ -23,6 +24,7 @@ export interface Inspection {
   parentInspectionId?: number | null;
   treatments?: InspectionTreatment[]; evidence?: InspectionEvidence[]; treatmentFollowups?: TreatmentFollowup[];
   laboratoryResults?: LaboratoryResult[];
+  measurements?: InspectionMeasurement[];
   reviewHistory?: InspectionReviewEntry[];
 }
 export interface InspectionTreatment {
