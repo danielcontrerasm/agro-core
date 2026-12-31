@@ -9,6 +9,7 @@ import com.yourco.agro.events.controller.EventController;
 import com.yourco.agro.events.controller.MapLayerController;
 import com.yourco.agro.events.repo.FieldEventRepository;
 import com.yourco.agro.events.repo.ObservationDetailRepository;
+import com.yourco.agro.events.service.EventHistoryService;
 import com.yourco.agro.events.service.EventService;
 import com.yourco.agro.farm.controller.*;
 import com.yourco.agro.farm.dto.FarmDtos;
@@ -45,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {AuthController.class, MembershipController.class, FarmController.class,
   FieldController.class, BlockController.class, RowController.class, EventController.class,
   MapLayerController.class, MediaController.class})
-@Import({SecurityConfig.class, UserService.class, FarmAccess.class, EventService.class,
+@Import({SecurityConfig.class, UserService.class, FarmAccess.class, EventService.class, EventHistoryService.class,
   MembershipService.class, AuthIntegrationTest.DatabaseConfig.class})
 class AuthIntegrationTest {
   @TestConfiguration

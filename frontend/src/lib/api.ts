@@ -1,4 +1,4 @@
-import type { Profile, Farm, Field, Block, Row, FieldEvent, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
+import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
@@ -7,6 +7,7 @@ import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calend
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
 import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
+import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -102,7 +103,8 @@ export const api = {
   createPlantingCalendar: (payload: CalendarRequest) => request<CalendarRule>('/planting-calendars', 'POST', payload),
   updatePlantingCalendar: (id: number, payload: CalendarRequest) => request<CalendarRule>(`/planting-calendars/${id}`, 'PUT', payload),
   deactivatePlantingCalendar: (id: number) => request<void>(`/planting-calendars/${id}`, 'DELETE'),
-  events: () => request<FieldEvent[]>('/events'),
+  eventHistory: (farmId: number, filters: EventFilters, limit: number, cursor?: string) =>
+    request<EventPage>(`/events/history?${eventHistoryQuery(farmId, filters, limit, cursor)}`),
   tasks: () => request<Task[]>('/tasks'),
   updateTask: (task: Task, status: Task['status'], notes: string) => request<Task>(`/tasks/${task.id}`, 'PATCH', { status, notes, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),

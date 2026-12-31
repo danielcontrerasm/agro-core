@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+import { mockEventHistory } from './support/event-history';
 
 test('harvest does not show demo records when the live harvest request fails', async ({ page }) => {
   const farm = { id: 1, name: 'Finca conectada' };
@@ -21,6 +22,7 @@ test('harvest does not show demo records when the live harvest request fails', a
     }
     await route.fulfill({ json: response });
   });
+  await mockEventHistory(page);
   await page.goto('/#harvest');
   await expect(page.getByRole('alert')).toContainText('No se pudieron cargar los registros de cosecha');
   await expect(page.getByRole('heading', { name: 'Historial estructurado de cosechas' })).toHaveCount(0);

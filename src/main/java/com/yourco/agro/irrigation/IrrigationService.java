@@ -106,19 +106,28 @@ public class IrrigationService {
     }
     return measurement;
   }
-  private List<Map<String,Object>> measurements(IrrigationSector sector) {
-    long id=sector.getId();
-    var result=new ArrayList<Map<String,Object>>();
-    for (var row : moistureReadings.findRecentManual(id, 200)) {
-      result.add(presentManualMeasurement(row));
-    }
-    if (sector.getSensorDeviceId()!=null) {
-      var config=decode(sector.getDetails());
-      for (var reading : moistureReadings.findRecent(id, maxSensorMoisture(config))) {
-        result.add(presentSensorMeasurement(reading, config));
+  private Map<Long,Double> maxMoistureBySector(List<IrrigationSector> sectors) {
+    return sectors.stream().filter(sector -> sector.getSensorDeviceId() != null)
+      .collect(Collectors.toMap(IrrigationSector::getId, sector -> maxSensorMoisture(decode(sector.getDetails()))));
+  }
+  private List<Map<String,Object>> measurements(List<IrrigationSector> sectors) {
+    var manualBySector = moistureReadings.findRecentManual(sectors.stream().map(IrrigationSector::getId).toList(), 200);
+    var sensorBySector = moistureReadings.findRecent(maxMoistureBySector(sectors));
+    var newestFirst = Comparator.comparing((Map<String,Object> value) -> Instant.parse(value.get("recordedAt").toString())).reversed();
+    var result = new ArrayList<Map<String,Object>>();
+    for (var sector : sectors) {
+      var sectorMeasurements = new ArrayList<Map<String,Object>>();
+      for (var reading : manualBySector.getOrDefault(sector.getId(), List.of())) {
+        sectorMeasurements.add(presentManualMeasurement(reading));
       }
+      var config = decode(sector.getDetails());
+      for (var reading : sensorBySector.getOrDefault(sector.getId(), List.of())) {
+        sectorMeasurements.add(presentSensorMeasurement(reading, config));
+      }
+      sectorMeasurements.sort(newestFirst);
+      result.addAll(sectorMeasurements);
     }
-    result.sort(Comparator.comparing((Map<String,Object> value) -> Instant.parse(value.get("recordedAt").toString())).reversed()); return result;
+    return result;
   }
   public static String condition(Map<String,Object> config,Map<String,Object> latest,Instant now) {
     if (latest==null) return "NO_DATA";
@@ -127,17 +136,23 @@ public class IrrigationService {
     BigDecimal value=new BigDecimal(latest.get("value").toString());
     return value.compareTo(new BigDecimal(config.get("lowerBound").toString()))<0 ? "BELOW_RANGE" : value.compareTo(new BigDecimal(config.get("upperBound").toString()))>0 ? "ABOVE_RANGE" : "IN_RANGE";
   }
-  private Map<String,Object> sectorStatus(IrrigationSector sector) {
-    var config = presentSector(sector);
-    long sectorId = sector.getId();
-    var latest = moistureReadings.findRecentManual(sectorId, 1)
-      .stream().findFirst().map(this::presentManualMeasurement).orElse(null);
+  private Map<String,Object> sectorStatus(IrrigationSector sector) { return sectorStatuses(List.of(sector)).get(0); }
+  private List<Map<String,Object>> sectorStatuses(List<IrrigationSector> sectors) {
+    var manualBySector = moistureReadings.findRecentManual(sectors.stream().map(IrrigationSector::getId).toList(), 1);
+    var reliableBySector = moistureReadings.findLatestReliable(maxMoistureBySector(sectors));
     Instant now = Instant.now();
+    return sectors.stream().map(sector -> {
+      var manual = manualBySector.getOrDefault(sector.getId(), List.of()).stream().findFirst().orElse(null);
+      return sectorStatus(sector, manual, reliableBySector.get(sector.getId()), now);
+    }).toList();
+  }
+  private Map<String,Object> sectorStatus(IrrigationSector sector, ManualReading manual, MoistureReading reliable, Instant now) {
+    var config = presentSector(sector);
+    var latest = manual == null ? null : presentManualMeasurement(manual);
     if (sector.getSensorDeviceId() != null) {
-      var reliable = moistureReadings.findLatestReliable(sectorId, maxSensorMoisture(config));
-      var sensorMeasurement = reliable.map(reading -> presentSensorMeasurement(reading, config)).orElse(null);
+      var sensorMeasurement = reliable == null ? null : presentSensorMeasurement(reliable, config);
       config.put("sensorCondition", condition(config, sensorMeasurement, now));
-      if (reliable.isPresent() && (latest == null || reliable.get().recordedAt().isAfter(Instant.parse(latest.get("recordedAt").toString())))) {
+      if (reliable != null && (latest == null || reliable.recordedAt().isAfter(Instant.parse(latest.get("recordedAt").toString())))) {
         latest = sensorMeasurement;
       }
     }
@@ -147,8 +162,13 @@ public class IrrigationService {
   }
   /** The sectors of each block with their current moisture. The caller must have checked access to the blocks. */
   public Map<Long,List<Map<String,Object>>> sectorsByBlock(Collection<Long> blockIds) {
-    return records.sectors().findByBlockIdInOrderByIdAsc(blockIds).stream()
-      .collect(Collectors.groupingBy(IrrigationSector::getBlockId, Collectors.mapping(this::sectorStatus, Collectors.toList())));
+    var sectors = records.sectors().findByBlockIdInOrderByIdAsc(blockIds);
+    var statuses = sectorStatuses(sectors);
+    var byBlock = new HashMap<Long,List<Map<String,Object>>>();
+    for (int index = 0; index < sectors.size(); index++) {
+      byBlock.computeIfAbsent(sectors.get(index).getBlockId(), ignored -> new ArrayList<>()).add(statuses.get(index));
+    }
+    return byBlock;
   }
   private Map<String,Object> presentPlan(IrrigationPlan plan) { return presentPlans(List.of(plan)).get(0); }
   private List<Map<String,Object>> presentPlans(List<IrrigationPlan> plans) {
@@ -309,7 +329,7 @@ public class IrrigationService {
     var maintenance=listing(records.maintenance().findFarmMaintenance(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.MAINTENANCE_LISTING);
     var sensorChecks=listing(records.sensorChecks().findFarmChecks(farmId).stream().map(IrrigationRecordColumns::of).toList(),IrrigationRecordColumns.SENSOR_CHECK_LISTING);
     var recurringSchedules=presentRecurringSchedules(records.recurringSchedules().findFarmSchedules(farmId));
-    var result=new LinkedHashMap<String,Object>(); result.put("sectors",sectors.stream().map(this::sectorStatus).toList()); result.put("measurements",sectors.stream().flatMap(row -> measurements(row).stream()).toList()); result.put("plans",plans); result.put("executions",executions); result.put("recurringSchedules",recurringSchedules); result.put("waterSources",sources); result.put("waterQuality",quality); result.put("infrastructure",infrastructure); result.put("waterBalances",balances); result.put("maintenance",maintenance); result.put("sensorChecks",sensorChecks); return result;
+    var result=new LinkedHashMap<String,Object>(); result.put("sectors",sectorStatuses(sectors)); result.put("measurements",measurements(sectors)); result.put("plans",plans); result.put("executions",executions); result.put("recurringSchedules",recurringSchedules); result.put("waterSources",sources); result.put("waterQuality",quality); result.put("infrastructure",infrastructure); result.put("waterBalances",balances); result.put("maintenance",maintenance); result.put("sensorChecks",sensorChecks); return result;
   }
 
   @Transactional public Map<String,Object> createRecurringSchedule(RecurringSchedule request) {

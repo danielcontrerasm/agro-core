@@ -148,8 +148,42 @@ class AnalyticsPostgresTest {
       addHistory(userId, fieldId, sectorId, code);
     }
 
-    // The sector stays the same: its moisture is still read sector by sector.
     assertThat(countListingQueries(farmId)).isEqualTo(few);
+  }
+
+  @Test
+  void moistureRunsTheSameNumberOfQueriesWhenSectorsAreAddedAndKeepsEachSectorApart() {
+    long userId = signIn();
+    long farmId = farm(userId);
+    long fieldId = field(farmId);
+    sectorWithMoisture(userId, farmId, block(fieldId, "A"), "VWC_PERCENT", 21);
+    long few = countListingQueries(farmId);
+
+    // KPA sectors accept values above 100, unlike the percentage ones.
+    sectorWithMoisture(userId, farmId, block(fieldId, "B"), "VWC_PERCENT", 33);
+    sectorWithMoisture(userId, farmId, block(fieldId, "C"), "VWC_PERCENT", 120);
+    long withPercentages = countListingQueries(farmId);
+    sectorWithMoisture(userId, farmId, block(fieldId, "D"), "KPA", 120);
+
+    assertThat(withPercentages).isEqualTo(few);
+    var sectors = (List<?>) irrigation.list(farmId).get("sectors");
+    assertThat(sectors.stream().map(sector -> ((Map<?, ?>) ((Map<?, ?>) sector).get("latest")).get("value")).toList())
+      .isEqualTo(List.of(21.0, 33.0, 11.0, 120.0));
+    var measurements = (List<?>) irrigation.list(farmId).get("measurements");
+    assertThat(measurements.stream().map(item -> ((Map<?, ?>) item).get("value")).toList())
+      .isEqualTo(List.of(21.0, 11.0, 33.0, 11.0, 11.0, 120.0, 11.0));
+  }
+
+  /** A sector whose sensor measured 11 two hours ago and the given value one hour ago. */
+  private void sectorWithMoisture(long userId, long farmId, long blockId, String unit, double value) {
+    long deviceId = queries.insert("INSERT INTO sensor_device(farm_id,block_id,name,device_key) VALUES (?,?,'Sensor',?)",
+      farmId, blockId, UUID.randomUUID().toString());
+    queries.execute("INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture) VALUES (?,now()-interval '1 hour',?),(?,now()-interval '2 hours',11)",
+      deviceId, value, deviceId);
+    queries.insert("""
+      INSERT INTO irrigation_sector(block_id,sensor_device_id,created_by,created_at,details)
+      VALUES (?,?,?,now()-interval '1 day',CAST(? AS TEXT))
+      """, blockId, deviceId, userId, "{\"name\":\"Sector\",\"unit\":\"" + unit + "\",\"areaHa\":2,\"maxAgeHours\":24}");
   }
 
   private void addHistory(long userId, long fieldId, long sectorId, String code) {

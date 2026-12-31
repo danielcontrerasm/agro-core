@@ -5,7 +5,9 @@ import { useApp } from '../context';
 import { api } from '../lib/api';
 import { csvCell, eventLabels, localDate, number, statusLabels } from '../lib/domain';
 import { demoAnalytics, readDemo, saveDemo } from '../lib/demo';
-import type { AnalyticsLayer, FieldEvent, Page } from '../lib/types';
+import type { AnalyticsLayer, EventType, FieldEvent, Page } from '../lib/types';
+import { filterEvents, type EventFilters } from '../lib/event-history';
+import { useEventHistory } from '../useEventHistory';
 import { Badge, Donut, Empty, Loading, Modal, Notice, Panel } from '../components/ui';
 import { EventForm } from '../components/Forms';
 import { EventIcon } from './Dashboard';
@@ -30,7 +32,7 @@ const modules = {
   fertilization: { title: 'Fertilización', subtitle: 'Nutrir el suelo es invertir en lo que viene.', eyebrow: 'LA BASE DE UN CULTIVO FUERTE', type: 'FERTILIZER_APPLICATION', icon: Sprout, color: 'green', activity: 'fertilization' },
   disease: { title: 'Plagas y enfermedades', subtitle: 'Observa a tiempo. Acompaña cada cambio de tu cultivo.', eyebrow: 'LA PREVENCIÓN EMPIEZA EN EL CAMPO', type: 'SCOUTING_OBSERVATION', icon: Bug, color: 'orange', activity: 'scouting' },
   harvest: { title: 'Cosecha', subtitle: 'El resultado del cuidado de cada día.', eyebrow: 'EL FRUTO DE TU TRABAJO', type: 'HARVEST_EVENT', icon: Wheat, color: 'gold', activity: 'harvest' },
-};
+} as const;
 
 export default function Operations({ page }: { page: Page }) {
   return page === 'disease' ? <HealthWorkspace /> : page === 'fertilization' ? <FertilizationWorkspace /> : page === 'irrigation' ? <IrrigationWorkspace /> : page === 'harvest' ? <HarvestWorkspace /> : page === 'insights' ? <AgronomicCenter /> : <OperationsHistory page={page} />;
@@ -519,30 +521,42 @@ function AgronomicCenter() {
 }
 
 function ReportOverview() {
-  const { data, date } = useApp();
+  const { data, date, mode, farmId, notify } = useApp();
   const monthFormatter = new Intl.DateTimeFormat('es-CO', { month: 'short' });
   const [year, month] = date.split('-').map(Number);
   const months = Array.from({ length: 6 }, (_, index) => {
     const start = new Date(year, month - 6 + index, 1);
     const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
-    const events = data.events.filter(event => new Date(event.occurredAt) >= start && new Date(event.occurredAt) < end);
-    return { label: monthFormatter.format(start), events, key: localDate(start) };
+    return { label: monthFormatter.format(start), key: localDate(start), from: start.toISOString(), to: new Date(end.getTime() - 1).toISOString() };
   });
-  const current = months[months.length - 1].events;
+  const current = months[months.length - 1];
   const types = [
     { type: 'HARVEST_EVENT', title: 'Registros de cosecha', icon: Wheat, color: 'gold' },
     { type: 'IRRIGATION_EVENT', title: 'Registros de riego', icon: Droplets, color: 'blue' },
     { type: 'FERTILIZER_APPLICATION', title: 'Aplicaciones registradas', icon: FlaskConical, color: 'green' },
     { type: 'SCOUTING_OBSERVATION', title: 'Observaciones sanitarias', icon: Bug, color: 'orange' },
-  ];
-  const peak = Math.max(1, ...months.map(item => item.events.length));
+  ] as const;
+  const [counts, setCounts] = useState<{ key: string; months: number[]; types: number[] }>();
+  const countsKey = `${mode}-${farmId}-${current.key}`;
+  useEffect(() => {
+    let active = true;
+    const count = (filters: EventFilters) => mode === 'demo' ? Promise.resolve(filterEvents(data.events, filters).length)
+      : api.eventHistory(farmId, filters, 1).then(page => page.total ?? 0);
+    void Promise.all([Promise.all(months.map(({ from, to }) => count({ from, to }))),
+      Promise.all(types.map(({ type }) => count({ from: current.from, to: current.to, eventTypes: [type] })))])
+      .then(([monthCounts, typeCounts]) => { if (active) setCounts({ key: countsKey, months: monthCounts, types: typeCounts }); })
+      .catch(failure => { if (active) notify(`No se pudo cargar la evolución de actividad: ${failure.message}`, true); });
+    return () => { active = false; };
+  }, [countsKey, data]);
+  const loadedCounts = counts?.key === countsKey ? counts : undefined;
+  const peak = Math.max(1, ...loadedCounts?.months ?? []);
   return <>
-    <div className="mini-stat-grid">{types.map(item => <Panel key={item.type}><span className={`icon-tile ${item.color}`}><item.icon size={22} /></span><div>
-      <small>{item.title}</small><strong>{current.filter(event => event.eventType === item.type).length}</strong><em>{monthFormatter.format(new Date(year, month - 1, 1))} {year}</em>
+    <div className="mini-stat-grid">{types.map((item, index) => <Panel key={item.type}><span className={`icon-tile ${item.color}`}><item.icon size={22} /></span><div>
+      <small>{item.title}</small><strong>{loadedCounts?.types[index] ?? '—'}</strong><em>{monthFormatter.format(new Date(year, month - 1, 1))} {year}</em>
     </div></Panel>)}</div>
     <Panel title="Evolución de actividad" className="report-trends">
       <p className="section-caption">Eventos de campo registrados durante los últimos seis meses de la fecha seleccionada.</p>
-      <ol className="report-bars">{months.map(item => <li key={item.key}><strong>{item.events.length}</strong><div className="report-bar-track"><span style={{ height: `${item.events.length / peak * 100}%` }} /></div><span>{item.label}</span></li>)}</ol>
+      <ol className="report-bars">{months.map((item, index) => <li key={item.key}><strong>{loadedCounts?.months[index] ?? '—'}</strong><div className="report-bar-track"><span style={{ height: `${(loadedCounts?.months[index] ?? 0) / peak * 100}%` }} /></div><span>{item.label}</span></li>)}</ol>
     </Panel>
   </>;
 }
@@ -559,25 +573,35 @@ function OperationsHistory({ page }: { page: Page }) {
   const module = modules[page as keyof typeof modules];
   const scheduledTasks = tasks.filter(task => task.activity === module?.activity &&
     (mode === 'live' ? task.farmId === farmId : data.blocks.some(item => item.id === task.blockId)));
-  const filtered = data.events.filter(event => (!module || (page === 'disease' ? ['SCOUTING_OBSERVATION', 'TREATMENT_APPLICATION'].includes(event.eventType) : event.eventType === module.type)) &&
-    (type === 'all' || event.eventType === type) && (block === 'all' || (event.block?.id ?? event.row?.block.id) === Number(block)) &&
-    (!from || event.occurredAt >= new Date(`${from}T00:00:00`).toISOString()) && (!to || event.occurredAt <= new Date(`${to}T23:59:59.999`).toISOString()) &&
-    `${eventLabels[event.eventType]} ${event.notes ?? ''} ${event.block?.code ?? event.row?.block.code ?? ''}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))
-    .sort((first, second) => second.occurredAt.localeCompare(first.occurredAt));
+  const history = useEventHistory({
+    eventTypes: type !== 'all' ? [type as EventType] : page === 'disease' ? ['SCOUTING_OBSERVATION', 'TREATMENT_APPLICATION'] : module && [module.type],
+    blockId: block === 'all' ? undefined : Number(block), search,
+    from: from && new Date(`${from}T00:00:00`).toISOString(), to: to && new Date(`${to}T23:59:59.999`).toISOString(),
+  });
+  const filtered = history.events;
+  const total = history.total == null ? '—' : number(history.total);
+  const [exporting, setExporting] = useState(false);
 
-  function exportCsv() {
-    const records = [['Actividad', 'Fecha', 'Bloque', 'Surco', 'Autor ID', 'Notas'], ...filtered.map(event => [eventLabels[event.eventType], new Date(event.occurredAt).toLocaleString('es-CO'), event.block?.code ?? event.row?.block.code, event.row?.rowCode, event.createdByUserId, event.notes])];
+  async function exportCsv() {
+    setExporting(true);
+    try { downloadCsv(await history.readAll()); }
+    catch (failure) { notify(`No se pudo exportar el historial: ${failure instanceof Error ? failure.message : 'inténtalo de nuevo'}`, true); }
+    finally { setExporting(false); }
+  }
+
+  function downloadCsv(exported: FieldEvent[]) {
+    const records = [['Actividad', 'Fecha', 'Bloque', 'Surco', 'Autor ID', 'Notas'], ...exported.map(event => [eventLabels[event.eventType], new Date(event.occurredAt).toLocaleString('es-CO'), event.block?.code ?? event.row?.block.code, event.row?.rowCode, event.createdByUserId, event.notes])];
     const content = '\uFEFF' + records.map(record => record.map(csvCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = `agrovision-${mode === 'demo' ? 'demo-' : ''}${page}.csv`; document.body.appendChild(anchor); anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify(`Exportados ${filtered.length} registros${mode === 'demo' ? ' de demostración' : ''}.`);
+    notify(`Exportados ${exported.length} registros${mode === 'demo' ? ' de demostración' : ''}.`);
   }
 
   return <>
-    <div className="page-heading"><div><span className="eyebrow">{module?.eyebrow ?? 'ACTIVIDAD DE CAMPO'}</span><h1>{module?.title ?? 'Reportes y analítica'}</h1><p>{module?.subtitle ?? 'Consulta el consumo de agua, compara la ejecución con lo planificado y exporta el historial de labores.'}</p></div><div className="heading-buttons"><button className="button secondary" onClick={exportCsv} disabled={!filtered.length}><Download size={16} />Exportar CSV</button><button className="button" disabled={!data.blocks.length} onClick={() => setForm(true)}><Plus size={17} />{page === 'disease' ? 'Nueva observación' : 'Registrar actividad'}</button></div></div>
-    {module && <div className={`operation-banner operation-${page}`}><span className={`stat-icon ${module.color}`}><module.icon size={31} /></span><div><span>HISTORIAL DE {module.title.toLocaleUpperCase('es')}</span><strong>{filtered.length} {filtered.length === 1 ? 'actividad registrada' : 'actividades registradas'}</strong><p>Conoce lo que se ha hecho y conserva cada detalle.</p></div><button className="button secondary small" onClick={() => navigate('maps')}>Explorar mapas<ArrowUpRight size={15} /></button></div>}
+    <div className="page-heading"><div><span className="eyebrow">{module?.eyebrow ?? 'ACTIVIDAD DE CAMPO'}</span><h1>{module?.title ?? 'Reportes y analítica'}</h1><p>{module?.subtitle ?? 'Consulta el consumo de agua, compara la ejecución con lo planificado y exporta el historial de labores.'}</p></div><div className="heading-buttons"><button className="button secondary" onClick={() => void exportCsv()} disabled={!filtered.length || exporting}><Download size={16} />{exporting ? 'Exportando…' : 'Exportar CSV'}</button><button className="button" disabled={!data.blocks.length} onClick={() => setForm(true)}><Plus size={17} />{page === 'disease' ? 'Nueva observación' : 'Registrar actividad'}</button></div></div>
+    {module && <div className={`operation-banner operation-${page}`}><span className={`stat-icon ${module.color}`}><module.icon size={31} /></span><div><span>HISTORIAL DE {module.title.toLocaleUpperCase('es')}</span><strong>{total} {history.total === 1 ? 'actividad registrada' : 'actividades registradas'}</strong><p>Conoce lo que se ha hecho y conserva cada detalle.</p></div><button className="button secondary small" onClick={() => navigate('maps')}>Explorar mapas<ArrowUpRight size={15} /></button></div>}
     {page === 'reports' && <><ReportOverview /><WaterUsageAnalyticsPanel /></>}
-    <div className="toolbar"><div className="tabs"><button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><ClipboardList size={16} />Historial<span>{filtered.length}</span></button>{module && <button className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}><CalendarDays size={16} />Trabajo programado{mode === 'demo' && <Badge tone="neutral">Demo</Badge>}</button>}</div></div>
+    <div className="toolbar"><div className="tabs"><button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><ClipboardList size={16} />Historial<span>{total}</span></button>{module && <button className={tab === 'plans' ? 'active' : ''} onClick={() => setTab('plans')}><CalendarDays size={16} />Trabajo programado{mode === 'demo' && <Badge tone="neutral">Demo</Badge>}</button>}</div></div>
     {tab === 'plans' && module ? scheduledTasks.length ? <div className="planned-work">{scheduledTasks.map(task => {
       const location = data.blocks.find(item => item.id === task.blockId)?.code ?? data.fields.find(item => item.id === task.fieldId)?.name;
       return <Panel key={task.id}>
@@ -587,7 +611,8 @@ function OperationsHistory({ page }: { page: Page }) {
       </Panel>;
     })}</div> : <Panel><Empty title="Sin trabajo programado" description="Aquí aparecen las tareas de esta actividad asignadas en la finca." /></Panel> : <>
     <div className="record-filters">{!module && <label>Actividad<select value={type} onChange={event => setType(event.target.value)}><option value="all">Todas las actividades</option>{Object.entries(eventLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}<label>Bloque<select value={block} onChange={event => setBlock(event.target.value)}><option value="all">Todos los bloques</option>{data.blocks.map(item => <option key={item.id} value={item.id}>{item.code}</option>)}</select></label><label>Desde<input type="date" value={from} onChange={event => setFrom(event.target.value)} max={to || undefined} /></label><label>Hasta<input type="date" value={to} onChange={event => setTo(event.target.value)} min={from || undefined} /></label>{(type !== 'all' || block !== 'all' || from || to) && <button className="text-button" onClick={() => { setType('all'); setBlock('all'); setFrom(''); setTo(''); }}>Limpiar</button>}</div>
-    <Panel><div className="table-wrap"><table><thead><tr><th>Actividad</th><th>Ubicación</th><th>Fecha y hora</th><th>Notas</th><th>Detalle</th></tr></thead><tbody>{filtered.map(event => <tr key={event.id}><td><span className="table-title"><EventIcon event={event} />{eventLabels[event.eventType]}</span></td><td>{event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}<small className="table-subtitle">{event.row?.rowCode ?? 'Todo el bloque'}</small></td><td className="nowrap">{new Date(event.occurredAt).toLocaleDateString('es-CO')}<small className="table-subtitle">{new Date(event.occurredAt).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</small></td><td className="notes-cell">{event.notes || 'Sin notas'}</td><td><button className="icon-button" aria-label={`Ver actividad ${event.id}`} onClick={() => setSelected(event)}><Eye size={18} /></button></td></tr>)}</tbody></table>{!filtered.length && <Empty title="Cada registro es una semilla" description="No hay actividades con estos filtros. Registra la primera o cambia la búsqueda." />}</div><div className="table-pagination"><span>{filtered.length} registros{mode === 'demo' ? ' de demostración' : ''}</span><span>Fechas en la zona horaria de tu dispositivo</span></div></Panel>
+    <Panel><div className="table-wrap"><table><thead><tr><th>Actividad</th><th>Ubicación</th><th>Fecha y hora</th><th>Notas</th><th>Detalle</th></tr></thead><tbody>{filtered.map(event => <tr key={event.id}><td><span className="table-title"><EventIcon event={event} />{eventLabels[event.eventType]}</span></td><td>{event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}<small className="table-subtitle">{event.row?.rowCode ?? 'Todo el bloque'}</small></td><td className="nowrap">{new Date(event.occurredAt).toLocaleDateString('es-CO')}<small className="table-subtitle">{new Date(event.occurredAt).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</small></td><td className="notes-cell">{event.notes || 'Sin notas'}</td><td><button className="icon-button" aria-label={`Ver actividad ${event.id}`} onClick={() => setSelected(event)}><Eye size={18} /></button></td></tr>)}</tbody></table>{history.error ? <Empty title="No se pudo cargar el historial" description={history.error} action={<button className="button secondary" onClick={history.retry}>Reintentar</button>} />
+      : history.loading ? <Loading /> : !filtered.length && <Empty title="Cada registro es una semilla" description="No hay actividades con estos filtros. Registra la primera o cambia la búsqueda." />}</div><div className="table-pagination"><span>{history.hasMore ? `Mostrando ${filtered.length} de ${total}` : total} registros{mode === 'demo' ? ' de demostración' : ''}</span>{history.hasMore && <button className="button secondary small" disabled={history.loadingMore} onClick={() => void history.loadMore()}>{history.loadingMore ? 'Cargando…' : 'Cargar más'}</button>}<span>Fechas en la zona horaria de tu dispositivo</span></div></Panel>
     {module && <p className="page-note">Este historial muestra los eventos de campo y sus notas. Consulta los registros estructurados en el módulo de la actividad.</p>}
     </>}
     {form && <EventForm key={page} initialType={module?.type} onClose={() => setForm(false)} />}

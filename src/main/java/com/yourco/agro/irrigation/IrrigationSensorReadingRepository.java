@@ -7,6 +7,7 @@ import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 interface IrrigationSensorReadingRepository extends Repository<SensorReading, Long> {
@@ -23,9 +24,23 @@ interface IrrigationSensorReadingRepository extends Repository<SensorReading, Lo
     """;
   String NEWEST_FIRST = " order by r.recordedAt desc, r.id desc";
 
-  @Query(READINGS + " where s.id = :sectorId and" + ADMISSIBLE + NEWEST_FIRST)
-  List<SectorReading> findNewest(@Param("sectorId") Long sectorId, @Param("maxMoisture") double maxMoisture,
-                                 Limit limit);
+  /** The newest admissible readings of each sector, up to the limit per sector. */
+  @Query("""
+    select new com.yourco.agro.irrigation.IrrigationSensorReadingRepository$SectorReading(
+      s.id, d.id, r.id, r.recordedAt, r.soilMoisture)
+    from IrrigationSector s
+    join SensorDevice d on d.id = s.sensorDeviceId
+    join lateral (
+      select newest.id as id, newest.recordedAt as recordedAt, newest.soilMoisture as soilMoisture
+      from SensorReading newest
+      where newest.device.id = s.sensorDeviceId and newest.recordedAt >= s.createdAt
+        and newest.recordedAt <= instant and newest.soilMoisture between 0 and :maxMoisture
+      order by newest.recordedAt desc, newest.id desc limit :perSector) r
+    where s.id in :sectorIds and d.active = true
+    order by s.id, r.recordedAt desc, r.id desc
+    """)
+  List<SectorReading> findNewestBySector(@Param("sectorIds") Collection<Long> sectorIds,
+                                         @Param("maxMoisture") double maxMoisture, @Param("perSector") int perSector);
 
   @Query(READINGS + " where s.id = :sectorId and r.recordedAt < :before and" + ADMISSIBLE + NEWEST_FIRST)
   List<SectorReading> findNewestBefore(@Param("sectorId") Long sectorId, @Param("maxMoisture") double maxMoisture,

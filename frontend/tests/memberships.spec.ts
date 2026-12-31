@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { mockEventHistory } from './support/event-history';
 
 for (const outcome of ['confirmed', 'lost'] as const) {
   test(`team retries only the list after a ${outcome} membership response`, async ({ page }) => {
@@ -27,6 +28,7 @@ for (const outcome of ['confirmed', 'lost'] as const) {
       }
       return route.fulfill({ json: [] });
     });
+    await mockEventHistory(page);
 
     await page.goto('/#settings');
     await page.getByRole('button', { name: 'Equipo y permisos' }).click();

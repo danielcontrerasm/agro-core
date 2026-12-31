@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, CalendarCheck2, ChartNoAxesCombined, ChevronDown, ChevronRight, Droplets, FlaskConical, HeartPulse, Leaf, Maximize2, Plus, Sprout, TriangleAlert, Wheat, Bug, CloudSun, MapPin, Wind } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
+import { useEventHistory } from '../useEventHistory';
 import { farmMetrics, number, eventLabels, statusLabels, todayTasks } from '../lib/domain';
 import { demoAnalytics, readDemo } from '../lib/demo';
 import { readIrrigationDemo, withIrrigation } from '../lib/irrigation';
@@ -22,8 +23,10 @@ export function EventIcon({ event }: { event: FieldEvent }) {
 }
 
 export function EventList({ limit = 4 }: { limit?: number }) {
-  const { data, navigate, search } = useApp();
-  const events = [...data.events].filter(event => `${eventLabels[event.eventType]} ${event.notes} ${event.block?.code ?? event.row?.block.code}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).sort((first, second) => second.occurredAt.localeCompare(first.occurredAt)).slice(0, limit);
+  const { navigate, search } = useApp();
+  const { events, loading, error, retry } = useEventHistory({ search }, limit);
+  if (error) return <Empty title="No se pudo cargar la actividad" description={error} action={<LinkButton onClick={retry}>Reintentar</LinkButton>} />;
+  if (loading) return <p className="muted" role="status">Cargando actividades…</p>;
   return events.length ? <div className="activity-list">{events.map(event => <button className="activity-row" key={event.id} onClick={() => navigate('reports')}><EventIcon event={event} /><span><strong>{eventLabels[event.eventType]}</strong><small>{new Date(event.occurredAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })} · {event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}</small></span><ChevronRight size={15} /></button>)}</div> : <Empty title="Un nuevo comienzo" description="Las actividades de tu finca aparecerán aquí cuando las registres." />;
 }
 
@@ -95,6 +98,8 @@ export default function Dashboard() {
   useEffect(() => { setMapTab(mode === 'demo' ? 'health' : 'satellite'); }, [mode, farmId]);
 
   const metrics = farmMetrics(data);
+  const activity = useEventHistory({}, 1);
+  const observations = useEventHistory({ eventTypes: ['SCOUTING_OBSERVATION'] }, 1);
   const demo = mode === 'demo';
   const hasArea = data.fields.some(field => field.areaHa != null) || data.blocks.some(block => block.areaHa != null);
   const hasPlantEstimates = data.rows.some(row => row.plantsEstimated != null);
@@ -135,11 +140,11 @@ export default function Dashboard() {
   const stats = general ? [
     { icon: MapPin, color: 'green', label: 'Área total', value: hasArea ? `${number(metrics.area, 1)} ha` : '—', note: `${data.fields.length} campos` },
     { icon: Sprout, color: 'green', label: 'Plantas estimadas', value: hasPlantEstimates ? number(metrics.plants) : '—', note: `${data.rows.length} surcos` },
-    { icon: HeartPulse, color: 'green', label: demo ? 'Salud del cultivo' : 'Observaciones sanitarias', value: demo ? '72%' : number(metrics.observations), note: demo ? 'Saludable' : 'Registros de la finca' },
+    { icon: HeartPulse, color: 'green', label: demo ? 'Salud del cultivo' : 'Observaciones sanitarias', value: demo ? '72%' : observations.total == null ? '—' : number(observations.total), note: demo ? 'Saludable' : 'Registros de la finca' },
     { icon: ChartNoAxesCombined, color: 'blue', label: demo ? 'Producción estimada' : 'Registros de cosecha', value: demo ? '38,5 t/ha' : harvestToDate ? number(harvestToDate.length) : '—', note: demo ? 'Promedio de la finca' : 'Hasta la fecha seleccionada' },
     { icon: TriangleAlert, color: 'red', label: demo ? 'Zonas en alerta' : 'Alertas abiertas', value: demo ? '18 ha' : alertCount == null ? '—' : number(alertCount), note: 'Requieren atención' },
   ] : [
-    { icon: HeartPulse, color: 'green', label: demo ? 'Salud de la finca' : 'Observaciones sanitarias', value: demo ? '84%' : number(metrics.observations), note: demo ? '↑ 6% vs. semana anterior' : 'Observaciones históricas registradas' },
+    { icon: HeartPulse, color: 'green', label: demo ? 'Salud de la finca' : 'Observaciones sanitarias', value: demo ? '84%' : observations.total == null ? '—' : number(observations.total), note: demo ? '↑ 6% vs. semana anterior' : 'Observaciones históricas registradas' },
     { icon: ChartNoAxesCombined, color: 'green', label: 'Producción (mes)', value: demo ? '126,4 t' : (monthlyQuantities && formatQuantities(monthlyQuantities)) || '—', note: demo ? '↑ 12% vs. mes anterior' : monthlyHarvest ? `${number(monthlyHarvest.length)} registros de cosecha` : 'Datos de cosecha no disponibles' },
     { icon: Droplets, color: 'blue', label: demo ? 'Agua hoy' : 'Agua aplicada', value: demo ? '186 m³' : water ? `${number(water.actualVolumeM3, 2)} m³` : '—', note: demo ? '↓ 18% vs. ayer' : water ? `${number(water.measuredVolumeM3, 2)} m³ medidos · ${number(water.estimatedVolumeM3, 2)} m³ estimados` : 'Fecha seleccionada' },
     { icon: TriangleAlert, color: 'red', label: demo ? 'Alertas críticas' : 'Alertas abiertas', value: demo ? '7' : alertCount == null ? '—' : number(alertCount), note: demo ? '↓ 3 vs. semana anterior' : 'Requieren seguimiento' },
@@ -174,7 +179,7 @@ export default function Dashboard() {
       </div> : <DashboardAlerts demo={demo} openAlerts={alertCount} navigate={navigate} />}
     </div>
     {!general && <div className="dashboard-lower-grid"><DashboardWork tasks={demo ? pending : work} data={data} demo={demo} navigate={navigate} /><ProductionCard blocks={data.blocks} demo={demo} quantities={monthlyQuantities} harvestByBlock={harvestByBlock} navigate={navigate} />{demo ? <DemoCostsCard /> : role === 'ADMIN' && <CostsCard />}<AiCard demo={demo} navigate={navigate} /></div>}
-    <div className="dashboard-history-grid"><Panel title="Actividad reciente" action={<LinkButton onClick={() => navigate('reports')}>Ver todo</LinkButton>}><EventList limit={3} /></Panel><Panel title={demo ? 'Evolución de la salud del cultivo' : 'Historial de la finca'} action={demo && <Badge tone="neutral">Últimos 6 meses · Ejemplo</Badge>}>{demo ? <LineChart /> : <div className="dashboard-empty-summary"><strong>{number(data.events.length)}</strong><span>actividades registradas</span><p>Los próximos registros construirán la historia de tu cultivo.</p></div>}</Panel>{general ? <AiCard demo={demo} navigate={navigate} /> : <Panel title="Centro agronómico" action={<LinkButton onClick={() => navigate('insights')}>Explorar</LinkButton>}><div className="dashboard-guidance"><span className="icon-tile green"><Leaf size={21} /></span><div><Badge tone="green">BUENAS PRÁCTICAS</Badge><h4>Observar es el primer paso.</h4><p>Un recorrido de inspección ayuda a identificar qué áreas necesitan revisión.</p><button className="text-button" onClick={() => navigate('disease')}>Registrar observación<ArrowUpRight size={14} /></button></div></div></Panel>}</div>
+    <div className="dashboard-history-grid"><Panel title="Actividad reciente" action={<LinkButton onClick={() => navigate('reports')}>Ver todo</LinkButton>}><EventList limit={3} /></Panel><Panel title={demo ? 'Evolución de la salud del cultivo' : 'Historial de la finca'} action={demo && <Badge tone="neutral">Últimos 6 meses · Ejemplo</Badge>}>{demo ? <LineChart /> : <div className="dashboard-empty-summary"><strong>{activity.total == null ? '—' : number(activity.total)}</strong><span>actividades registradas</span><p>Los próximos registros construirán la historia de tu cultivo.</p></div>}</Panel>{general ? <AiCard demo={demo} navigate={navigate} /> : <Panel title="Centro agronómico" action={<LinkButton onClick={() => navigate('insights')}>Explorar</LinkButton>}><div className="dashboard-guidance"><span className="icon-tile green"><Leaf size={21} /></span><div><Badge tone="green">BUENAS PRÁCTICAS</Badge><h4>Observar es el primer paso.</h4><p>Un recorrido de inspección ayuda a identificar qué áreas necesitan revisión.</p><button className="text-button" onClick={() => navigate('disease')}>Registrar observación<ArrowUpRight size={14} /></button></div></div></Panel>}</div>
     {eventOpen && <EventForm onClose={() => setEventOpen(false)} />}
     <button className="dashboard-quick-action" onClick={() => setEventOpen(true)} disabled={!data.blocks.length}><Plus size={16} />Registrar actividad</button>
   </div>;

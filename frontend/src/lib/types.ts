@@ -11,8 +11,10 @@ export interface Field { id: number; name: string; farm: Farm; areaHa?: number; 
 export interface Block { id: number; code: string; field: Field; crop: string; cropId?: number; variety?: string; varietyId?: number; areaHa?: number; geom?: PolygonGeometry }
 export interface Row { id: number; rowCode: string; block: Block; geom?: LineStringGeometry; lengthM?: number; plantSpacingM?: number; plantsEstimated?: number }
 export type EventType = 'SCOUTING_OBSERVATION' | 'TREATMENT_APPLICATION' | 'FERTILIZER_APPLICATION' | 'IRRIGATION_EVENT' | 'HANDLING_EVENT' | 'SOIL_SAMPLE' | 'HARVEST_EVENT';
+/** The location that an event names. The event history leaves out geometries. */
+export type EventBlock = Pick<Block, 'id' | 'code'> & { field: Pick<Field, 'id' | 'name'> & { farm: Pick<Farm, 'id'> } };
 export interface FieldEvent {
-  id: number; eventType: EventType; occurredAt: string; notes?: string; block?: Block; row?: Row;
+  id: number; eventType: EventType; occurredAt: string; notes?: string; block?: EventBlock; row?: Pick<Row, 'id' | 'rowCode'> & { block: EventBlock };
   createdByUserId: number; plantIndexStart?: number; plantIndexEnd?: number;
   observation?: { severity?: number; symptoms?: string; suspectedCatalogId?: number };
   legacyObservation?: import('./legacy-observation').LegacyObservation;
@@ -25,6 +27,7 @@ export interface HarvestTotal { unit: string | null; harvestedQuantity: number; 
 export interface AnalyticsFeature { type: 'Feature'; geometry: PolygonGeometry; properties: { blockId: number; blockCode: string; crop: string; areaHa?: number; soilMoisture?: number; airHumidity?: number; airTemperature?: number; soilTemperature?: number; nitrogen?: number; phosphorus?: number; potassium?: number; ph?: number; growthStage?: string; estimatedYield: number | null; harvestedQuantity: number | null; harvestByUnit?: HarvestTotal[]; maxHealthSeverity?: number; healthStatus?: import('./inspections').HealthStatus; conditionStatus: 'DRY' | 'OPTIMAL' | 'WET' | 'NO_DATA'; pestRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'NO_DATA' } }
 export interface AnalyticsLayer { type: 'FeatureCollection'; features: (Omit<AnalyticsFeature, 'properties'> & { properties: Omit<AnalyticsFeature['properties'], 'conditionStatus'> & { conditionStatus: AnalyticsFeature['properties']['conditionStatus'] | import('./irrigation').MoistureCondition | 'MULTIPLE_SECTORS'; soilAnalysis?: import('./fertilization').Analysis | null; irrigationSectors?: import('./irrigation').IrrigationSector[] } })[] }
 export interface DashboardAnalytics { blocks: number; fertilizer_quantity: number; water_volume: number; harvested_quantity: number | null; harvestByUnit?: HarvestTotal[]; health_observations: number; openAlerts: number; connectedDevices: number; }
+/** events has only the demo events. The events of a connected farm are read in pages with useEventHistory. */
 export interface FarmData { farms: Farm[]; fields: Field[]; blocks: Block[]; rows: Row[]; events: FieldEvent[] }
 export type TaskStatus = 'pending' | 'progress' | 'review' | 'completed' | 'blocked';
 export type Activity = 'fertilization' | 'irrigation' | 'scouting' | 'planting' | 'harvest';

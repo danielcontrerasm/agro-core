@@ -8,6 +8,7 @@ import com.yourco.agro.events.controller.EventController;
 import com.yourco.agro.events.controller.LegacyObservationController;
 import com.yourco.agro.events.repo.FieldEventRepository;
 import com.yourco.agro.events.repo.ObservationDetailRepository;
+import com.yourco.agro.events.service.EventHistoryService;
 import com.yourco.agro.events.service.EventService;
 import com.yourco.agro.events.service.LegacyObservationService;
 import com.yourco.agro.farm.repo.BlockRepository;
@@ -44,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({LegacyObservationController.class, EventController.class})
-@Import({SecurityConfig.class, FarmAccess.class, LegacyObservationService.class, EventService.class,
+@Import({SecurityConfig.class, FarmAccess.class, LegacyObservationService.class, EventService.class, EventHistoryService.class,
   LegacyObservationApiTest.DatabaseConfig.class})
 @Transactional
 class LegacyObservationApiTest {

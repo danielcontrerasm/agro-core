@@ -9,6 +9,7 @@ import { verifyFertilizationConcurrentSave, verifyFertilizationMonthlySchedule, 
 import { attachDemoPhoto, walkthrough } from '../qa/walkthrough';
 import type { FertilizationApplication, FertilizationData } from '../src/lib/fertilization';
 import { localDate } from '../src/lib/domain';
+import { mockEventHistory } from './support/event-history';
 
 const day = (daysAgo: number) => new Date(Date.now() - 86_400_000 * daysAgo).toISOString().slice(0, 10);
 
@@ -123,6 +124,7 @@ test('live workers load analyses without manager-only requests and submit CSRF-p
     }
     await route.fulfill({ status: path.endsWith('/fertilization/analyses') ? 201 : 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await mockEventHistory(page);
   await page.goto('/#fertilization');
   await expect(page.locator('.environment-bar')).toContainText('Conectado a tu finca');
   await page.getByRole('button', { name: 'Nuevo análisis', exact: true }).click();

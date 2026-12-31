@@ -141,11 +141,11 @@ export default function App() {
     }
     try {
       const current = nextProfile ?? await api.me();
-      const [farms, fields, blocks, rows, events, savedTasks] = await Promise.all([api.farms(), api.fields(), api.blocks(), api.rows(), api.events(), api.tasks()]);
+      const [farms, fields, blocks, rows, savedTasks] = await Promise.all([api.farms(), api.fields(), api.blocks(), api.rows(), api.tasks()]);
       if (requestId === liveRequest.current) {
         setProfile(current);
         setLiveTasks(savedTasks);
-        setAllData({ farms, fields, blocks, rows, events });
+        setAllData({ farms, fields, blocks, rows, events: [] });
         setFarmId(previous => farms.some(farm => farm.id === previous) ? previous : farms[0]?.id ?? 0);
       }
       return current;
