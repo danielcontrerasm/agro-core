@@ -33,12 +33,13 @@ public class CycleTimelineService {
   private final PlantingEstablishmentCheckRepository checks;
   private final ResowingRepository resowings;
   private final PlantingTaskRepository farmTasks;
+  private final PreparationTaskRepository preparations;
 
   CycleTimelineService(FarmAccess access, CropCycleRepository cycles, CropCycleSiteAssessmentRepository assessments,
                        CropCycleStageHistoryRepository stages, PlantingMaterialLotRepository materialLots,
                        PlantingPlanRepository plans, PlantingExecutionRepository executions,
                        PlantingEstablishmentCheckRepository checks, ResowingRepository resowings,
-                       PlantingTaskRepository farmTasks) {
+                       PlantingTaskRepository farmTasks, PreparationTaskRepository preparations) {
     this.access = access;
     this.cycles = cycles;
     this.assessments = assessments;
@@ -49,6 +50,7 @@ public class CycleTimelineService {
     this.checks = checks;
     this.resowings = resowings;
     this.farmTasks = farmTasks;
+    this.preparations = preparations;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -66,6 +68,7 @@ public class CycleTimelineService {
     assessments.findByCycleId(cycleId).ifPresent(assessment -> addAssessment(records, assessment));
     addMaterial(records, cycleId, cyclePlans, cycleResowings);
     addPlans(records, cyclePlans);
+    addTasks(records, cycleId, cyclePlans);
     addFieldWork(records, cycleId);
     cycleResowings.forEach(resowing -> addResowing(records, resowing));
 
@@ -119,7 +122,11 @@ public class CycleTimelineService {
           null, label, plan.getDecisionReason(), decisionPosition(plan.getCanceledAt(), plan.getCreatedAt())));
       }
     }
-    var taskIds = cyclePlans.stream().map(PlantingPlan::getTaskId).filter(Objects::nonNull).toList();
+  }
+
+  private void addTasks(List<TimelineRecord> records, long cycleId, List<PlantingPlan> cyclePlans) {
+    var taskIds = Stream.concat(cyclePlans.stream().map(PlantingPlan::getTaskId).filter(Objects::nonNull),
+      preparations.findTaskId(cycleId).stream()).toList();
     for (var task : farmTasks.findByIdIn(taskIds)) {
       records.add(new TimelineRecord(EntryType.TASK_CREATED, task.getId(), null, task.getCreatedAt(), task.getCreatedByUserId(),
         null, "Tarea #" + task.getId() + " · " + task.getTitle() + " · Programada: " + date(task.getScheduledDate()), null,

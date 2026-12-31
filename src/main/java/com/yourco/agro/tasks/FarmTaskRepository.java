@@ -26,7 +26,8 @@ interface FarmTaskRepository extends JpaRepository<FarmTask, Long> {
     left join PlantingResowing r on r.taskId = t.id
     left join PlantingEstablishmentCheck mortality on mortality.id = r.checkId
     left join PlantingPlan p on p.taskId = t.id
-    left join CropCycle c on c.id = p.cycleId
+    left join PlantingPreparationTask preparation on preparation.taskId = t.id
+    left join CropCycle c on c.id = coalesce(p.cycleId, preparation.cycleId)
     """;
   // An OR here made PostgreSQL underestimate manager results and probe each planting table per task.
   String VISIBLE = """

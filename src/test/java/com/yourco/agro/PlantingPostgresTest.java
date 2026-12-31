@@ -986,6 +986,110 @@ class PlantingPostgresTest {
       .andExpect(status().isNotFound());
   }
 
+  @Test
+  void preparationTaskTakesItsDateFromTheCalendarAndIsCreatedOnce() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    long secondRule = createCalendarRule(cropId, "Renovación", 20);
+    createCalendarRule(cropId, "Sin preparación", 0);
+    String path = "planting/cycles/" + cycleId + "/preparation-task";
+    var worker = addMember("Operario de preparación", "WORKER");
+    var options = readPreparation(worker);
+    assertThat(options.required("task").isNull()).isTrue();
+    assertThat(options.required("options")).extracting(option -> option.required("seasonName").asText())
+      .containsExactly("Continua", "Renovación");
+    var request = Map.of("calendarId", ruleId, "responsibleId", worker.id());
+    writeAs(worker, path, request).andExpect(status().isForbidden());
+
+    var responses = submitConcurrently(path, request, path, request);
+    assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactly(201, 201);
+    var created = json.readTree(responses.get(0).getContentAsByteArray());
+    assertThat(json.readTree(responses.get(1).getContentAsByteArray())).isEqualTo(created);
+    assertThat(queries.value("SELECT count(*) FROM farm_task WHERE farm_id=?", Long.class, farmId)).isOne();
+    var task = readAssignedTask(worker, created.required("taskId").asLong());
+    assertThat(task.required("date").asText()).isEqualTo(FarmBusinessDate.today().plusDays(15).toString());
+    assertThat(task.required("blockId").asLong()).isEqualTo(blockId);
+    assertThat(task.required("instructions").asText()).contains("Continua", "15 días");
+    write(path, Map.of("calendarId", secondRule, "responsibleId", worker.id())).andExpect(status().isConflict());
+    write(path, Map.of("calendarId", ruleId, "responsibleId", responsibleId)).andExpect(status().isConflict());
+
+    // The task keeps the rule it came from when the calendar changes.
+    queries.execute("UPDATE planting_calendar SET preparation_lead_days=40, active=false WHERE id=?", ruleId);
+    assertThat(save(path, request, 201)).isEqualTo(created);
+    assertThat(readPreparation(worker).required("task").required("preparationLeadDays").asInt()).isEqualTo(15);
+    assertThat(readTimeline(worker, cycleId)).extracting(entry -> entry.required("type").asText()).contains("TASK_CREATED");
+    assertThat(readAssignedTask(worker, created.required("taskId").asLong()).has("plantingHasExecution")).isFalse();
+  }
+
+  @Test
+  void preparationTaskRejectsRulesThatDoNotApplyAndCyclesAlreadyPlantedOrClosed() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long withoutLead = createCalendarRule(cropId, "Sin preparación", 0);
+    long otherCrop = createCalendarRule(createCrop("OTRO-CULTIVO"), "Otro cultivo", 10);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    String path = "planting/cycles/" + cycleId + "/preparation-task";
+    for (long invalid : List.of(withoutLead, otherCrop, Long.MAX_VALUE)) {
+      write(path, Map.of("calendarId", invalid, "responsibleId", responsibleId)).andExpect(status().isBadRequest());
+    }
+    write(path, Map.of("calendarId", ruleId)).andExpect(status().isBadRequest());
+    var outsider = users.register(new AuthDtos.RegisterRequest("Persona externa", UUID.randomUUID() + "@example.com",
+      "test-password-123"));
+    var request = Map.of("calendarId", ruleId, "responsibleId", responsibleId);
+    write(path, Map.of("calendarId", ruleId, "responsibleId", outsider.id())).andExpect(status().isBadRequest());
+    writeAs(outsider, path, request).andExpect(status().isForbidden());
+    queries.execute("UPDATE crop_cycle SET planted_on=? WHERE id=?", FIRST_DAY, cycleId);
+    write(path, request).andExpect(status().isConflict());
+    queries.execute("UPDATE crop_cycle SET planted_on=NULL, status='CANCELED' WHERE id=?", cycleId);
+    write(path, request).andExpect(status().isConflict());
+    assertThat(queries.value("SELECT count(*) FROM farm_task WHERE farm_id=?", Long.class, farmId)).isZero();
+  }
+
+  @Test
+  void closingBlocksUnfinishedPreparationAndKeepsReviewedWorkApprovable() throws Exception {
+    long cropId = prepareCalendarCycle(30);
+    long ruleId = createCalendarRule(cropId, "Continua", 15);
+    long taskId = save("planting/cycles/" + cycleId + "/preparation-task",
+      Map.of("calendarId", ruleId, "responsibleId", responsibleId), 201).required("taskId").asLong();
+    String stages = "planting/cycles/" + cycleId + "/stages";
+    save(stages, Map.of("stage", "CLOSED", "observedOn", FarmBusinessDate.today()), 201);
+    var blocked = readAssignedTask(farmOwner, taskId);
+    assertThat(blocked.required("status").asText()).isEqualTo("blocked");
+    assertThat(blocked.required("notes").asText()).isEqualTo("Preparación bloqueada por cierre del ciclo.");
+    updateTask(blocked, "progress").andExpect(status().isConflict());
+
+    cycleId = createHistoricalCycle("CICLO-REVISION");
+    queries.execute("UPDATE crop_cycle SET crop_catalog_id=? WHERE id=?", cropId, cycleId);
+    long reviewId = save("planting/cycles/" + cycleId + "/preparation-task",
+      Map.of("calendarId", ruleId, "responsibleId", responsibleId), 201).required("taskId").asLong();
+    updateTask(readAssignedTask(farmOwner, reviewId), "progress").andExpect(status().isOk());
+    updateTask(readAssignedTask(farmOwner, reviewId), "review").andExpect(status().isOk());
+    save("planting/cycles/" + cycleId + "/stages", Map.of("stage", "CLOSED", "observedOn", SECOND_DAY), 201);
+    var review = readAssignedTask(farmOwner, reviewId);
+    assertThat(review.required("status").asText()).isEqualTo("review");
+    updateTask(review, "progress").andExpect(status().isConflict());
+    updateTask(review, "completed").andExpect(status().isOk());
+  }
+
+  private long prepareCalendarCycle(int daysUntilPlanting) throws Exception {
+    long cropId = createCrop("PLATANO-PREP");
+    var plantingStart = FarmBusinessDate.today().plusDays(daysUntilPlanting);
+    queries.execute("UPDATE farm SET region='Magdalena' WHERE id=?", farmId);
+    queries.execute("UPDATE crop_cycle SET crop_catalog_id=?, planned_planting_from=?, planned_planting_to=? WHERE id=?",
+      cropId, plantingStart, plantingStart.plusDays(5), cycleId);
+    return cropId;
+  }
+
+  private long createCalendarRule(long cropId, String seasonName, int leadDays) throws Exception {
+    return save("planting-calendars", Map.of("farmId", farmId, "region", "Magdalena", "cropId", cropId,
+      "seasonName", seasonName, "perennial", true, "preparationLeadDays", leadDays), 201).required("id").asLong();
+  }
+
+  private JsonNode readPreparation(AuthDtos.User reader) throws Exception {
+    var response = mvc.perform(get("/api/v1/planting/cycles/" + cycleId + "/preparation-task")
+        .with(authentication(principal(reader)))).andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsByteArray());
+  }
+
   private void stampHour(int hour, String update, long recordId) {
     var moment = FarmBusinessDate.startOf(FIRST_DAY).plus(hour, java.time.temporal.ChronoUnit.HOURS)
       .atOffset(java.time.ZoneOffset.UTC);

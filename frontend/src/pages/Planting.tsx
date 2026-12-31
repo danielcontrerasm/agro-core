@@ -46,6 +46,7 @@ import {
 } from '../lib/planting';
 import { csvCell, localDate } from '../lib/domain';
 import PlantingFollowup from '../components/PlantingFollowup';
+import PlantingPreparation from '../components/PlantingPreparation';
 import PlantingTimeline from '../components/PlantingTimeline';
 import FarmMap from '../components/FarmMap';
 import PhotoGallery from '../components/PhotoGallery';
@@ -930,7 +931,13 @@ export default function Planting() {
     if (mode === 'demo' && payload.stage === 'CLOSED' && !isHistorical) {
       const canceledTasks = new Set(cycleResowings.filter(record => record.status === 'SCHEDULED').map(record => String(record.taskId)));
       const planTasks = new Map(selectedPlans.filter(plan => plan.taskId).map(plan => [String(plan.taskId), plan.id]));
+      const preparationTaskId = planting.preparations?.[selectedCycle.id]?.taskId;
       app.setTasks(previous => previous.map(task => {
+        if (task.id === preparationTaskId) {
+          if (['completed', 'review'].includes(task.status)) return { ...task, plantingClosed: true };
+          return { ...task, plantingClosed: true, status: 'blocked', notes: task.notes || 'Preparación bloqueada por cierre del ciclo.',
+            version: (task.version ?? 0) + 1 };
+        }
         if (canceledTasks.has(task.id)) {
           return { ...task, status: 'blocked', resowingStatus: 'CANCELED', version: (task.version ?? 0) + 1 };
         }
@@ -1101,6 +1108,8 @@ export default function Planting() {
         </div>}
 
         {detailTab === 'material' && <CycleMaterials materials={cycleMaterials} canManage={canManage && cycleOpen} onDecide={openMaterialDecision} />}
+        {detailTab === 'plan' && <PlantingPreparation key={selectedCycle.id} cycle={selectedCycle} assignees={members}
+          demoTask={planting.preparations?.[selectedCycle.id]} onDemoChange={applyDemo} />}
         {detailTab === 'plan' && <CyclePlans plans={selectedPlans} members={members} canManage={canManage && cycleOpen}
           canExecute={canOpenExecution} cycleOpen={cycleOpen} onDecide={openPlanDecision} onGenerateTask={generateTask} onExecute={openExecution} />}
         {detailTab === 'execution' && <CycleExecutions executions={selectedExecutions} plans={selectedPlans} />}

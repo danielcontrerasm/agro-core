@@ -52,7 +52,7 @@ export function csvCell(value: unknown) {
 
 export function plantingAllowsTransition(task: Task, status: Task['status']) {
   if (task.plantingClosed) {
-    return task.status === 'review' && status === 'completed' && task.plantingHasExecution === true;
+    return task.status === 'review' && status === 'completed' && task.plantingHasExecution !== false;
   }
   return task.plantingHasExecution !== false || (status !== 'review' && status !== 'completed');
 }

@@ -74,6 +74,18 @@ interface PlantingTaskRepository extends Repository<FarmTask, Long> {
     """)
   int blockScheduledResowingTasks(@Param("cycleId") Long cycleId);
 
+  // Work already sent to review can still be approved. Its version changes so a simultaneous PATCH cannot resume it.
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query("""
+    update FarmTask t set
+      t.status = case when t.status = 'review' then 'review' else 'blocked' end,
+      t.notes = case when t.status = 'review' then t.notes
+        else coalesce(nullif(t.notes, ''), 'Preparación bloqueada por cierre del ciclo.') end,
+      t.version = t.version + 1, t.updatedAt = instant
+    where t.status <> 'completed' and t.id in (select p.taskId from PlantingPreparationTask p where p.cycleId = :cycleId)
+    """)
+  int closePreparationTask(@Param("cycleId") Long cycleId);
+
   record PersonName(Long userId, String name) {}
 
   record TaskAssignment(Long assigneeId, String status) {}

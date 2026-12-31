@@ -736,6 +736,7 @@ public class PlantingService {
       if (isClosure) {
         plans.releaseCycleReservations(cycleId);
         farmTasks.closePlanTasks(cycleId);
+        farmTasks.closePreparationTask(cycleId);
         farmTasks.blockScheduledResowingTasks(cycleId);
         resowings.cancelScheduled(cycleId);
       }

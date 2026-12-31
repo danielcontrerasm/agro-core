@@ -28,7 +28,7 @@ public class TaskDtos {
     Long resowingCycleId, Long resowingCheckId, String resowingStatus,
     Long inspectionId, Long followupInspectionId, Boolean inspectionWorkActive,
     @JsonInclude(JsonInclude.Include.NON_NULL) Boolean fertilizationCanceled,
-    @Schema(description = "Solo para tareas de plan de siembra. El ciclo está cerrado o cancelado.")
+    @Schema(description = "Solo para tareas de plan de siembra y de preparación. El ciclo está cerrado o cancelado.")
     @JsonInclude(JsonInclude.Include.NON_NULL) Boolean plantingClosed,
     @Schema(description = "Solo para tareas de plan de siembra. Existe al menos una jornada registrada.")
     @JsonInclude(JsonInclude.Include.NON_NULL) Boolean plantingHasExecution) {}
