@@ -130,6 +130,29 @@ test('free simulation validates manual inputs and withdraws an estimate when the
   await expect(dialog.getByRole('alert')).not.toBeVisible();
 });
 
+test('CR-003 accepts both displayed weekly change limits and warns just outside them', async ({ page }) => {
+  await page.goto('/#irrigation');
+  await openWater(page).click();
+  const dialog = waterDialog(page);
+  await dialog.getByRole('button', { name: 'Simulación libre' }).click();
+  await dialog.getByLabel('Humedad volumétrica (%)').fill('19');
+  await dialog.getByLabel('Temperatura del suelo (°C)').fill('30');
+  const result = dialog.getByRole('region', { name: 'Resultado de la simulación' });
+  const change = dialog.getByLabel('Cambio de humedad (pp)');
+  for (const [value, outside] of [['-0.4043', true], ['-0.4042', false], ['0.4097', false], ['0.4098', true]] as const) {
+    await change.fill(value);
+    await dialog.getByRole('button', { name: 'Calcular estimación' }).click();
+    await expect(result).toBeVisible();
+    const warning = result.getByText('Fuera del rango de entrenamiento');
+    if (outside) {
+      await expect(warning).toBeVisible();
+      await expect(result.getByRole('listitem')).toContainText('Cambio de humedad (pp)');
+    } else {
+      await expect(warning, `Cambio semanal ${value} pp`).not.toBeVisible();
+    }
+  }
+});
+
 test('Water AI can retry a failed simulator download', async ({ page }) => {
   await page.route('**/lib/waterSimulation.ts*', route => route.abort(), { times: 1 });
   await page.goto('/#irrigation');
@@ -141,10 +164,12 @@ test('Water AI can retry a failed simulator download', async ({ page }) => {
 });
 
 async function mockConnectedWorker(page: Page) {
-  await page.clock.setFixedTime(new Date('2026-12-30T15:00:00Z'));
+  await page.clock.install({ time: new Date('2026-12-30T15:00:00Z') });
   const farms = [{ id: 21, name: 'Finca norte' }, { id: 22, name: 'Finca sur' }];
   const fields = farms.map(farm => ({ id: farm.id, name: farm.name, farm }));
   const blocks = fields.map(field => ({ id: field.id, code: 'B' + field.id, crop: 'Banano', field }));
+  blocks.push({ id: 31, code: 'N-UNO', crop: 'Banano', field: fields[0] },
+    { id: 32, code: 'N-DOS', crop: 'Banano', field: fields[0] });
   const reading = { id: 1, sectorId: 1, recordedAt: '2026-12-30T14:00:00Z', value: 28,
     unit: 'VWC_PERCENT', depthCm: 20, source: 'SENSOR', instrument: 'Sonda' } as const;
   const north: IrrigationSector = { id: 1, blockId: 21, name: 'Sector norte', areaHa: 2, system: 'Goteo',
@@ -158,6 +183,8 @@ async function mockConnectedWorker(page: Page) {
       latest: { ...reading, sectorId: 3, recordedAt: '2026-12-29T14:00:00Z' } },
     { ...north, id: 4, name: 'Sonda fallida', latest: { ...reading, sectorId: 4, calibrationFailed: true } },
     { ...north, id: 5, name: 'Sector sur', blockId: 22, latest: { ...reading, sectorId: 5, value: 31 } },
+    { ...north, id: 41, name: 'Sector espejo', blockId: 31, latest: { ...reading, id: 41, sectorId: 41 } },
+    { ...north, id: 42, name: 'Sector espejo', blockId: 32, latest: { ...reading, id: 42, sectorId: 42 } },
   ];
   const calls: string[] = [];
   await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
@@ -173,7 +200,8 @@ async function mockConnectedWorker(page: Page) {
     else if (url.pathname.endsWith('/fields')) json = fields;
     else if (url.pathname.endsWith('/blocks')) json = blocks;
     else if (url.pathname.endsWith('/irrigation')) {
-      const selected = sectors.filter(sector => sector.blockId === Number(url.searchParams.get('farmId')));
+      const farmId = Number(url.searchParams.get('farmId'));
+      const selected = sectors.filter(sector => blocks.some(block => block.id === sector.blockId && block.field.farm.id === farmId));
       json = { sectors: selected, measurements: selected.map(sector => sector.latest), plans: [], executions: [] };
     }
     await route.fulfill({ json });
@@ -181,6 +209,50 @@ async function mockConnectedWorker(page: Page) {
   await page.goto('/#irrigation');
   return calls;
 }
+
+test('CR-004 withdraws a sector estimate exactly one millisecond after its age limit', async ({ page }) => {
+  await mockConnectedWorker(page);
+  await expect(page.getByRole('button', { name: 'Ver Sector norte' })).toBeVisible();
+  // The 24-hour limit includes exactly 14:00 UTC on the day after this reading.
+  await page.clock.pauseAt(new Date('2026-12-31T13:59:59Z'));
+  await openWater(page).click();
+  const dialog = waterDialog(page);
+  await dialog.getByRole('button', { name: 'Simulación libre' }).click();
+  const source = dialog.getByLabel('Origen de la humedad');
+  const sector = source.locator('option').filter({ hasText: 'Sector norte' });
+  await source.selectOption({ label: await sector.innerText() });
+  await dialog.getByLabel('Temperatura del suelo (°C)').fill('30');
+  const calculate = dialog.getByRole('button', { name: 'Calcular estimación' });
+  await calculate.click();
+  const result = dialog.getByRole('region', { name: 'Resultado de la simulación' });
+  await expect(result).toBeVisible();
+  await page.clock.runFor(1000);
+  await expect(result).toBeVisible();
+  await expect(calculate).toBeEnabled();
+  await page.clock.runFor(1);
+  await expect(result).not.toBeVisible();
+  await expect(dialog.getByRole('alert')).toContainText('Medición antigua');
+  await expect(sector).toHaveJSProperty('disabled', true);
+  await expect(calculate).toBeDisabled();
+});
+
+test('CR-005 distinguishes same-name sectors by visible block code and sector ID', async ({ page }) => {
+  await mockConnectedWorker(page);
+  await expect(page.getByRole('button', { name: 'Ver Sector norte' })).toBeVisible();
+  await openWater(page).click();
+  const dialog = waterDialog(page);
+  await dialog.getByRole('button', { name: 'Simulación libre' }).click();
+  const source = dialog.getByLabel('Origen de la humedad');
+  const twins = source.locator('option').filter({ hasText: 'Sector espejo' });
+  await expect(twins).toHaveCount(2);
+  for (const [block, id] of [['N-UNO', '41'], ['N-DOS', '42']]) {
+    const option = twins.filter({ hasText: block });
+    await expect(option).toContainText('#' + id);
+    await source.selectOption({ label: await option.innerText() });
+    await expect(source).toHaveValue(id);
+    await expect(dialog.getByLabel('Humedad volumétrica (%)')).toHaveValue('28');
+  }
+});
 
 test('a connected worker can only import current, reliable VWC from the selected farm', async ({ page, isMobile }) => {
   const calls = await mockConnectedWorker(page);
