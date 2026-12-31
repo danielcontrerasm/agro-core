@@ -43,6 +43,9 @@ const editorTitles: Record<Editor['kind'], string> = {
   approve: 'Aprobar plan',
   cancel: 'Anular plan',
 };
+function isRejected(failure: unknown): failure is ApiError {
+  return failure instanceof ApiError && failure.status >= 400 && failure.status < 500;
+}
 function editorTitle(editor: Editor) {
   if (editor.kind === 'profile' && editor.profile) return 'Editar perfil nutricional';
   if (editor.kind === 'product' && editor.product) return 'Editar producto fertilizante';
@@ -184,7 +187,10 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     setBusy(true);
     setError('');
     try {
-      setDetail(await api.fertilizerAction<FertilizationApplication>(`applications/${id}/corrections`, correction));
+      setDetail(await api.fertilizerAction<FertilizationApplication>(`applications/${id}/corrections`, correction).catch(failure => {
+        throw isRejected(failure) ? failure
+          : new Error('No se pudo confirmar si la corrección quedó guardada. Vuelve a guardarla con los mismos datos: si ya se registró, se recupera el mismo registro.');
+      }));
       setCorrectingId(undefined);
       notify('Corrección registrada.');
       const updates = await Promise.allSettled([reload(), app.refresh(true)]);
@@ -200,8 +206,9 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
       unconfirmedOperations.current.delete(planId);
       return saved;
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
-        unconfirmedOperations.current.delete(planId);
+      if (isRejected(failure)) {
+        // Other rejections, such as an expired session, do not tell whether an earlier attempt was saved.
+        if (failure.status === 409) unconfirmedOperations.current.delete(planId);
         throw failure;
       }
       const current = await api.fertilization(farmId).catch(() => undefined);
@@ -236,7 +243,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
       && (manager || task.assigneeId === profile.user.id) && ['pending', 'progress'].includes(task.status));
   }
   function availableOccurrences(plan: FertilizationPlan) {
-    return (plan.tasks ?? []).filter(task => taskCanApply(task.taskId) && remainingForTask(plan, task.taskId) > 0);
+    return (plan.tasks ?? []).filter(task => !task.canceledQuantity && taskCanApply(task.taskId) && remainingForTask(plan, task.taskId) > 0);
   }
   const remaining = planToApply ? remainingForTask(planToApply, applicationInput.taskId) : 0;
   function exportCsv() {

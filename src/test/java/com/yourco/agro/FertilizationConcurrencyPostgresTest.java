@@ -4,6 +4,7 @@ import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
 import com.yourco.agro.fertilization.FertilizationDtos.Analysis;
 import com.yourco.agro.fertilization.FertilizationDtos.Application;
+import com.yourco.agro.fertilization.FertilizationDtos.ApplicationCorrectionRequest;
 import com.yourco.agro.fertilization.FertilizationDtos.Decision;
 import com.yourco.agro.fertilization.FertilizationDtos.DoseUnit;
 import com.yourco.agro.fertilization.FertilizationDtos.Nutrient;
@@ -92,6 +93,49 @@ class FertilizationConcurrencyPostgresTest {
         assertThat(failure.getReason()).isEqualTo("La cantidad supera las existencias del lote.");
       });
     assertRecordedOnce();
+  }
+
+  @Test
+  void simultaneousCorrectionsOfOneApplicationAdjustStockOnce() throws Exception {
+    long applicationId = recordedApplication(approvedPlan(), "6");
+
+    var results = runTogether(() -> service.correctApplication(applicationId, correction("5")),
+      () -> service.correctApplication(applicationId, correction("5")));
+
+    assertThat(results).filteredOn(ResponseStatusException.class::isInstance).singleElement()
+      .isInstanceOfSatisfying(ResponseStatusException.class, failure ->
+        assertThat(failure.getStatusCode().value()).isEqualTo(409));
+    assertStockAndExpense("5", "1250");
+  }
+
+  @Test
+  void simultaneousCorrectionAndApplicationCannotExceedThePlan() throws Exception {
+    long planId = approvedPlan();
+    long applicationId = recordedApplication(planId, "4");
+    queries.execute("UPDATE inventory_lot SET balance = 100 WHERE id = ?", lotId);
+
+    var results = runTogether(() -> service.correctApplication(applicationId, correction("8")),
+      () -> service.apply(planId, application("4")));
+
+    assertThat(results).filteredOn(ResponseStatusException.class::isInstance).singleElement()
+      .isInstanceOfSatisfying(ResponseStatusException.class, failure ->
+        assertThat(failure.getStatusCode().value()).isEqualTo(400));
+    assertStockAndExpense("96", "2000");
+  }
+
+  private long recordedApplication(long planId, String quantity) throws Exception {
+    return asAdmin(() -> ((Number) service.apply(planId, application(quantity)).get("id")).longValue()).call();
+  }
+
+  private static ApplicationCorrectionRequest correction(String quantity) {
+    return new ApplicationCorrectionRequest(UUID.randomUUID(), 0L, new BigDecimal(quantity), "Bitácora revisada");
+  }
+
+  private void assertStockAndExpense(String balance, String expense) {
+    assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id = ?", BigDecimal.class, lotId))
+      .isEqualByComparingTo(balance);
+    assertThat(queries.value("SELECT SUM(amount) FROM farm_financial_entry WHERE farm_id = ?", BigDecimal.class, farmId))
+      .isEqualByComparingTo(expense);
   }
 
   private void assertRecordedOnce() {

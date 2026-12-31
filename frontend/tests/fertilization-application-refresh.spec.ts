@@ -127,6 +127,28 @@ test('reopening an application without confirmation repeats the same operation',
   expect(operationIds[1]).toBe(operationIds[0]);
 });
 
+test('a retry rejected by an expired session keeps the operation that was never confirmed', async ({ page }) => {
+  let attempts = 0;
+  const { operationIds, editor, fillApplication, save } = await openPlan(page, async (route, saveRecord) => {
+    attempts++;
+    if (attempts === 1) return route.abort('connectionreset');
+    if (attempts === 2) return route.fulfill({ status: 401, json: { detail: 'La sesión expiró.' } });
+    await route.fulfill({ status: 201, json: saveRecord() });
+  });
+  await fillApplication();
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('No se pudo confirmar si la aplicación quedó guardada');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('La sesión expiró');
+  await editor.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await fillApplication();
+  await save.click();
+
+  await expect(page.getByRole('dialog', { name: 'Aplicación #7', exact: true })).toBeVisible();
+  expect(operationIds).toHaveLength(3);
+  expect(new Set(operationIds).size).toBe(1);
+});
+
 test('an administrator corrects the applied quantity with a reason and sees the linked adjustment', async ({ page }) => {
   const { records, fillApplication, save } = await openPlan(page, (route, saveRecord) =>
     route.fulfill({ status: 201, json: Object.assign(saveRecord(), { inventoryMovementId: 11 }) }));
@@ -148,4 +170,50 @@ test('an administrator corrects the applied quantity with a reason and sees the 
   await expect(history).toContainText('Ajuste de inventario #12');
   await expect(form).toBeHidden();
   expect(records.applications[0].quantity).toBe(0.5);
+});
+
+test('a correction whose response was lost is not reported as unsaved and repeats the same operation', async ({ page }) => {
+  const { operationIds, fillApplication, save } = await openPlan(page, (route, saveRecord) =>
+    route.fulfill({ status: 201, json: Object.assign(saveRecord(), { inventoryMovementId: 11 }) }));
+  await fillApplication();
+  await save.click();
+  let isFirstAttempt = true;
+  await page.route('**/fertilization/applications/7/corrections', async route => {
+    if (!isFirstAttempt) return route.fallback();
+    isFirstAttempt = false;
+    operationIds.push(route.request().postDataJSON().operationId);
+    await route.abort('connectionreset');
+  });
+
+  const application = page.getByRole('dialog', { name: 'Aplicación #7', exact: true });
+  await application.getByRole('button', { name: 'Corregir cantidad', exact: true }).click();
+  const form = application.getByRole('form', { name: 'Corregir cantidad aplicada' });
+  await form.getByLabel('Cantidad correcta (kg)').fill('0.5');
+  await form.getByLabel('Motivo').fill('La bitácora registra medio kilo');
+  await form.getByRole('button', { name: 'Guardar corrección' }).click();
+  await expect(form.getByRole('alert')).toContainText('No se pudo confirmar si la corrección quedó guardada');
+  await form.getByRole('button', { name: 'Guardar corrección' }).click();
+
+  await expect(application.getByRole('list', { name: 'Historial de correcciones' })).toContainText('1 → 0,5 kg');
+  expect(operationIds[2]).toBe(operationIds[1]);
+});
+
+test('an occurrence whose balance was canceled is not offered again after a correction reduces it', async ({ page }) => {
+  const { records } = await openPlan(page, route => route.abort());
+  const planRow = page.getByRole('row').filter({ hasText: records.plans[0].product });
+  const occurrence = { taskId: 3, scheduledOn: records.plans[0].scheduledOn, version: 1, status: 'progress' as const,
+    plannedQuantity: 10, appliedQuantity: 3, pendingQuantity: 7 };
+  async function showOccurrence(canceledQuantity: number, pendingQuantity: number) {
+    Object.assign(records.plans[0], { recurrence: 'WEEKLY', totalQuantity: 10, appliedQuantity: 3, canceledQuantity, pendingQuantity,
+      tasks: [{ ...occurrence, canceledQuantity, pendingQuantity }] });
+    await page.reload();
+    await page.getByRole('button', { name: 'Planes', exact: true }).click();
+    await expect(planRow).toBeVisible();
+  }
+  const apply = planRow.getByRole('button', { name: 'Registrar aplicación', exact: true });
+
+  await showOccurrence(0, 7);
+  await expect(apply).toBeVisible();
+  await showOccurrence(6, 1);
+  await expect(apply).toHaveCount(0);
 });

@@ -396,6 +396,29 @@ class FertilizationApiTest {
     postAs("products/" + productId + "/activate", Map.of("revision", 2), 2).andExpect(status().isOk())
       .andExpect(jsonPath("$.active").value(true));
   }
+  @Test void administratorsOfAnotherFarmCannotReadOrChangeTheCatalog() throws Exception {
+    queries.execute("INSERT INTO app_user(id,name,email,password_hash) VALUES (4,'Neighbor','neighbor@test.local','hash')");
+    queries.execute("INSERT INTO farm_membership VALUES (20,4,'ADMIN')");
+    var product = new HashMap<String, Object>(Map.of("farmId", 10, "code", "NPK-1", "name", "NPK Uno", "composition", "10-10-10",
+      "defaultDoseUnit", "KG_HA"));
+    long productId = created("products", product, 2).get("id").asLong();
+    var profile = new HashMap<>(profile("1", "Acetato", 0.3, 0.6));
+    long profileId = created("profiles", profile, 2).get("id").asLong();
+    product.put("revision", 0);
+    profile.put("revision", 0);
+
+    putAs("products/" + productId, product, 4).andExpect(status().isForbidden());
+    putAs("profiles/" + profileId, profile, 4).andExpect(status().isForbidden());
+    for (String path : List.of("products/" + productId, "profiles/" + profileId)) {
+      postAs(path + "/deactivate", Map.of("revision", 0), 4).andExpect(status().isForbidden());
+      postAs(path + "/activate", Map.of("revision", 0), 4).andExpect(status().isForbidden());
+    }
+    for (String path : List.of("products", "profiles")) {
+      mvc.perform(get("/api/v1/fertilization/" + path).param("farmId", "10").param("includeInactive", "true")
+        .with(authentication(login(4)))).andExpect(status().isForbidden());
+      catalog(path, false).andExpect(jsonPath("$[0].active").value(true)).andExpect(jsonPath("$[0].revision").value(0));
+    }
+  }
   @Test void editedAndDeactivatedProfilesKeepEarlierReadings() throws Exception {
     long profileId = created("profiles", profile("1", "Acetato", 0.3, 0.6), 2).get("id").asLong();
     created("analyses", analysis(), 1);

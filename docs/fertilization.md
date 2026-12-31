@@ -426,7 +426,9 @@ La corrección solo cambia la cantidad. Se puede repetir y cada una queda en el
 historial. Un aumento exige saldo en el plan y en el mismo lote. El gasto usa el
 costo unitario de la aplicación original y conserva su fecha contable. Las
 aplicaciones sin salida de inventario y la anulación total no se corrigen aquí.
-El evento de la aplicación agrega la cantidad corregida a sus notas.
+El evento de la aplicación agrega la cantidad corregida a sus notas. Si el saldo
+de la ocurrencia ya estaba cancelado, una reducción deja un saldo que se puede
+cancelar, pero no aplicar.
 
 ### Casos propuestos para funciones pendientes
 
