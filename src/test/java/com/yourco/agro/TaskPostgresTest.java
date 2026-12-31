@@ -8,6 +8,7 @@ import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /** Simultaneous writes on farm tasks and preventive assignments, committed by independent transactions. */
 @SpringBootTest
@@ -78,6 +80,20 @@ class TaskPostgresTest {
   }
 
   @Test
+  void cancellationAndStartOfTheSameTaskDoNotBothSucceed() throws Exception {
+    long taskId = insertTask();
+    var responses = together(
+      () -> send(post("/api/v1/tasks/" + taskId + "/cancel"), Map.of("reason", "Labor duplicada", "version", 0)),
+      () -> send(patch("/api/v1/tasks/" + taskId), Map.of("status", "progress", "version", 0)));
+
+    assertThat(responses).containsExactlyInAnyOrder(200, 409);
+    boolean isCanceled = responses.get(0) == 200;
+    assertThat(queries.value("SELECT canceled FROM farm_task WHERE id=?", Boolean.class, taskId)).isEqualTo(isCanceled);
+    assertThat(queries.value("SELECT count(*) FROM farm_task_change WHERE task_id=?", Integer.class, taskId))
+      .isEqualTo(isCanceled ? 1 : 0);
+  }
+
+  @Test
   void preventiveCompletionIsNotOverwrittenByASimultaneousChange() throws Exception {
     long assignmentId = insertAssignment(insertTemplate());
 
@@ -116,13 +132,15 @@ class TaskPostgresTest {
   private List<Integer> together(Callable<Integer> first, Callable<Integer> second) throws Exception {
     var bothRead = new CyclicBarrier(2);
     var checks = new AtomicInteger();
-    doAnswer(invocation -> {
+    Answer<Void> waitForBothReads = invocation -> {
       invocation.callRealMethod();
       if (checks.incrementAndGet() <= 2) {
         bothRead.await(10, TimeUnit.SECONDS);
       }
       return null;
-    }).when(access).require(farmId, false);
+    };
+    doAnswer(waitForBothReads).when(access).require(farmId, false);
+    doAnswer(waitForBothReads).when(access).requireAgronomic(farmId);
 
     var workers = Executors.newFixedThreadPool(2);
     try {

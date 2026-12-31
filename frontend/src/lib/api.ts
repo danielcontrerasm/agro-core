@@ -122,6 +122,10 @@ export const api = {
     request<EventPage>(`/events/history?${eventHistoryQuery(farmId, filters, limit, cursor)}`),
   tasks: () => request<Task[]>('/tasks'),
   updateTask: (task: Task, status: Task['status'], notes: string) => request<Task>(`/tasks/${task.id}`, 'PATCH', { status, notes, version: task.version }),
+  taskChanges: (id: string) => request<import('./task-changes').TaskChangeHistory>(`/tasks/${id}/changes`),
+  replanTask: (task: Task, { date, time, assigneeId, fieldId, blockId }: import('./task-changes').TaskPlan, reason: string) =>
+    request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
+  cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
