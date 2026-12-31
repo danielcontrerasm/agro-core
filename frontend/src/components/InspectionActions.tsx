@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Download, FileText, Plus } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { csvCell, localDate, number } from '../lib/domain';
 import { farmBusinessTimeZone, farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
 import type { Inspection, InspectionEvidence, InspectionTreatment, NewEvidence, NewTreatment } from '../lib/inspections';
@@ -120,7 +120,17 @@ export default function InspectionActions({ inspection, related, onOpen, onUpdat
         onUpdate(saved);
       }
       setAction(null);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setBusy(false); onBusyChange(false); }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo guardar.');
+      if (mode === 'live' && failure instanceof ApiError && failure.status === 409) {
+        // Another person may have reviewed or annulled the visit while this form was open.
+        const current = await api.inspection(inspection.id).catch(() => undefined);
+        if (current && current.version !== inspection.version) {
+          onUpdate(current);
+          if (current.canceledAt) setAction(null);
+        }
+      }
+    } finally { setBusy(false); onBusyChange(false); }
   }
 
   const followUps = related.filter(item => item.parentInspectionId === inspection.id);

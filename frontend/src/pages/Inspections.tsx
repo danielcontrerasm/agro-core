@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Bug, CalendarDays, ClipboardList, Download, Eye, MapPin, Plus } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { localDate, number } from '../lib/domain';
 import { readDemo, saveDemo } from '../lib/demo';
 import { assessmentLabels, demoInspections, incidence, inspectionCsv, inspectionDemoKey, loadSanitaryProblemsDemo, pendingInspectionVisits, visitDueDate } from '../lib/inspections';
@@ -43,6 +43,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
   const [monitoringPlan, setMonitoringPlan] = useState<MonitoringPlan>();
   const [selected, setSelected] = useState<Inspection | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewForm, setReviewForm] = useState(0);
   const [savingFocus, setSavingFocus] = useState(false);
   const detailBusy = reviewBusy || savingFocus;
   const [block, setBlock] = useState('');
@@ -114,7 +115,14 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
           reviewedAt: entry.reviewedAt, reviewHistory: [entry, ...demoReviewHistory(selected)] };
       }
       updateRecord(saved); setSelected(null); notify('Revisión guardada.');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setReviewBusy(false); }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo guardar.');
+      if (mode === 'live' && failure instanceof ApiError && failure.status === 409) {
+        // Show the decision that was saved first. The text typed here stays in the form.
+        const current = await api.inspection(selected.id).catch(() => undefined);
+        if (current) { updateRecord(current); setSelected(current); }
+      }
+    } finally { setReviewBusy(false); }
   }
   const filtered = records.filter(record => record.farmId === farmId && (!block || record.blockId === Number(block)) && (!problem || record.problemCode === problem)
     && (!from || record.inspectedAt >= new Date(`${from}T00:00:00`).toISOString()) && (!to || record.inspectedAt <= new Date(`${to}T23:59:59.999`).toISOString())
@@ -202,10 +210,11 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
           <dl className="inspection-detail-copy"><div><dt>Síntomas observados</dt><dd>{selected.symptoms}</dd></div><div><dt>Método de evaluación</dt><dd>{selected.severityMethod}</dd></div>
           </dl>
         </section>
+        {error && selected.canceledAt && <p role="alert" className="form-error">{error}</p>}
         <InspectionReviewHistory inspection={selected} />
         {!selected.canceledAt && role !== 'WORKER' && <section className="inspection-detail-section">
           <h3>Evaluación del hallazgo</h3>
-          <form className="inspection-review-form" onSubmit={review}>
+          <form key={reviewForm} className="inspection-review-form" onSubmit={review}>
             <label>Estado de evaluación<select name="assessmentStatus" defaultValue={selected.assessmentStatus}>{Object.entries(assessmentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="inspection-checkbox"><input type="checkbox" name="resolved" defaultChecked={selected.resolved} /> Hallazgo resuelto</label>
             <label className="inspection-full-row">Justificación de la revisión<textarea name="reviewNotes" required maxLength={4000} defaultValue={selected.reviewNotes ?? ''} /></label>
@@ -215,7 +224,10 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
         </section>}
         <InspectionFocusDetails inspection={selected} disabled={reviewBusy} onBusy={setSavingFocus} onSaved={() => setFocusRefresh(value => value + 1)} />
         <div className="inspection-action-sections" inert={savingFocus}>
-          <InspectionActions inspection={selected} related={records} onOpen={id => openRecord(records.find(record => record.id === id) ?? null)} onUpdate={saved => { updateRecord(saved); setSelected(saved); }}
+          <InspectionActions inspection={selected} related={records} onOpen={id => openRecord(records.find(record => record.id === id) ?? null)} onUpdate={saved => {
+            updateRecord(saved); setSelected(saved);
+            if (saved.version !== selected.version) setReviewForm(value => value + 1);
+          }}
             onSchedule={effectiveNextVisit => {
               setRecords(previous => previous.map(visit => visit.id === selected.id ? { ...visit, effectiveNextVisit } : visit));
               setSelected(current => current?.id === selected.id ? { ...current, effectiveNextVisit } : current);

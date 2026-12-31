@@ -44,6 +44,7 @@ El foco se identifica por la inspección de origen. Las visitas de seguimiento c
 ## Fechas, cambios simultáneos y archivos
 
 - **Fechas.** La próxima visita, el inicio del plan y los resultados de laboratorio se comparan con el día de Colombia, también después de las 19:00, cuando el día UTC ya es el siguiente. La próxima visita puede ser el mismo día de la inspección. La API responde `400` a fechas fuera de los años 1 a 9999.
+- **Cambios simultáneos.** Si dos personas cierran o anulan la misma inspección a la vez, se guarda la primera decisión y la otra recibe `409`. Tampoco se añaden seguimientos, tratamientos, fotos ni resultados a una inspección que se está anulando. Tras el conflicto, el detalle muestra el estado guardado y conserva la justificación que se estaba escribiendo.
 
 ## Monitoreo periódico y alertas
 
