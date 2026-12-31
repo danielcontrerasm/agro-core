@@ -33,7 +33,9 @@ export function farmMetrics(data: FarmData) {
 function shouldCarryOver(task: Task) {
   if (task.status === 'completed' || task.resowingStatus === 'CANCELED') return false;
   if (task.status === 'review') {
-    return task.followupInspectionId != null || task.plantingHasExecution === true || task.resowingStatus === 'EXECUTED';
+    // Only planting plan and preparation tasks state whether their cycle is closed. Preparation has no workdays.
+    const awaitsPlantingReview = task.plantingClosed != null && task.plantingHasExecution !== false;
+    return task.followupInspectionId != null || awaitsPlantingReview || task.resowingStatus === 'EXECUTED';
   }
   return !task.plantingClosed;
 }

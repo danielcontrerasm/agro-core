@@ -168,12 +168,14 @@ test('daily work retains closed planting history on its date and carries over on
     { ...planting, id: 'canceled', resowingStatus: 'CANCELED' },
     { ...planting, id: 'review', status: 'review', plantingClosed: true, plantingHasExecution: true },
     { ...planting, id: 'verification', status: 'review', resowingStatus: 'EXECUTED' },
+    { ...planting, id: 'preparation', status: 'review', plantingClosed: false },
+    { ...planting, id: 'closed-preparation', status: 'review', plantingClosed: true },
     { ...planting, id: 'finished', status: 'completed', plantingClosed: true, plantingHasExecution: true },
     { ...planting, id: 'active', plantingClosed: false, plantingHasExecution: false },
     { ...planting, id: 'generic' },
   ];
   assert.deepEqual(todayTasks(tasks, task.date), tasks);
-  assert.deepEqual(todayTasks(tasks, '2026-10-17').map(item => item.id), ['review', 'verification', 'active', 'generic']);
+  assert.deepEqual(todayTasks(tasks, '2026-10-17').map(item => item.id), ['review', 'verification', 'preparation', 'closed-preparation', 'active', 'generic']);
 });
 
 test('daily work contains overdue unfinished tasks but excludes old completed, review and future tasks', () => {
