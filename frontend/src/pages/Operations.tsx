@@ -124,9 +124,10 @@ function HarvestWorkspace() {
   }), [cycleById, cycleFilter, data.blocks, data.fields, data.rows, mode, records, search, unitFilter]);
   const filtered = blockFilter ? matchingRecords.filter(record =>
     (record.blockId ?? data.rows.find(row => row.id === record.rowId)?.block.id) === blockFilter) : matchingRecords;
-  const summaryUnit = unitFilter === 'all' ? matchingRecords[0]?.yieldUnit : unitFilter;
-  const summaryRecords = summaryUnit ? filtered.filter(record => record.yieldUnit === summaryUnit) : filtered;
-  const total = (selector: (record: ProductionRecord) => number) => summaryRecords.reduce((sum, record) => sum + selector(record), 0);
+  const summaryUnit = unitFilter === 'all' ? matchingRecords.find(record => record.yieldUnit)?.yieldUnit : unitFilter;
+  const summaryRecords = filtered.filter(record => record.yieldUnit && record.yieldUnit === summaryUnit);
+  const total = (selector: (record: ProductionRecord) => number) => filtered.length && !summaryUnit ? '—'
+    : number(summaryRecords.reduce((sum, record) => sum + selector(record), 0));
   const unitLabel = productionUnits.find(unit => unit.value === summaryUnit)?.label ?? 'Sin unidad';
 
   function openNew() { setError(''); setSelected(null); setForm('new'); }
@@ -169,7 +170,7 @@ function HarvestWorkspace() {
   const byBlock = new Map<number, number>();
   for (const record of matchingRecords) {
     const id = record.blockId ?? data.rows.find(row => row.id === record.rowId)?.block.id;
-    if (id && record.yieldUnit === summaryUnit) byBlock.set(id, (byBlock.get(id) ?? 0) + Number(record.harvestedQuantity));
+    if (id && summaryUnit && record.yieldUnit === summaryUnit) byBlock.set(id, (byBlock.get(id) ?? 0) + Number(record.harvestedQuantity));
   }
 
   if (loading) return <Loading />;
@@ -181,9 +182,9 @@ function HarvestWorkspace() {
 
     {!recordsError && <div className="mini-stat-grid production-stat-grid">
       <Panel><div><small>Registros de cosecha</small><strong>{filtered.length}</strong></div></Panel>
-      <Panel><div><small>Estimado</small><strong>{number(total(record => Number(record.estimatedYield ?? 0)))}</strong><em>{summaryUnit ? unitLabel : 'Sin registros'}</em></div></Panel>
-      <Panel><div><small>Cosechado</small><strong>{number(total(record => Number(record.harvestedQuantity ?? 0)))}</strong><em>{summaryUnit ? unitLabel : 'Sin registros'}</em></div></Panel>
-      <Panel><div><small>Rechazado</small><strong>{number(total(record => Number(record.rejectedQuantity ?? 0)))}</strong><em>{summaryUnit ? unitLabel : 'Sin registros'}</em></div></Panel>
+      <Panel><div><small>Estimado</small><strong>{total(record => Number(record.estimatedYield ?? 0))}</strong><em>{summaryUnit || filtered.length ? unitLabel : 'Sin registros'}</em></div></Panel>
+      <Panel><div><small>Cosechado</small><strong>{total(record => Number(record.harvestedQuantity ?? 0))}</strong><em>{summaryUnit || filtered.length ? unitLabel : 'Sin registros'}</em></div></Panel>
+      <Panel><div><small>Rechazado</small><strong>{total(record => Number(record.rejectedQuantity ?? 0))}</strong><em>{summaryUnit || filtered.length ? unitLabel : 'Sin registros'}</em></div></Panel>
     </div>}
     {!recordsError && <HarvestForecastPanel records={records} />}
     <div className="record-overview-grid">
