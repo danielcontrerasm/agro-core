@@ -5,6 +5,7 @@ async function setRange(dialog: Locator, nutrient: string, lower: string, upper:
   const range = dialog.getByRole('group', { name: nutrient, exact: true });
   await range.getByLabel('Límite inferior').fill(lower);
   await range.getByLabel('Límite superior').fill(upper);
+  await range.getByLabel('Método de laboratorio').fill('Medición de prueba');
 }
 
 test('connected nutrient diagnosis selects the variety profile and persists technical review', async ({ page }, info) => {
