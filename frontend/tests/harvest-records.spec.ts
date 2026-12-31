@@ -31,6 +31,17 @@ test('harvests without a unit have no total', async ({ page }) => {
 
   await expect(harvested.locator('strong')).toHaveText('—');
   await expect(harvested).toContainText('Sin unidad');
+  await expect(page.locator('tbody')).not.toContainText('null');
+  await page.getByRole('button', { name: 'Ver cosecha 2' }).click();
+  await expect(page.getByRole('dialog', { name: 'Detalle de cosecha' })).not.toContainText('null');
+});
+
+test('editing an older harvest keeps a unit and grade saved in another case', async ({ page }) => {
+  await openHarvests(page, [{ ...harvest(1, 40, 'CAJAS'), qualityGrade: 'b' }]);
+  await page.getByRole('button', { name: 'Editar cosecha 1' }).click();
+  const editor = page.getByRole('dialog', { name: 'Editar cosecha' });
+  await expect(editor.getByLabel('Unidad')).toHaveValue('cajas');
+  await expect(editor.getByLabel('Calidad o grado')).toHaveValue('B');
 });
 
 test('a correction requires a reason and keeps the previous values', async ({ page }, testInfo) => {

@@ -162,11 +162,11 @@ export default function Harvest() {
                 <td data-label="Fecha">{new Date(record.actualHarvestDate ? `${record.actualHarvestDate}T12:00:00` : record.recordedAt).toLocaleDateString('es-CO')}</td>
                 <td data-label="Ciclo">{cycle?.code ?? (record.cropCycleId ? `Ciclo #${record.cropCycleId}` : 'Sin ciclo')}</td>
                 <td data-label="Área">{record.harvestedAreaHa != null ? `${number(record.harvestedAreaHa, 2)} ha` : '—'}</td>
-                <td data-label="Estimado">{record.estimatedYield != null ? `${number(record.estimatedYield)} ${record.yieldUnit}` : '—'}</td>
+                <td data-label="Estimado">{record.estimatedYield != null ? `${number(record.estimatedYield)} ${record.yieldUnit ?? ''}` : '—'}</td>
                 <td data-label="Cosechado">{number(record.harvestedQuantity)} {record.yieldUnit}</td>
                 <td data-label="Rechazado">{number(record.rejectedQuantity ?? 0)} {record.yieldUnit}{record.rejectedReason && <small className="table-subtitle">{record.rejectedReason}</small>}</td>
                 <td data-label="Calidad"><Badge tone={record.qualityGrade === 'REJECTED' ? 'red' : record.qualityGrade === 'PREMIUM' ? 'green' : 'neutral'}>{record.qualityGrade}</Badge></td>
-                <td data-label="Variación">{variance == null ? '—' : `${variance >= 0 ? '+' : ''}${number(variance)} ${record.yieldUnit}`}</td>
+                <td data-label="Variación">{variance == null ? '—' : `${variance >= 0 ? '+' : ''}${number(variance)} ${record.yieldUnit ?? ''}`}</td>
                 <td data-label="Acciones"><div className="production-actions">
                   <button className="text-button" aria-label={`Ver cosecha ${record.id}`} onClick={() => openView(record)}><Eye size={15} />Ver</button>
                   <button className="text-button" aria-label={`Editar cosecha ${record.id}`} disabled={Boolean(cyclesError)} onClick={() => openEdit(record)}><Pencil size={15} />Editar</button>
@@ -205,7 +205,7 @@ function HarvestDetail({ record, cycle, location, cycles, locationLabel, onClose
         <div className="panel-heading"><h3>Producción y calidad</h3></div>
         <dl className="detail-list">
           <div><dt>Cantidad cosechada</dt><dd>{number(record.harvestedQuantity)} {unitLabel}</dd></div>
-          <div><dt>Rendimiento estimado</dt><dd>{record.estimatedYield == null ? 'Sin dato' : `${number(record.estimatedYield)} ${record.yieldUnit}`}</dd></div>
+          <div><dt>Rendimiento estimado</dt><dd>{record.estimatedYield == null ? 'Sin dato' : `${number(record.estimatedYield)} ${record.yieldUnit ?? ''}`}</dd></div>
           <div><dt>Calidad o grado</dt><dd>{qualityLabel}</dd></div>
           <div><dt>Cantidad rechazada</dt><dd>{number(record.rejectedQuantity ?? 0)} {unitLabel}</dd></div>
           {record.rejectedReason && <div><dt>Motivo del rechazo</dt><dd>{record.rejectedReason}</dd></div>}
@@ -287,6 +287,9 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
     setError(''); await onSave(payload, record?.id);
   }
 
+  // Older rows can hold 'CAJAS' or 'b'. Without a matching option, the select would silently change them.
+  const savedUnit = record?.yieldUnit?.trim().toLowerCase();
+  const savedQuality = record?.qualityGrade?.trim().toUpperCase();
   const now = new Date();
   const defaultDateTime = `${localDate(now)}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   return <Modal title={record ? 'Editar cosecha' : 'Registrar cosecha'} onClose={onClose} wide>
@@ -312,10 +315,10 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
       <fieldset className="record-form-section form-grid">
         <legend>Producción y calidad</legend>
         <label>Área cosechada (ha)<input name="harvestedAreaHa" type="number" min="0.001" step="0.001" defaultValue={record?.harvestedAreaHa ?? defaultArea ?? ''} required /></label>
-        <label>Unidad<select name="yieldUnit" defaultValue={record?.yieldUnit ?? 'kg'} required>{productionUnits.map(unit => <option key={unit.value} value={unit.value}>{unit.label}</option>)}</select></label>
+        <label>Unidad<select name="yieldUnit" defaultValue={savedUnit || 'kg'} required>{productionUnits.map(unit => <option key={unit.value} value={unit.value}>{unit.label}</option>)}</select></label>
         <label>Rendimiento estimado<input name="estimatedYield" type="number" min="0" step="0.001" defaultValue={record?.estimatedYield ?? ''} required /></label>
         <label>Cantidad cosechada<input name="harvestedQuantity" type="number" min="0" step="0.001" defaultValue={record?.harvestedQuantity ?? ''} required /></label>
-        <label>Calidad o grado<select name="qualityGrade" defaultValue={record?.qualityGrade ?? 'A'} required>{qualityGrades.map(grade => <option key={grade.value} value={grade.value}>{grade.label}</option>)}</select></label>
+        <label>Calidad o grado<select name="qualityGrade" defaultValue={savedQuality || 'A'} required>{qualityGrades.map(grade => <option key={grade.value} value={grade.value}>{grade.label}</option>)}</select></label>
         <label>Cantidad rechazada o dañada<input name="rejectedQuantity" type="number" min="0" step="0.001" defaultValue={record?.rejectedQuantity ?? 0} /></label>
         <label className="full-span">Motivo del rechazo<input name="rejectedReason" maxLength={1000} placeholder="Obligatorio si hay rechazo" defaultValue={record?.rejectedReason ?? ''} /></label>
         <label className="full-span">Notas de cosecha<textarea name="notes" maxLength={4000} placeholder="Novedades, condiciones del corte o instrucciones de calidad." defaultValue={record?.notes ?? ''} /></label>
