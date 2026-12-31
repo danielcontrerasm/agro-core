@@ -141,7 +141,12 @@ marks with `deficitNeedsReview` any balance whose `deficitMm` equals
 `requiredVolumeM3 - appliedVolumeM3`, and the screen asks to review it. The stored
 value does not change, because it could also have been entered as a depth.
 
-Maintenance can target either a sector or a hydraulic asset, but not both. Supported
+A second balance for the same sector and date, or a second asset with the same code
+in the farm, returns `409`. A value above what its column can store returns `400`.
+
+Maintenance can target either a sector or a hydraulic asset, but not both. Its
+scheduled date can be in the future. Its completion date cannot, and it cannot
+precede the scheduled date. Supported
 activities include filter washing, pump and valve checks, leak repair, meter
 calibration, drain cleaning, and other maintenance. Sensor checks retain the sensor,
 sector, date, calibration status, reference value, observed value, technician, and

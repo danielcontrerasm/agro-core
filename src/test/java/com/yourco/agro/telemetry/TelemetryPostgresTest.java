@@ -11,8 +11,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -87,6 +90,48 @@ class TelemetryPostgresTest {
 
     assertThat(readings.findLatestInBlocks(List.of(blockId))).extracting(SensorReading::getId)
       .containsExactlyInAnyOrder(newest, lastOfTie);
+  }
+
+  @Test
+  void findLatestInBlocksIgnoresAStoredReadingDatedInTheFuture() {
+    long farmId = queries.insert("INSERT INTO farm(name) VALUES ('Finca de sensores')");
+    long fieldId = queries.insert(
+      "INSERT INTO field(farm_id,name,geom) VALUES (?,'Norte',ST_MakeEnvelope(-75,4,-74.9,4.1,4326))", farmId);
+    long blockId = block(fieldId, "A");
+    long sensorId = device(farmId, blockId);
+    long current = reading(sensorId, "2026-10-16T12:00:00Z");
+    reading(sensorId, "2099-01-01T00:00:00Z");
+
+    assertThat(readings.findLatestInBlocks(List.of(blockId))).extracting(SensorReading::getId).containsExactly(current);
+  }
+
+  @Test
+  void ingestRejectsAFutureReadingAndToleratesASlightlyFastClock() throws Exception {
+    var user = users.register(new AuthDtos.RegisterRequest("Sensor operator", UUID.randomUUID() + "@example.com", "test-password-123"));
+    var login = UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
+    long farmId = create("farms", Map.of("name", "Telemetry clock farm"), login).get("id").asLong();
+    var sensor = create("sensors", Map.of("farmId", farmId, "name", "Soil sensor", "deviceKey", UUID.randomUUID().toString()), login);
+    String path = "sensors/" + sensor.get("id").asText() + "/readings";
+
+    create(path, Map.of("recordedAt", Instant.now().plus(Duration.ofMinutes(2)).toString(), "airTemperature", 27.0), login);
+    postReading(path, Instant.now().plus(Duration.ofMinutes(10)).toString(), login).andExpect(status().isBadRequest());
+
+    assertThat(queries.value("SELECT COUNT(*) FROM sensor_reading WHERE device_id=?", Long.class, sensor.get("id").asLong()))
+      .isEqualTo(1L);
+  }
+
+  @Test
+  void readingsOfAMissingSensorAreNotFound() throws Exception {
+    var user = users.register(new AuthDtos.RegisterRequest("Sensor operator", UUID.randomUUID() + "@example.com", "test-password-123"));
+    var login = UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
+
+    postReading("sensors/999999999/readings", "2026-10-16T12:00:00Z", login).andExpect(status().isNotFound());
+    mvc.perform(get("/api/v1/sensors/999999999/readings").with(authentication(login))).andExpect(status().isNotFound());
+  }
+
+  private ResultActions postReading(String path, String recordedAt, UsernamePasswordAuthenticationToken login) throws Exception {
+    return mvc.perform(post("/api/v1/" + path).with(authentication(login)).with(csrf()).contentType("application/json")
+      .content(json.writeValueAsString(Map.of("recordedAt", recordedAt, "airTemperature", 27.0))));
   }
 
   private long block(long fieldId, String code) {

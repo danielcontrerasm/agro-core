@@ -132,6 +132,10 @@ de alertas y la consulta de series por rango de fechas.
 [Prueba de API agrícola](../src/test/java/com/yourco/agro/AgriculturalApiTest.java) ·
 [Resultados](test-results.md)
 
+La API rechaza con `400` una lectura fechada más de cinco minutos por delante del
+servidor y responde `404` si el sensor no existe. El mapa omite las lecturas con
+fecha futura que ya estuvieran guardadas.
+
 ## Trabajadores y cuadrillas
 
 | Requisito funcional | Estado actual |

@@ -372,6 +372,53 @@ class IrrigationApiTest {
       .andExpect(jsonPath("$.waterBalances[0].balanceDate").value("2026-01-10")).andExpect(jsonPath("$.waterBalances[0].sectorId").value(secondId))
       .andExpect(jsonPath("$.sensorChecks[0].calibrationStatus").value("VALID")).andExpect(jsonPath("$.sensorChecks[0].sensorDeviceId").value(504));
   }
+  @Test void createRejectsADuplicateBalanceOrAssetAsAConflict() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var balance = Map.of("sectorId", sectorId, "balanceDate", "2026-01-10", "rainfallMm", 4);
+    created("water-balances", balance, 2);
+    postAs("water-balances", balance, 2).andExpect(status().isConflict())
+      .andExpect(jsonPath("$.detail").value("Ya existe un balance para ese sector y fecha"));
+
+    created("infrastructure", Map.of("farmId", 10, "assetType", "PUMP", "code", "P-01", "status", "ACTIVE"), 2);
+    postAs("infrastructure", Map.of("farmId", 10, "assetType", "VALVE", "code", " P-01 ", "status", "ACTIVE"), 2)
+      .andExpect(status().isConflict())
+      .andExpect(jsonPath("$.detail").value("Ya existe otro activo con ese código en la finca"));
+
+    assertThat(queries.value("SELECT COUNT(*) FROM irrigation_water_balance", Long.class)).isEqualTo(1L);
+    assertThat(queries.value("SELECT COUNT(*) FROM irrigation_infrastructure", Long.class)).isEqualTo(1L);
+  }
+
+  @Test void balanceAcceptsTheLargestStoredValueAndRejectsALargerOne() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    created("water-balances", Map.of("sectorId", sectorId, "balanceDate", "2026-01-10", "rainfallMm", new BigDecimal("999999999.999")), 2);
+    postAs("water-balances", Map.of("sectorId", sectorId, "balanceDate", "2026-01-11", "rainfallMm", 1000000000), 2)
+      .andExpect(status().isBadRequest());
+    postAs("water-balances", Map.of("sectorId", sectorId, "balanceDate", "2026-01-11", "rainfallMm", 1, "rootDepthCm", 0.001), 2)
+      .andExpect(status().isBadRequest());
+  }
+
+  @Test void maintenanceCanBePlannedForAFutureDateButNotCompletedInTheFuture() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var nextWeek = FarmBusinessDate.today().plusDays(7);
+    var maintenance = new HashMap<String, Object>(Map.of("sectorId", sectorId, "maintenanceType", "FILTER_WASH",
+      "scheduledOn", nextWeek.toString(), "status", "PLANNED"));
+    created("maintenance", maintenance, 2);
+    long maintenanceId = queries.value("SELECT MAX(id) FROM irrigation_maintenance", Long.class);
+
+    maintenance.put("version", 0);
+    maintenance.put("scheduledOn", nextWeek.plusDays(1).toString());
+    patchAs("maintenance/" + maintenanceId, maintenance, 2).andExpect(status().isOk());
+    assertThat(queries.value("SELECT scheduled_on FROM irrigation_maintenance WHERE id=?", LocalDate.class, maintenanceId))
+      .isEqualTo(nextWeek.plusDays(1));
+
+    maintenance.put("version", 1);
+    maintenance.put("completedOn", nextWeek.plusDays(2).toString());
+    patchAs("maintenance/" + maintenanceId, maintenance, 2).andExpect(status().isBadRequest());
+    maintenance.remove("completedOn");
+    maintenance.put("scheduledOn", "+10000-01-01");
+    patchAs("maintenance/" + maintenanceId, maintenance, 2).andExpect(status().isBadRequest());
+  }
+
   @Test void recurringSchedulesGenerateIdempotentPlansAndSupportStateChanges() throws Exception {
     long sectorId=created("sectors",sector(),2).get("id").asLong(); LocalDate today=FarmBusinessDate.today();
     var request=new HashMap<String,Object>(); request.put("sectorId",sectorId); request.put("startDate",today.toString()); request.put("endDate",today.plusDays(8).toString()); request.put("scheduledTime","08:00"); request.put("recurrenceUnit","DAILY"); request.put("recurrenceInterval",2); request.put("durationMinutes",60); request.put("volumeM3",12); request.put("assigneeId",1); request.put("justification","Turno recurrente revisado"); request.put("instructions","Registrar contador");
