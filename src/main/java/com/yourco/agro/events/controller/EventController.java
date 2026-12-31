@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.util.List;
 import com.yourco.agro.auth.FarmAccess;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -45,9 +46,8 @@ public class EventController {
     if (farmId != null) access.require(farmId, false);
     if (blockId != null) access.require(access.blockFarm(blockId), false);
     if (rowId != null) access.require(access.rowFarm(rowId), false);
-    var farms = access.farmIds();
-    return repo.search(farmId, from, to, eventType, blockId, rowId).stream()
-      .filter(event -> farms.contains(access.eventFarm(event.getId()))).toList();
+    var farmIds = farmId == null ? access.farmIds() : List.of(farmId);
+    return repo.search(farmIds, from, to, eventType, blockId, rowId);
   }
 
   @GetMapping("/{id}")
