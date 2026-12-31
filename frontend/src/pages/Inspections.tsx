@@ -6,10 +6,10 @@ import { api } from '../lib/api';
 import { localDate, number } from '../lib/domain';
 import { readDemo, saveDemo } from '../lib/demo';
 import { assessmentLabels, demoInspections, incidence, inspectionCsv, inspectionDemoKey, loadSanitaryProblemsDemo, pendingInspectionVisits, visitDueDate } from '../lib/inspections';
-import { farmDateTimeInput } from '../lib/farm-business-date';
+import { farmDay } from '../lib/farm-business-date';
 import { withDemoVisitSchedules } from '../lib/inspection-visit-work';
 import type { Inspection, NewInspection, SanitaryProblem, AssessmentStatus } from '../lib/inspections';
-import { addDemoMonitoringAlert, followingMonitoringWindow, monitoringDate } from '../lib/inspection-monitoring';
+import { addDemoMonitoringAlert, followingMonitoringWindow } from '../lib/inspection-monitoring';
 import type { DemoMonitoredInspection, MonitoringAlert, MonitoringPlan } from '../lib/inspection-monitoring';
 import { Badge, Empty, Loading, Modal, Notice, Panel } from '../components/ui';
 import InspectionActions from '../components/InspectionActions';
@@ -123,7 +123,7 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
   const farmRecords = records.filter(record => record.farmId === farmId);
   const activeProblems = problems.filter(problem => problem.active);
   const pendingVisitIds = pendingInspectionVisits(farmRecords, problems);
-  const today = farmDateTimeInput().slice(0, 10);
+  const today = farmDay();
   const blockLabel = (id: number) => data.blocks.find(item => item.id === id)?.code ?? `Bloque #${id}`;
   const rowLabel = (id?: number | null) => id == null ? 'Todo el bloque' : data.rows.find(item => item.id === id)?.rowCode ?? `Surco #${id}`;
   const openRecord = (record: Inspection | null) => { setError(''); setSelected(record); };
@@ -237,7 +237,7 @@ function InspectionForm({ problems, followUp, monitoringPlan, onSave, onClose }:
   const now = new Date();
   const localTime = `${localDate(now)}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const targetProblem = followUp?.problemCode ?? monitoringPlan?.problemCode;
-  const nextVisit = monitoringPlan ? followingMonitoringWindow(monitoringPlan, monitoringDate(now))
+  const nextVisit = monitoringPlan ? followingMonitoringWindow(monitoringPlan, farmDay(now))
     : localDate(new Date(now.getTime() + 7 * 86400000));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError('');
@@ -249,8 +249,9 @@ function InspectionForm({ problems, followUp, monitoringPlan, onSave, onClose }:
         inspectedPlants: inspected, affectedPlants: affected, affectedAreaHa, symptoms: String(fields.get('symptoms')).trim(),
         severityPercent: Number(fields.get('severityPercent')), severityMethod: String(fields.get('severityMethod')).trim(), nextVisit: String(fields.get('nextVisit')) };
       if (!affected && payload.severityPercent !== 0) throw new Error('Sin plantas afectadas la severidad debe ser cero.');
-      if (payload.nextVisit < payload.inspectedAt.slice(0, 10)) throw new Error('La próxima visita no puede ser anterior a la inspección.');
-      if (monitoringPlan && payload.inspectedAt.slice(0, 10) < monitoringPlan.startDate) {
+      const inspectionDay = farmDay(new Date(payload.inspectedAt));
+      if (payload.nextVisit < inspectionDay) throw new Error('La próxima visita no puede ser anterior a la inspección.');
+      if (monitoringPlan && inspectionDay < monitoringPlan.startDate) {
         throw new Error('La visita debe realizarse a partir del inicio del plan de monitoreo.');
       }
       setBusy(true); await onSave(payload);

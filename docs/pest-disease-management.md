@@ -41,6 +41,10 @@ El foco se identifica por la inspección de origen. Las visitas de seguimiento c
 
 [Servicio de focos](../src/main/java/com/yourco/agro/inspections/InspectionFocusService.java) · [Pruebas PostGIS](../src/test/java/com/yourco/agro/InspectionFocusPostgresTest.java) · [Recorrido en navegador](../frontend/tests/inspection-focus.spec.ts)
 
+## Fechas, cambios simultáneos y archivos
+
+- **Fechas.** La próxima visita, el inicio del plan y los resultados de laboratorio se comparan con el día de Colombia, también después de las 19:00, cuando el día UTC ya es el siguiente. La próxima visita puede ser el mismo día de la inspección. La API responde `400` a fechas fuera de los años 1 a 9999.
+
 ## Monitoreo periódico y alertas
 
 Desde **Plagas y enfermedades → Monitoreo**, el administrador, supervisor o
@@ -185,7 +189,6 @@ El 30 de noviembre de 2026 pasaron las seis pruebas de integración del expedien
 ## Responsables y recordatorios de visitas vencidas
 
 En **Plagas y enfermedades → Inspecciones → Ver detalle → Visitas de vigilancia del foco**, el estado se calcula para la visita seleccionada. Vence cuando pasa su fecha programada en Colombia y sigue pendiente. La agenda, la tabla y el contador usan la fecha vigente de la tarea o, si todavía no hay asignación, la próxima visita registrada en la inspección.
-
 - **Asignar visita** permite a un administrador, supervisor o agrónomo elegir un integrante de la finca, fecha y hora. El responsable encuentra la tarea en **Mi trabajo de hoy** y puede abrir la visita desde allí. **Reprogramar visita** permite cambiar la fecha, la hora o el responsable. El historial conserva la programación anterior, el motivo y el autor del cambio.
 - **Enviar recordatorio** entrega un mensaje interno a la persona elegida mientras la visita esté vencida. Puede abrir la visita desde **Ver notificaciones** o marcar el recordatorio como leído. Cada destinatario tiene como máximo un recordatorio pendiente de lectura por visita. Al asignar, reprogramar o atender la visita, se archivan los recordatorios pendientes y se conserva el historial.
 - Al registrar un seguimiento válido, la tarea pasa a **revisión** y queda vinculada a esa inspección. Si se anula el último seguimiento válido, la visita de origen puede volver a quedar pendiente con la misma tarea. Una visita resuelta, descartada, anulada o de un problema inactivo queda fuera de los vencimientos.

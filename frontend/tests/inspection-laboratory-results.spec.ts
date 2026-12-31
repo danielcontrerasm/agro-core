@@ -8,7 +8,8 @@ const reference = 'MUESTRA-LAB-QA-01';
 const laboratory = 'Laboratorio de prueba QA';
 const report = 'INFORME-QA-001';
 const notes = 'Resultado sintético para comprobar la trazabilidad.';
-const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+// The form uses the Colombian day (UTC−05:00).
+const day = (ago: number) => new Date(Date.now() - ago * 86_400_000 - 5 * 3_600_000).toISOString().slice(0, 10);
 
 async function openLaboratory(page: Page, inspectionId: number) {
   await page.getByRole('button', { name: `Ver inspección ${inspectionId}`, exact: true }).click();

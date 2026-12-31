@@ -1,5 +1,6 @@
 import type { AnalyticsLayer } from './types.ts';
 import { csvCell } from './domain.ts';
+import { farmDay } from './farm-business-date.ts';
 import type { TreatmentFollowup } from './treatment-followups.ts';
 import type { LaboratoryResult } from './laboratory-results.ts';
 
@@ -123,8 +124,8 @@ export function hasOpenFinding(record: Inspection) {
   return !record.canceledAt && !record.resolved && record.assessmentStatus !== 'DISCARDED' && record.affectedPlants > 0;
 }
 
-export function focusHealth(latest: Inspection[], today = new Date().toISOString().slice(0, 10)): HealthStatus {
-  const cutoff = Date.parse(`${today}T00:00:00Z`) - 30 * 86400000;
+export function focusHealth(latest: Inspection[], today = farmDay()): HealthStatus {
+  const cutoff = Date.parse(`${today}T00:00:00-05:00`) - 30 * 86400000;
   let hasRecentInspection = false;
   let hasStaleFinding = false;
   for (const visit of latest) {
