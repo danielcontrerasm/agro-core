@@ -100,7 +100,8 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
   }
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!selected || selected.canceledAt || detailBusy) return;
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
     const payload = { assessmentStatus: String(fields.get('assessmentStatus')) as AssessmentStatus, resolved: fields.get('resolved') === 'on', reviewNotes: String(fields.get('reviewNotes')).trim(), version: selected.version };
     setError(''); setReviewBusy(true);
     try {
@@ -118,9 +119,18 @@ export default function Inspections({ navigation, monitoring = false }: { naviga
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'No se pudo guardar.');
       if (mode === 'live' && failure instanceof ApiError && failure.status === 409) {
-        // Show the decision that was saved first. The text typed here stays in the form.
+        // Show the decision that was saved first. What the person changed here stays in the form, and the
+        // rest takes the saved values so that saving again does not undo them.
         const current = await api.inspection(selected.id).catch(() => undefined);
-        if (current) { updateRecord(current); setSelected(current); }
+        if (current) {
+          updateRecord(current); setSelected(current);
+          const status = form.elements.namedItem('assessmentStatus') as HTMLSelectElement;
+          const resolved = form.elements.namedItem('resolved') as HTMLInputElement;
+          const notes = form.elements.namedItem('reviewNotes') as HTMLTextAreaElement;
+          if (payload.assessmentStatus === selected.assessmentStatus) status.value = current.assessmentStatus;
+          if (payload.resolved === selected.resolved) resolved.checked = current.resolved;
+          if (payload.reviewNotes === (selected.reviewNotes ?? '').trim()) notes.value = current.reviewNotes ?? '';
+        }
       }
     } finally { setReviewBusy(false); }
   }

@@ -23,6 +23,11 @@ export const measurementsApi = {
   record: (inspectionId: number, input: NewMeasurement) => request<InspectionMeasurement>(path(inspectionId), 'POST', input),
 };
 
+/** Rounds an area to the six decimals that a measurement admits, as the server does. */
+export function measurableArea(areaHa: number) {
+  return Number(areaHa.toFixed(6));
+}
+
 /** Applies the rules that depend on several fields; the inputs already limit each one. */
 export function checkMeasurement({ unit, observedAmount, evaluatedAmount, pendingTraps }: NewMeasurement) {
   if (unit !== 'TRAPS') {

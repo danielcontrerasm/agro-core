@@ -5,11 +5,14 @@ import com.yourco.agro.auth.UserService;
 import com.yourco.agro.inspections.InspectionDtos;
 import com.yourco.agro.inspections.InspectionLaboratoryDtos;
 import com.yourco.agro.inspections.InspectionLaboratoryService;
+import com.yourco.agro.inspections.InspectionMeasurementDtos;
+import com.yourco.agro.inspections.InspectionMeasurementService;
 import com.yourco.agro.inspections.InspectionService;
 import com.yourco.agro.media.PhotoService;
 import com.yourco.agro.persistence.JpaSql;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -43,6 +46,7 @@ class InspectionConcurrencyPostgresTest {
   @Autowired JpaSql queries;
   @Autowired InspectionService inspections;
   @Autowired InspectionLaboratoryService laboratory;
+  @Autowired InspectionMeasurementService measurements;
   @Autowired PhotoService photos;
   @Autowired PlatformTransactionManager transactions;
 
@@ -125,6 +129,19 @@ class InspectionConcurrencyPostgresTest {
     assertThat(photos.list(new PhotoService.Target(null, inspectionId, null, null))).isEmpty();
   }
 
+  @Test
+  void annulmentBlocksAMeasurementThatWasBeingAdded() throws Exception {
+    rejectsWhile(this::cancel, () -> measure("3"));
+    assertThat(measurements.list(inspectionId)).isEmpty();
+  }
+
+  @Test
+  void onlyOneOfTwoSimultaneousMeasurementsIsRecorded() throws Exception {
+    rejectsWhile(() -> measure("3"), () -> measure("4"));
+    assertThat(measurements.list(inspectionId)).singleElement()
+      .satisfies(saved -> assertThat(saved.observedAmount()).isEqualByComparingTo("3"));
+  }
+
   /** Starts the late actions while the first one is uncommitted, and expects each to wait and then get a conflict. */
   private void rejectsWhile(Runnable first, Runnable... late) throws Exception {
     var pending = new java.util.ArrayList<CompletableFuture<Void>>();
@@ -155,6 +172,11 @@ class InspectionConcurrencyPostgresTest {
 
   private void cancel() {
     inspections.cancel(inspectionId, new InspectionDtos.CancelRequest("Registro duplicado", 0L));
+  }
+
+  private void measure(String observedLeaves) {
+    measurements.record(inspectionId, new InspectionMeasurementDtos.RecordMeasurement(
+      InspectionMeasurementDtos.ObservationUnit.LEAVES, new BigDecimal(observedLeaves), BigDecimal.TEN, null, "Hoja 3"));
   }
 
   private void resolve() {

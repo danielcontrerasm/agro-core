@@ -112,6 +112,16 @@ class InspectionMeasurementPostgresTest {
   }
 
   @Test
+  void acceptsTheInspectedAreaWhenItHasMoreDecimalsThanAMeasurement() throws Exception {
+    queries.execute("UPDATE phytosanitary_inspection SET affected_area_ha = 6.6666666666666 WHERE id = ?", inspectionId);
+    queries.execute("UPDATE block SET area_ha = 6.6666666666666 WHERE id = ?", blockId);
+    record("AREA", "6.666667", "6.666667", null, "Recorrido").andExpect(status().isCreated())
+      .andExpect(jsonPath("value").value(100));
+    record("AREA", "6.666666", "6.666667", null, "Otro recorrido").andExpect(status().isBadRequest());
+    record("AREA", "6.666667", "6.666668", null, "Otro recorrido").andExpect(status().isBadRequest());
+  }
+
+  @Test
   void repeatingAMeasurementKeepsOneAndAnotherValueConflicts() throws Exception {
     record("LEAVES", "3", "12", null, "Hoja 3").andExpect(status().isCreated());
     record("LEAVES", "3.0", "12", null, " Hoja 3 ").andExpect(status().isCreated());

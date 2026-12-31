@@ -4,6 +4,7 @@ import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.inspections.InspectionMeasurementDtos.Measurement;
 import com.yourco.agro.inspections.InspectionMeasurementDtos.RecordMeasurement;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.http.HttpStatus;
@@ -102,14 +103,19 @@ public class InspectionMeasurementService {
 
   private void requireInspectedArea(InspectionDtos.Inspection inspection, RecordMeasurement request) {
     if (inspection.affectedAreaHa() != null
-      && BigDecimal.valueOf(inspection.affectedAreaHa()).compareTo(request.observedAmount()) != 0) {
+      && measurableArea(inspection.affectedAreaHa()).compareTo(request.observedAmount()) != 0) {
       throw invalid("El área afectada debe coincidir con la registrada en la inspección");
     }
     var blockArea = visits.findBlockAreaHa(inspection.blockId()).orElse(null);
     var area = request.evaluatedAmount() == null ? request.observedAmount() : request.evaluatedAmount();
-    if (blockArea != null && area.compareTo(BigDecimal.valueOf(blockArea)) > 0) {
+    if (blockArea != null && area.compareTo(measurableArea(blockArea)) > 0) {
       throw invalid("El área evaluada no puede superar el área del bloque");
     }
+  }
+
+  // Inspections and blocks store the area as DOUBLE PRECISION, and a measurement admits six decimals.
+  private static BigDecimal measurableArea(double areaHa) {
+    return BigDecimal.valueOf(areaHa).setScale(6, RoundingMode.HALF_UP);
   }
 
   private static void requireWholeAmounts(RecordMeasurement request) {

@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { useApp } from '../context';
+import { ApiError } from '../lib/api';
 import { number } from '../lib/domain';
-import { checkMeasurement, demoMeasurement, measurementsApi, observationUnits } from '../lib/inspection-measurements';
+import { checkMeasurement, demoMeasurement, measurableArea, measurementsApi, observationUnits } from '../lib/inspection-measurements';
 import type { InspectionMeasurement, NewMeasurement, ObservationUnit } from '../lib/inspection-measurements';
 import type { Inspection } from '../lib/inspections';
 
@@ -17,7 +18,7 @@ function amounts({ unit, observedAmount, evaluatedAmount, pendingTraps }: Inspec
 export default function InspectionMeasurements({ inspection, disabled, onSaved, onBusyChange }: {
   inspection: Inspection; disabled: boolean; onSaved: (inspection: Inspection) => void; onBusyChange: (busy: boolean) => void;
 }) {
-  const { mode, profile } = useApp();
+  const { data, mode, profile } = useApp();
   const live = mode === 'live';
   const [saved, setSaved] = useState<InspectionMeasurement[]>([]);
   const [loading, setLoading] = useState(live);
@@ -42,7 +43,8 @@ export default function InspectionMeasurements({ inspection, disabled, onSaved, 
   const writable = !inspection.canceledAt && !loading && !loadError;
   const labels = observationUnits[unit];
   const step = unit === 'AREA' ? '0.000001' : '1';
-  const knownArea = unit === 'AREA' ? inspection.affectedAreaHa : null;
+  const knownArea = unit === 'AREA' && inspection.affectedAreaHa != null ? measurableArea(inspection.affectedAreaHa) : null;
+  const blockArea = unit === 'AREA' ? data.blocks.find(block => block.id === inspection.blockId)?.areaHa : null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,6 +71,10 @@ export default function InspectionMeasurements({ inspection, disabled, onSaved, 
       setOpen(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'No se pudo guardar la medición.');
+      if (live && failure instanceof ApiError && failure.status === 409) {
+        // Show the measurement that another person recorded first. The amounts typed here stay in the form.
+        await measurementsApi.list(inspection.id).then(setSaved).catch(() => undefined);
+      }
     } finally { setSaving(false); onBusyChange(false); }
   }
 
@@ -85,7 +91,8 @@ export default function InspectionMeasurements({ inspection, disabled, onSaved, 
       </select></label>
       <label key={`${unit}-observed`}>{labels.observed}<input name="observedAmount" type="number" min="0" max="9999999999" step={step}
         required={unit !== 'TRAPS'} readOnly={knownArea != null} defaultValue={knownArea ?? undefined} /></label>
-      <label key={`${unit}-evaluated`}>{labels.evaluated}<input name="evaluatedAmount" type="number" min={step} max="9999999999" step={step} /></label>
+      <label key={`${unit}-evaluated`}>{labels.evaluated}<input name="evaluatedAmount" type="number" min={step}
+        max={blockArea != null ? measurableArea(blockArea) : 9999999999} step={step} /></label>
       {unit === 'TRAPS' && <label>Trampas sin revisión<input name="pendingTraps" type="number" min="0" max="2147483647" step="1" /></label>}
       <label>Método de evaluación<input name="method" required maxLength={250} /></label>
       <small className="muted inspection-full-row">Si no indicas {labels.evaluated.toLowerCase()}, la medición queda sin evaluación.</small>

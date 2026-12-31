@@ -80,3 +80,55 @@ test('connected measurements send the amounts and show the evaluation calculated
   await expect(section.getByRole('article')).toContainText('2,5 capturas por trampa revisada');
   expect(sent).toEqual({ unit: 'TRAPS', observedAmount: 10, evaluatedAmount: 4, pendingTraps: null, method: 'Trampa de pseudotallo' });
 });
+
+test('a measurement recorded first by another person is shown after the conflict', async ({ page }) => {
+  let recorded = false;
+  await mockLiveInspection(page, path => {
+    if (path !== '/inspections/7/measurements') return undefined;
+    recorded = true;
+    return { status: 409, body: { detail: 'La visita ya tiene una medición con esa unidad y ese método' } };
+  });
+  let unavailable = true;
+  await page.route('**/api/v1/inspections/7/measurements', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    if (unavailable) return route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(recorded ? [{ id: 1, inspectionId: 7, unit: 'LEAVES',
+      observedAmount: 4, evaluatedAmount: 16, pendingTraps: null, value: 25, valueUnit: 'PERCENT', method: 'Hoja 3',
+      measuredAt: '2026-03-09T15:00:00Z', createdByUserId: 2, authorName: 'Otra persona QA' }] : []) });
+  });
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Ver inspección 7', exact: true }).click();
+  const section = page.getByRole('dialog').getByRole('region', { name: 'Mediciones por unidad de observación' });
+  await expect(section.getByRole('alert')).toContainText('No se pudieron cargar las mediciones.');
+  await expect(section.getByRole('button', { name: 'Registrar medición', exact: true })).toHaveCount(0);
+  unavailable = false;
+  await section.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(section).toContainText('Sin mediciones registradas.');
+  await section.getByRole('button', { name: 'Registrar medición', exact: true }).click();
+  await section.getByLabel('Hojas afectadas').fill('3');
+  await section.getByLabel('Hojas evaluadas').fill('12');
+  await section.getByLabel('Método de evaluación').fill('Hoja 3');
+  await section.getByRole('button', { name: 'Guardar medición', exact: true }).click();
+  await expect(section.getByRole('alert')).toContainText('ya tiene una medición');
+  await expect(section.getByRole('article')).toContainText('Otra persona QA');
+  await expect(section.getByLabel('Hojas afectadas')).toHaveValue('3');
+});
+
+test('the inspected area fits the precision of a measurement', async ({ page }) => {
+  let sent: unknown;
+  const state = await mockLiveInspection(page, (path, payload) => {
+    if (path !== '/inspections/7/measurements') return undefined;
+    sent = payload;
+    return { status: 400, body: { detail: 'Respuesta QA' } };
+  });
+  state.inspection = { ...state.inspection, affectedAreaHa: 6.6666666666666 };
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Ver inspección 7', exact: true }).click();
+  const section = page.getByRole('dialog').getByRole('region', { name: 'Mediciones por unidad de observación' });
+  await section.getByRole('button', { name: 'Registrar medición', exact: true }).click();
+  await section.getByLabel('Unidad de observación').selectOption('AREA');
+  await section.getByLabel('Método de evaluación').fill('Recorrido');
+  await section.getByRole('button', { name: 'Guardar medición', exact: true }).click();
+  await expect(section.getByRole('alert')).toContainText('Respuesta QA');
+  expect(sent).toMatchObject({ observedAmount: 6.666667 });
+});
