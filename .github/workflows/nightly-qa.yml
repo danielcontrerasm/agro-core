@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    # Playwright 1.56 has no ffmpeg build for the Ubuntu 26.04 that ubuntu-latest points to.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
