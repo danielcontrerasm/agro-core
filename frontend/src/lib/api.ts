@@ -4,7 +4,7 @@ import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
-import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
+import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
@@ -112,9 +112,13 @@ export const api = {
   addInspectionEvidence: (id: number, payload: NewEvidence) => request<InspectionEvidence>(`/inspections/${id}/evidence`, 'POST', payload),
   preventiveMeasures: (farmId: number) => request<PreventiveMeasureTemplate[]>(`/preventive-measures?farmId=${farmId}`),
   createPreventiveMeasure: (payload: unknown) => request<PreventiveMeasureTemplate>('/preventive-measures', 'POST', payload),
+  updatePreventiveMeasure: (id: number, payload: unknown) => request<PreventiveMeasureTemplate>(`/preventive-measures/${id}`, 'PUT', payload),
+  deactivatePreventiveMeasure: (id: number) => request<void>(`/preventive-measures/${id}`, 'DELETE'),
   preventiveAssignments: (farmId: number, status?: PreventiveAssignmentStatus) => request<PreventiveAssignment[]>(`/preventive-assignments?farmId=${farmId}${status ? `&status=${status}` : ''}`),
   createPreventiveAssignment: (payload: unknown) => request<PreventiveAssignment>('/preventive-assignments', 'POST', payload),
   updatePreventiveAssignment: (id: number, payload: unknown) => request<PreventiveAssignment>(`/preventive-assignments/${id}`, 'PATCH', payload),
+  changePreventiveAssignee: (id: number, assignedToUserId: number, version: number) => request<PreventiveAssignment>(`/preventive-assignments/${id}/assignee`, 'PUT', { assignedToUserId, version }),
+  preventiveAssigneeChanges: (id: number) => request<PreventiveAssigneeChange[]>(`/preventive-assignments/${id}/assignee-changes`),
   preventiveEvidence: (id: number) => request<PreventiveEvidence[]>(`/preventive-assignments/${id}/evidence`),
   addPreventiveEvidence: (id: number, payload: unknown) => request<PreventiveEvidence>(`/preventive-assignments/${id}/evidence`, 'POST', payload),
   me: () => request<Profile>('/auth/me'),
@@ -135,6 +139,10 @@ export const api = {
     request<EventPage>(`/events/history?${eventHistoryQuery(farmId, filters, limit, cursor)}`),
   tasks: () => request<Task[]>('/tasks'),
   updateTask: (task: Task, status: Task['status'], notes: string) => request<Task>(`/tasks/${task.id}`, 'PATCH', { status, notes, version: task.version }),
+  taskChanges: (id: string) => request<import('./task-changes').TaskChangeHistory>(`/tasks/${id}/changes`),
+  replanTask: (task: Task, { date, time, assigneeId, fieldId, blockId }: import('./task-changes').TaskPlan, reason: string) =>
+    request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
+  cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),

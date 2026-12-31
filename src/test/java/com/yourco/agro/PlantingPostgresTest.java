@@ -1010,6 +1010,9 @@ class PlantingPostgresTest {
     assertThat(task.required("date").asText()).isEqualTo(FarmBusinessDate.today().plusDays(15).toString());
     assertThat(task.required("blockId").asLong()).isEqualTo(blockId);
     assertThat(task.required("instructions").asText()).contains("Continua", "15 días");
+    // The cycle owns this task and allows only one, so canceling it alone could not be repaired.
+    write("tasks/" + task.required("id").asText() + "/cancel",
+      Map.of("reason", "No aplica", "version", task.required("version").asLong())).andExpect(status().isConflict());
     write(path, Map.of("calendarId", secondRule, "responsibleId", worker.id())).andExpect(status().isConflict());
     write(path, Map.of("calendarId", ruleId, "responsibleId", responsibleId)).andExpect(status().isConflict());
 

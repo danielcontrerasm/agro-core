@@ -19,16 +19,19 @@ public class PreventiveMeasureService {
   private final PreventiveMeasureTemplateRepository templates;
   private final PreventiveMeasureAssignmentRepository assignments;
   private final PreventiveMeasureEvidenceRepository evidence;
+  private final PreventiveMeasureAssigneeChangeRepository assigneeChanges;
   private final FarmMembershipRepository memberships;
   private final FarmAccess access;
 
   public PreventiveMeasureService(PreventiveMeasureTemplateRepository templates,
                                   PreventiveMeasureAssignmentRepository assignments,
                                   PreventiveMeasureEvidenceRepository evidence,
+                                  PreventiveMeasureAssigneeChangeRepository assigneeChanges,
                                   FarmMembershipRepository memberships, FarmAccess access) {
     this.templates = templates;
     this.assignments = assignments;
     this.evidence = evidence;
+    this.assigneeChanges = assigneeChanges;
     this.memberships = memberships;
     this.access = access;
   }
@@ -56,7 +59,20 @@ public class PreventiveMeasureService {
     template.setCreatedAt(null);
     template.setUpdatedAt(null);
     long id = templates.saveAndFlush(template).getId();
-    return templates(request.farmId()).stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow();
+    return getTemplate(request.farmId(), id);
+  }
+
+  @Transactional
+  public Template updateTemplate(long id, UpdateTemplate request) {
+    var template = requireTemplate(id);
+    access.requireAgronomic(template.getFarmId());
+    if (!Boolean.TRUE.equals(template.getActive())) throw conflict("La medida preventiva está inactiva");
+    // The work already assigned keeps the text it was assigned with.
+    assignments.keepTemplateText(id, template.getName(), template.getCategory(), template.getInstructions());
+    int changed = templates.updateContent(id, request.version(), request.name().trim(), request.category().name(),
+      request.instructions().trim());
+    if (changed == 0) throw conflict("La medida preventiva cambió; actualiza antes de guardarla");
+    return getTemplate(template.getFarmId(), id);
   }
 
   @Transactional
@@ -85,6 +101,9 @@ public class PreventiveMeasureService {
     validateAssignee(farmId, request.assignedToUserId());
     var assignment = new PreventiveMeasureAssignment();
     assignment.setTemplateId(request.templateId());
+    assignment.setTemplateName(template.getName());
+    assignment.setTemplateCategory(template.getCategory());
+    assignment.setTemplateInstructions(template.getInstructions());
     assignment.setBlockId(request.blockId());
     assignment.setScheduledFor(request.scheduledFor());
     assignment.setAssignedToUserId(request.assignedToUserId());
@@ -116,6 +135,32 @@ public class PreventiveMeasureService {
     return getAssignment(id);
   }
 
+  @Transactional
+  public Assignment changeAssignee(long id, ChangeAssignee request) {
+    var assignment = getAssignment(id);
+    access.requireAgronomic(assignment.farmId());
+    if (assignment.status() == AssignmentStatus.COMPLETED) {
+      throw conflict("Una medida completada conserva a su responsable");
+    }
+    if (request.version() != assignment.version()) throw conflict("La asignación cambió; actualiza antes de guardarla");
+    if (request.assignedToUserId().equals(assignment.assignedToUserId())) {
+      throw badRequest("Selecciona un responsable distinto del actual");
+    }
+    validateAssignee(assignment.farmId(), request.assignedToUserId());
+    if (assignments.updateAssignee(id, request.version(), request.assignedToUserId()) == 0) {
+      throw conflict("La asignación cambió; actualiza antes de guardarla");
+    }
+    assigneeChanges.save(new PreventiveMeasureAssigneeChange(id, assignment.assignedToUserId(),
+      request.assignedToUserId(), access.userId()));
+    return getAssignment(id);
+  }
+
+  @Transactional(readOnly = true)
+  public List<AssigneeChange> assigneeChanges(long assignmentId) {
+    getAssignment(assignmentId);
+    return assigneeChanges.findChanges(assignmentId);
+  }
+
   public List<Evidence> evidence(long assignmentId) {
     return getAssignment(assignmentId).evidence();
   }
@@ -142,6 +187,10 @@ public class PreventiveMeasureService {
       }).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Asignación preventiva no encontrada"));
   }
 
+  private Template getTemplate(long farmId, long id) {
+    return templates(farmId).stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow();
+  }
+
   private PreventiveMeasureTemplate requireTemplate(long id) {
     return templates.findById(id)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Medida preventiva no encontrada"));
@@ -155,7 +204,7 @@ public class PreventiveMeasureService {
   private Template mapTemplate(PreventiveMeasureTemplateRepository.TemplateView row) {
     return new Template(row.id(), row.farmId(), row.code(), row.name(), Category.valueOf(row.category()),
       row.instructions(), Boolean.TRUE.equals(row.active()), row.createdByUserId(), row.creatorName(),
-      row.createdAt());
+      row.createdAt(), row.version());
   }
 
   private List<Assignment> mapAssignments(List<PreventiveMeasureAssignmentRepository.AssignmentView> rows) {

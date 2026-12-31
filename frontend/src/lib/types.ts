@@ -36,4 +36,6 @@ export interface Task { id: string; farmId?: number; fieldId?: number; title: st
   plantingClosed?: boolean | null; plantingHasExecution?: boolean | null;
   resowingStatus?: 'SCHEDULED' | 'EXECUTED' | 'VERIFIED' | 'CANCELED' | null;
   fertilizationCanceled?: boolean;
+  canceled?: boolean;
+  changes?: import('./task-changes').TaskChange[];
 }

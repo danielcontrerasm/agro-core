@@ -23,9 +23,16 @@ public final class PreventiveMeasureDtos {
     @NotNull Category category,
     @NotBlank @Size(max = 4000) String instructions) {}
 
+  public record UpdateTemplate(
+    @NotBlank @Size(max = 180) String name,
+    @NotNull Category category,
+    @NotBlank @Size(max = 4000) String instructions,
+    @NotNull @Min(0) Long version) {}
+
   public record Template(
     Long id, Long farmId, String code, String name, Category category,
-    String instructions, boolean active, Long createdByUserId, String creatorName, Instant createdAt) {}
+    String instructions, boolean active, Long createdByUserId, String creatorName, Instant createdAt,
+    long version) {}
 
   public record CreateAssignment(
     @NotNull Long templateId,
@@ -37,6 +44,12 @@ public final class PreventiveMeasureDtos {
     @NotNull AssignmentStatus status,
     @Size(max = 4000) String completionNotes,
     @NotNull @Min(0) Long version) {}
+
+  public record ChangeAssignee(@NotNull Long assignedToUserId, @NotNull @Min(0) Long version) {}
+
+  public record AssigneeChange(
+    Long id, Long previousAssigneeId, String previousAssigneeName, Long assigneeId, String assigneeName,
+    Long changedByUserId, String changedByName, Instant changedAt) {}
 
   public record Assignment(
     Long id, Long farmId, Long templateId, String templateCode, String templateName,

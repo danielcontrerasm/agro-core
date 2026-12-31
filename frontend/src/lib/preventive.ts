@@ -6,7 +6,7 @@ export type PreventiveEvidenceKind = 'IMAGE' | 'DOCUMENT' | 'VIDEO';
 
 export interface PreventiveMeasureTemplate {
   id: number; farmId: number; code: string; name: string; category: PreventiveCategory;
-  instructions: string; active: boolean; createdByUserId: number; creatorName: string; createdAt: string;
+  instructions: string; active: boolean; createdByUserId: number; creatorName: string; createdAt: string; version?: number;
 }
 
 export interface PreventiveAssignment {
@@ -16,6 +16,12 @@ export interface PreventiveAssignment {
   status: PreventiveAssignmentStatus; completionNotes?: string | null; completedAt?: string | null;
   completedByUserId?: number | null; completedByName?: string | null; createdByUserId: number;
   creatorName: string; createdAt: string; updatedAt: string; version: number; evidence?: PreventiveEvidence[];
+  assigneeChanges?: PreventiveAssigneeChange[];
+}
+
+export interface PreventiveAssigneeChange {
+  id: number; previousAssigneeId?: number | null; previousAssigneeName?: string | null; assigneeId: number; assigneeName: string;
+  changedByUserId: number; changedByName: string; changedAt: string;
 }
 
 export interface PreventiveEvidence {

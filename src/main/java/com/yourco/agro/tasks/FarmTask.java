@@ -81,6 +81,10 @@ public class FarmTask {
   // Left null on insert so the column default applies.
   private Boolean fertilizationCanceled;
 
+  @Column(name = "canceled", nullable = false)
+  // Left null on insert so the column default applies.
+  private Boolean canceled;
+
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
 
@@ -143,4 +147,7 @@ public class FarmTask {
 
   public Boolean getFertilizationCanceled() { return fertilizationCanceled; }
   public void setFertilizationCanceled(Boolean fertilizationCanceled) { this.fertilizationCanceled = fertilizationCanceled; }
+
+  public Boolean getCanceled() { return canceled; }
+  public void setCanceled(Boolean canceled) { this.canceled = canceled; }
 }

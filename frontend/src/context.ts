@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { FarmData, Mode, Page, Profile, Role, Task } from './lib/types';
+import type { TaskPlan } from './lib/task-changes';
 
 export interface AppState {
   mode: Mode; profile: Profile; data: FarmData; allData: FarmData; farmId: number; role: Role;
@@ -13,6 +14,9 @@ export interface AppState {
   setTasks: Dispatch<SetStateAction<Task[]>>;
   createTask: (payload: Record<string, unknown>) => Promise<void>;
   updateTask: (task: Task, status: Task['status'], notes: string) => Promise<Task>;
+  canceledTasks: Task[];
+  replanTask: (task: Task, plan: TaskPlan, reason: string, location: string) => Promise<void>;
+  cancelTask: (task: Task, reason: string, location: string) => Promise<void>;
   create: (resource: string, payload: Record<string, unknown>) => Promise<number>;
   replaceEvent: (event: FarmData['events'][number]) => void;
   remove: (resource: string, id: number) => Promise<void>;

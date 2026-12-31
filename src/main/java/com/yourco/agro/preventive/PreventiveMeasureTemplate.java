@@ -36,6 +36,9 @@ public class PreventiveMeasureTemplate {
   @Column(name = "active", nullable = false)
   private Boolean active = true;
 
+  @Column(name = "version", nullable = false)
+  private Long version = 0L;
+
   @Column(name = "created_by_user_id", nullable = false)
   private Long createdByUserId;
 
@@ -65,6 +68,9 @@ public class PreventiveMeasureTemplate {
 
   public Boolean getActive() { return active; }
   public void setActive(Boolean active) { this.active = active; }
+
+  public Long getVersion() { return version; }
+  public void setVersion(Long version) { this.version = version; }
 
   public Long getCreatedByUserId() { return createdByUserId; }
   public void setCreatedByUserId(Long createdByUserId) { this.createdByUserId = createdByUserId; }
