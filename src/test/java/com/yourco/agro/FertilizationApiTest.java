@@ -353,6 +353,32 @@ class FertilizationApiTest {
     postAs("plans/"+id+"/cancel",Map.of("version",1,"reason","Revisión del plan"),2).andExpect(status().isOk()).andExpect(jsonPath("$.approvedBy").value(2)).andExpect(jsonPath("$.canceledBy").value(2));
     postAs("plans/"+id+"/task",Map.of(),2).andExpect(status().isBadRequest());
   }
+  @Test void applicationsTakeStockInTheConvertedUnitOfTheDose() throws Exception {
+    long liquidLot = stockedLot(10, "LIQ", "Producto técnico", "litros", "LIQ-1", 60, BigDecimal.ONE, null);
+    long gramLot = stockedLot(10, "GRAMOS", "Producto técnico", "g", "GR-1", 60000, BigDecimal.ONE, null);
+    long sampleId = created("analyses", analysis(), 1).get("id").asLong();
+    var request = plan(sampleId);
+    request.put("doseUnit", "ML_PLANT");
+    request.put("dose", 37.5);
+    request.put("coverage", 1333);
+    var saved = created("plans", request, 2);
+    assertThat(saved.get("totalQuantity").decimalValue()).isEqualByComparingTo("49.9875");
+    String planPath = "plans/" + saved.get("id").asLong();
+    postAs(planPath + "/approve", Map.of("version", 0, "reason", "Revisión QA"), 2).andExpect(status().isOk());
+    postAs(planPath + "/task", Map.of(), 2).andExpect(status().isOk());
+
+    var application = application(49.9875);
+    application.put("coverage", 1333);
+    for (long otherUnit : List.of(stockLot, gramLot)) {
+      application.put("inventoryLotId", otherUnit);
+      postAs(planPath + "/applications", application, 1).andExpect(status().isConflict());
+    }
+    application.put("inventoryLotId", liquidLot);
+    created(planPath + "/applications", application, 1);
+    postAs(planPath + "/applications", application(0.000001), 1).andExpect(status().isBadRequest());
+    assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id=?", BigDecimal.class, liquidLot)).isEqualByComparingTo("10.0125");
+    assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id=?", BigDecimal.class, gramLot)).isEqualByComparingTo("60000");
+  }
   @Test void productCatalogAndRecurringPlansGenerateIdempotentOccurrences() throws Exception {
     var product = Map.of("farmId",10,"code","NPK-20","name","NPK Desarrollo","composition","20-10-20",
       "defaultDoseUnit","KG_HA","notes","Producto estandarizado para validación técnica");

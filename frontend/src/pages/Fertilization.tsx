@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowRight, CalendarDays, ClipboardCheck, ClipboardList, Download, FilePlus2, FlaskConical, History, Layers3, LayoutDashboard, PackageCheck, Plus, Sprout } from 'lucide-react';
 import { useApp } from '../context';
-import { api, request } from '../lib/api';
+import { api, ApiError, request } from '../lib/api';
 import { saveDemo } from '../lib/demo';
 import { localDate, csvCell, number, statusLabels } from '../lib/domain';
 import { farmBusinessTimeZone, farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
@@ -131,6 +131,8 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [applicationInput, setApplicationInput] = useState<{
     occurredAt: string; lotId?: number; taskId?: number; operationId: string; coverageGeometry?: PolygonGeometry | null;
   }>({ occurredAt: '', operationId: '' });
+  // Operations sent without a confirmed result. Sending one again recovers the record if it was saved.
+  const unconfirmedOperations = useRef(new Map<number, string>());
   const planToApply = editor?.kind === 'application' ? editor.plan : undefined;
   const applicationLots = useApplicationLots(!demo && (planToApply || editor?.kind === 'plan') ? farmId : undefined, {
     productId: planToApply?.inventoryProductId,
@@ -158,6 +160,26 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     try { await operation(); setEditor(undefined); try { await reload(); } catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Recarga la página; no repitas la creación.'); } notify('Registro de fertilización guardado.'); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); }
     finally { setBusy(false); }
+  }
+  async function saveApplication(planId: number, payload: { operationId: string } & Record<string, unknown>) {
+    unconfirmedOperations.current.set(planId, payload.operationId);
+    try {
+      const saved = await api.fertilizerAction<FertilizationApplication>(`plans/${planId}/applications`, payload);
+      unconfirmedOperations.current.delete(planId);
+      return saved;
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+        unconfirmedOperations.current.delete(planId);
+        throw failure;
+      }
+      const current = await api.fertilization(farmId).catch(() => undefined);
+      const saved = current?.applications.find(item => item.planId === planId && item.operationId === payload.operationId);
+      if (saved) {
+        unconfirmedOperations.current.delete(planId);
+        return saved;
+      }
+      throw new Error('No se pudo confirmar si la aplicación quedó guardada. Vuelve a guardarla con los mismos datos: si ya se registró, se recupera el mismo registro.');
+    }
   }
   const blockLabel = (id: number) => data.blocks.find(block => block.id === id)?.code ?? `Bloque #${id}`;
   const memberName = (id: number) => id === profile.user.id ? profile.user.name : members.find(member => member.userId === id)?.name ?? `Usuario #${id}`;
@@ -382,7 +404,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
             if (!selectedLot || selectedLot.id !== numeric('inventoryLotId')) throw new Error('Selecciona un lote compatible del inventario.');
             if (payload.quantity > selectedLot.balance + 1e-7) throw new Error('La cantidad supera las existencias del lote.');
             if (applicationInput.coverageGeometry === null) throw new Error('Cierra el perímetro o cancela el dibujo antes de guardar.');
-            application = await api.fertilizerAction<FertilizationApplication>(`plans/${plan.id}/applications`, {
+            application = await saveApplication(plan.id, {
               ...payload, inventoryLotId: selectedLot.id, operationId: applicationInput.operationId, coverageGeometry: applicationInput.coverageGeometry,
             });
             await app.refresh(true).catch(() => setError('La aplicación se guardó. Actualiza la finca para consultar la tarea y el evento.'));
@@ -401,7 +423,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     if (next.kind === 'analysis') setSampleBlockId(Number(activeBlockFilter) || data.blocks[0]?.id);
     if (next.kind === 'application') {
       const today = demo ? localDate() : farmDateTimeInput().slice(0, 10);
-      setApplicationInput({ occurredAt: `${today}T08:00`, operationId: demo ? '' : crypto.randomUUID() });
+      setApplicationInput({ occurredAt: `${today}T08:00`, operationId: demo ? '' : unconfirmedOperations.current.get(next.plan.id) ?? crypto.randomUUID() });
     }
     setDetail(undefined); setError(''); setEditor(next);
   };

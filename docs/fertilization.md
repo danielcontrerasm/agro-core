@@ -293,6 +293,10 @@ se ejecutaron están en [Funcionalidades probadas y resultados](#funcionalidades
    la API recupera el mismo registro. En el caso de QA con un lote de
    10 kg, dos solicitudes simultáneas de 6 kg dejan **4 kg** de saldo.
    Solo la aplicación aceptada genera salida, gasto y evento.
+   Si se corta la conexión al guardar, la pantalla consulta si la aplicación
+   quedó registrada y la abre. Si no puede confirmarlo, avisa y conserva el
+   identificador del envío, incluso al cerrar y reabrir el formulario. Guardar
+   de nuevo con los mismos datos recupera el registro sin repetir la salida.
 4. Si la app informa que el registro se guardó y la vista quedó sin
    actualizar, recarga y busca la aplicación por fecha, lote y cantidad.
    Comprueba la salida asociada antes de volver a intentar la operación.
