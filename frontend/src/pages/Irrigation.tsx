@@ -6,14 +6,15 @@ import { api, ApiError } from '../lib/api';
 import { farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
 import { saveDemo } from '../lib/demo';
 import { csvCell, localDate, number } from '../lib/domain';
-import { emptyIrrigation, readIrrigationDemo, refreshIrrigation, moistureLabels, moistureUnits, irrigationKey, executionAmounts } from '../lib/irrigation';
-import type { IrrigationData, IrrigationSector, IrrigationPlan, IrrigationReschedule, IrrigationExecution, IrrigationMeasurement, IrrigationWaterSource, IrrigationWaterQuality, IrrigationInfrastructure, IrrigationWaterBalance, IrrigationMaintenance, IrrigationSensorCheck, IrrigationRecurringSchedule, MoistureUnit, RecurrenceUnit } from '../lib/irrigation';
+import { emptyIrrigation, readIrrigationDemo, refreshIrrigation, moistureLabels, moistureUnits, irrigationKey, executionAmounts, executionTotals } from '../lib/irrigation';
+import type { IrrigationData, IrrigationSector, IrrigationPlan, IrrigationPlanPage, IrrigationReschedule, IrrigationExecution, IrrigationExecutionPage, IrrigationMeasurement, IrrigationWaterSource, IrrigationWaterQuality, IrrigationInfrastructure, IrrigationWaterBalance, IrrigationMaintenance, IrrigationSensorCheck, IrrigationRecurringSchedule, MoistureUnit, RecurrenceUnit } from '../lib/irrigation';
 import type { Member, Task } from '../lib/types';
 import { Badge, Modal, Notice, Panel } from '../components/ui';
 import IrrigationDetails from '../components/IrrigationDetails';
 import IrrigationOverview from '../components/IrrigationOverview';
 import IrrigationExecutions from '../components/IrrigationExecutions';
 import WaterSimulationDialog from '../components/WaterSimulationDialog';
+import { readAllPages, useIrrigationHistory } from '../useIrrigationHistory';
 import '../fertilization.css';
 
 type ManagementRecord = IrrigationWaterSource | IrrigationWaterQuality | IrrigationInfrastructure | IrrigationWaterBalance | IrrigationMaintenance | IrrigationSensorCheck;
@@ -75,6 +76,10 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [waterOpen, setWaterOpen] = useState(false);
   const [readingsCurrent, setReadingsCurrent] = useState(false);
   const irrigationRequest = useRef(0);
+  // The date whose plans and executions are in records. A connected farm loads only what the summary of a date needs.
+  const [summaryDate, setSummaryDate] = useState('');
+  const [dayError, setDayError] = useState('');
+  const [dayAttempt, setDayAttempt] = useState(0);
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [detail, setDetail] = useState<IrrigationExecution | IrrigationPlan | IrrigationSector>();
@@ -82,16 +87,29 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [volumeMode, setVolumeMode] = useState<'METER' | 'FLOW'>('METER');
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [photoBusy, setPhotoBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [exporting, setExporting] = useState(false);
   useEffect(() => {
     setWaterOpen(false);
     setReadingsCurrent(false);
-    let active = true; setLoading(true); setRecords(emptyIrrigation()); setError(''); setLoadError(''); setEditor(undefined); setDetail(undefined);
+    let active = true; setLoading(true); setRecords(emptyIrrigation()); setError(''); setLoadError(''); setEditor(undefined); setDetail(undefined); setFilter('');
     const people = demo ? Promise.resolve([{ userId: 1, name: profile.user.name, email: profile.user.email, role: 'ADMIN' as const }, { userId: 2, name: 'María Rodríguez', email: 'maria@demo.local', role: 'WORKER' as const }]) : manager ? api.members(farmId) : Promise.resolve([]);
-    Promise.all([demo ? Promise.resolve(readIrrigationDemo()) : api.irrigation(farmId), people, demo ? Promise.resolve([]) : api.sensorDevices(farmId)]).then(([result, users, sensorDevices]) => {
-      if (active) { setRecords(result); setReadingsCurrent(true); setMembers(users); setDevices(sensorDevices as Device[]); }
+    Promise.all([demo ? Promise.resolve(readIrrigationDemo()) : api.irrigation(farmId, date), people, demo ? Promise.resolve([]) : api.sensorDevices(farmId)]).then(([result, users, sensorDevices]) => {
+      if (active) { setRecords(result); setSummaryDate(date); setReadingsCurrent(true); setMembers(users); setDevices(sensorDevices as Device[]); }
     }).catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : 'No se pudo cargar el riego.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; irrigationRequest.current++; };
   }, [demo, farmId, manager, profile.user.id, profile.user.name, profile.user.email]);
+  // A full reload that was requested for another date also ends here, because it leaves that date in summaryDate.
+  useEffect(() => {
+    setDayError('');
+    if (demo || loading || loadError || summaryDate === date) return;
+    let active = true;
+    api.irrigationDay(farmId, date).then(day => {
+      if (!active) return;
+      setRecords(previous => ({ ...previous, plans: day.plans, executions: day.executions }));
+      setSummaryDate(date);
+    }).catch(failure => { if (active) setDayError(failure instanceof Error ? failure.message : 'No se pudo cargar el riego de la fecha.'); });
+    return () => { active = false; };
+  }, [demo, farmId, date, summaryDate, loading, loadError, dayAttempt]);
   useEffect(() => {
     if (!demo) return;
     const timer = setInterval(() => setRecords(previous => refreshIrrigation(previous)), 60000);
@@ -103,13 +121,37 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const plans = demo ? visiblePlans.map(plan => ({
     ...plan, taskStatus: demoTaskStatuses.get(String(plan.taskId)) ?? plan.taskStatus,
   })) : visiblePlans;
-  const executions = records.executions.filter(execution => plans.some(plan => plan.id === execution.planId));
+  const planSectors = new Map(plans.map(plan => [plan.id, plan.sectorId]));
+  const executions = records.executions.map(execution => ({ ...execution, sectorId: execution.sectorId ?? planSectors.get(execution.planId) }))
+    .filter(execution => sectors.some(sector => sector.id === execution.sectorId));
   const measurements = records.measurements.filter(reading => sectors.some(sector => sector.id === reading.sectorId));
   const sectorName = (id: number) => sectors.find(sector => sector.id === id)?.name ?? `Sector #${id}`;
   const blockName = (id: number) => data.blocks.find(block => block.id === id)?.code ?? `Bloque #${id}`;
   const memberName = (id: number) => members.find(member => member.userId === id)?.name ?? (profile.user.id === id ? profile.user.name : `Usuario #${id}`);
   const matches = (id: number) => !filter || id === Number(filter);
-  const detailPlan = detail && 'scheduledOn' in detail ? plans.find(plan => plan.id === detail.id) : undefined;
+  const historyKey = JSON.stringify([farmId, filter]);
+  const historyReady = !demo && !loading && !loadError;
+  const planHistory = useIrrigationHistory<IrrigationPlan, IrrigationPlanPage>(historyKey, historyReady && tab === 'plans', records,
+    (limit, cursor) => api.irrigationPlans(farmId, filter, limit, cursor));
+  const executionHistory = useIrrigationHistory<IrrigationExecution, IrrigationExecutionPage>(historyKey, historyReady && tab === 'executions', records,
+    (limit, cursor) => api.irrigationExecutions(farmId, filter, limit, cursor));
+  const listedPlans = demo ? plans.filter(plan => matches(plan.sectorId)) : planHistory.items;
+  const listedExecutions = demo ? executions.filter(execution => matches(execution.sectorId!)) : executionHistory.items;
+  const openPlan = detail && 'scheduledOn' in detail ? detail : undefined;
+  const [storedPlan, setStoredPlan] = useState<IrrigationPlan>();
+  const [planError, setPlanError] = useState('');
+  const [planAttempt, setPlanAttempt] = useState(0);
+  // The lists leave out the sector configuration. This also brings the changes that a reload has not put in the detail.
+  useEffect(() => {
+    setPlanError('');
+    if (demo || !openPlan) { setStoredPlan(undefined); return; }
+    let active = true;
+    api.irrigationPlan(openPlan.id).then(plan => { if (active) setStoredPlan(plan); })
+      .catch(failure => { if (active) setPlanError(failure instanceof Error ? failure.message : 'No se pudo cargar la programación.'); });
+    return () => { active = false; };
+  }, [demo, openPlan?.id, openPlan?.version, records, planAttempt]);
+  const detailPlan = demo ? plans.find(plan => plan.id === openPlan?.id)
+    : openPlan && storedPlan?.id === openPlan.id && storedPlan.version >= openPlan.version ? storedPlan : openPlan;
   function canExecute(plan: IrrigationPlan) {
     if (plan.status !== 'SCHEDULED' || !plan.taskId || !['pending', 'progress'].includes(plan.taskStatus ?? '')) return false;
     const task = app.tasks.find(item => item.id === String(plan.taskId));
@@ -128,9 +170,10 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     // A parallel task refresh can fail while this request is still in flight.
     const requestId = ++irrigationRequest.current;
     setReadingsCurrent(false);
-    const result = await api.irrigation(farmId);
+    const result = await api.irrigation(farmId, date);
     if (requestId !== irrigationRequest.current) return;
     setRecords(result);
+    setSummaryDate(date);
     setReadingsCurrent(true);
   }
   async function run(operation: () => Promise<void>, refreshTasks = false) {
@@ -356,12 +399,22 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
           persist({ ...records, executions: [execution, ...records.executions], plans: records.plans.map(item => item.id === plan.id ? { ...item, actualVolumeM3: item.actualVolumeM3 + amounts.volumeM3, actualDurationMinutes: item.actualDurationMinutes + amounts.durationMinutes, taskStatus: 'progress' } : item) });
           app.setTasks(previous => previous.map(item => item.id === String(plan.taskId) && item.status === 'pending' ? { ...item, status: 'progress', version: (item.version ?? 0) + 1 } : item));
         } else { execution = await api.irrigationAction<IrrigationExecution>(`plans/${plan.id}/executions`, payload); }
-        setTab('executions'); setDetail(execution);
+        setTab('executions'); setDetail({ ...execution, sectorId: plan.sectorId });
       }
     }, editor.kind === 'execution' || editor.kind === 'reschedule');
   }
-  function exportCsv() {
-    const rows = [['Plan', 'Sector', 'Inicio', 'Fin', 'Minutos efectivos', 'Volumen m3', 'Origen volumen', 'Operador', 'Desviación', 'Notas'], ...executions.filter(execution => matches(plans.find(plan => plan.id === execution.planId)!.sectorId)).map(execution => [execution.planId, sectorName(plans.find(plan => plan.id === execution.planId)!.sectorId), execution.startedAt, execution.endedAt, execution.durationMinutes, execution.volumeM3, execution.volumeMode === 'METER' ? 'Medido por contador' : 'Estimado por caudal', execution.createdBy, execution.varianceReason, execution.notes])];
+  async function exportCsv() {
+    setExporting(true); setError('');
+    try {
+      const exported = demo ? executions.filter(execution => matches(execution.sectorId!)) : await readAllPages((limit, cursor) => api.irrigationExecutions(farmId, filter, limit, cursor));
+      // The file keeps its order by start, from newest to oldest.
+      downloadExecutions(demo ? exported : exported.sort((first, second) => Date.parse(second.startedAt) - Date.parse(first.startedAt) || second.id - first.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo exportar el historial de riego.');
+    } finally { setExporting(false); }
+  }
+  function downloadExecutions(exported: IrrigationExecution[]) {
+    const rows = [['Plan', 'Sector', 'Inicio', 'Fin', 'Minutos efectivos', 'Volumen m3', 'Origen volumen', 'Operador', 'Desviación', 'Notas'], ...exported.map(execution => [execution.planId, sectorName(execution.sectorId!), execution.startedAt, execution.endedAt, execution.durationMinutes, execution.volumeM3, execution.volumeMode === 'METER' ? 'Medido por contador' : 'Estimado por caudal', execution.createdBy, execution.varianceReason, execution.notes])];
     const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'riego-ejecuciones.csv'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const input = (label: string, name: string, options: { type?: string; value?: string | number; min?: number; max?: number; required?: boolean; step?: string } = {}) => <label>{label}<input aria-label={label} name={name} type={options.type ?? 'text'} defaultValue={options.value} min={options.min} max={options.max} required={options.required ?? true} step={options.step} maxLength={150} /></label>;
@@ -381,7 +434,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
         <div><h1>Riego</h1><p>Gestiona sectores, consulta la humedad del suelo y programa ejecuciones de riego.</p></div>
         <div className="module-heading-actions">
           <button type="button" className="button secondary" onClick={() => setWaterOpen(true)}><Droplets size={16} />Probar Water AI</button>
-          <button className="button secondary" disabled={loading || !!loadError} onClick={exportCsv}><Download size={16} />Exportar CSV</button>
+          <button className="button secondary" disabled={loading || !!loadError || exporting} onClick={() => void exportCsv()}><Download size={16} />{exporting ? 'Exportando…' : 'Exportar CSV'}</button>
           {tab === 'summary' && manager && <button className="button" disabled={!sectors.length} onClick={() => open({ kind: 'plan' })}><CalendarDays size={16} />Programar riego</button>}
         </div>
       </header>
@@ -390,8 +443,9 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
         <button type="button" onClick={onHistory}>Historial</button>
       </div>
       {error && !editor && !detail && <p className="form-error" role="alert">{error}</p>}
+      {dayError && tab === 'summary' && <p className="form-error" role="alert">{dayError} <button type="button" className="text-button" onClick={() => setDayAttempt(value => value + 1)}>Reintentar</button></p>}
       {loadError ? <p className="form-error" role="alert">{loadError}</p> : tab === 'summary' ? (
-        loading ? <p role="status">Cargando riego…</p> : <IrrigationOverview key={farmId} data={data} demo={demo} date={date}
+        loading ? <p role="status">Cargando riego…</p> : <IrrigationOverview key={farmId} data={data} demo={demo} date={date} dayReady={demo || summaryDate === date}
           sectors={sectors} plans={plans} executions={executions} infrastructure={records.infrastructure} maintenance={records.maintenance ?? []}
           alerts={<IrrigationAlerts sectors={sectors} plans={plans} records={records} onReview={reviewAlert} onViewAll={() => setTab('measurements')} />}
           onView={sector => { setError(''); setDetail(sector); }}
@@ -450,7 +504,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
           action={manager && <button className="button small" disabled={!sectors.length} onClick={() => open({ kind: 'plan' })}>Programar riego</button>}>
           <div className="table-wrap"><table className="irrigation-history-table" role="table">
             <thead><tr><th>Sector / fecha</th><th>Minutos previstos / reales</th><th>m³ previstos / reales</th><th>Estado</th><th>Acciones</th></tr></thead>
-            <tbody role="rowgroup">{plans.filter(plan => matches(plan.sectorId)).map(plan => <tr key={plan.id} role="row">
+            <tbody role="rowgroup">{listedPlans.map(plan => <tr key={plan.id} role="row">
               <td role="cell"><strong>{sectorName(plan.sectorId)}</strong><small>{plan.scheduledOn} · {plan.scheduledTime.slice(0, 5)}</small>
                 {plan.recurringScheduleId && <small>Recurrencia #{plan.recurringScheduleId}</small>}
               </td>
@@ -470,13 +524,16 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
               </div></td>
             </tr>)}</tbody>
           </table></div>
-          {!plans.some(plan => matches(plan.sectorId)) && <p className="module-empty-note">Sin programaciones para la selección actual.</p>}
+          {!demo && <HistoryStatus history={planHistory} total={planHistory.first?.total} noun="programaciones" />}
+          {!listedPlans.length && (demo || (!planHistory.loading && !planHistory.error)) && <p className="module-empty-note">Sin programaciones para la selección actual.</p>}
         </Panel>
         <RecurringSchedulePanel schedules={(records.recurringSchedules ?? []).filter(schedule => matches(schedule.sectorId))}
           sectors={sectors} members={members} manager={manager} busy={busy}
           onCreate={() => open({ kind: 'recurringSchedule' })} onEdit={schedule => open({ kind: 'recurringSchedule', record: schedule })}
           onGenerate={schedule => void generateRecurring(schedule)} onAction={(schedule, action) => open({ kind: 'recurringAction', record: schedule, action })} />
-      </> : <IrrigationExecutions executions={executions} plans={plans.filter(plan => matches(plan.sectorId))}
+      </> : !demo && !executionHistory.first ? <HistoryStatus history={executionHistory} noun="ejecuciones" />
+        : <IrrigationExecutions executions={listedExecutions} totals={executionHistory.first?.totals ?? executionTotals(listedExecutions)}
+        footer={!demo && <HistoryStatus history={executionHistory} total={executionHistory.first?.totals?.count} noun="ejecuciones" />}
         sectorName={sectorName} onView={execution => { setError(''); setDetail(execution); }} onPlans={() => setTab('plans')} />}
     </div>}
     </div>}
@@ -617,9 +674,26 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       </div>}
       {detailPlan?.taskStatus === 'blocked' && <p>La tarea está bloqueada. Para registrar la ejecución, primero hay que retomarla en Mi trabajo de hoy.</p>}
       {detailPlan?.status === 'SCHEDULED' && !detailPlan.taskId && !manager && <p>El administrador o supervisor debe generar la tarea para poder registrar la ejecución.</p>}
-      <IrrigationDetails detail={detailPlan ?? detail} demo={demo} plans={plans} measurements={measurements}
+      <IrrigationDetails detail={detailPlan ?? detail} demo={demo} snapshotStatus={!demo && (planError
+        ? <p role="alert">{planError} <button type="button" className="text-button" onClick={() => setPlanAttempt(value => value + 1)}>Reintentar</button></p>
+        : <p role="status">Cargando la configuración del sector…</p>)} measurements={measurements}
         sectorName={sectorName} blockName={blockName} memberName={memberName} onPhotoBusy={setPhotoBusy} />
     </Modal>}
+  </>;
+}
+
+function HistoryStatus({ history, total, noun }: {
+  history: { items: unknown[]; loading: boolean; loadingMore: boolean; error?: string; hasMore: boolean; loadMore: () => Promise<void>; retry: () => void };
+  total?: number | null;
+  noun: string;
+}) {
+  return <>
+    {history.loading && <p role="status">Cargando {noun}…</p>}
+    {history.error && <p className="form-error" role="alert">{history.error} <button type="button" className="text-button" onClick={history.retry}>Reintentar</button></p>}
+    {history.hasMore && <div className="table-pagination">
+      <span>Mostrando {history.items.length} de {total} {noun}</span>
+      <button type="button" className="button secondary small" disabled={history.loadingMore} onClick={() => void history.loadMore()}>{history.loadingMore ? 'Cargando…' : 'Cargar más'}</button>
+    </div>}
   </>;
 }
 

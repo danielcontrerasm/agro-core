@@ -22,10 +22,10 @@ export interface IrrigationReschedule {
   changedByName: string;
   changedAt: string;
 }
-export interface IrrigationPlan { id: number; sectorId: number; scheduledOn: string; scheduledTime: string; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; sectorSnapshot: IrrigationSector; status: 'SCHEDULED' | 'CANCELED'; taskId?: number; taskStatus?: string; recurringScheduleId?: number | null; occurrenceOn?: string | null; version: number; actualVolumeM3: number; actualDurationMinutes: number; createdBy: number; createdAt: string; cancelReason?: string; canceledBy?: number; reschedules?: IrrigationReschedule[] }
+export interface IrrigationPlan { id: number; sectorId: number; scheduledOn: string; scheduledTime: string; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; sectorSnapshot?: IrrigationSector; status: 'SCHEDULED' | 'CANCELED'; taskId?: number; taskStatus?: string; recurringScheduleId?: number | null; occurrenceOn?: string | null; version: number; actualVolumeM3: number; actualDurationMinutes: number; createdBy: number; createdAt: string; cancelReason?: string; canceledBy?: number; reschedules?: IrrigationReschedule[] }
 export interface IrrigationRecurringOccurrence { date: string; generated: boolean; planId?: number | null; taskId?: number | null; status?: string | null }
 export interface IrrigationRecurringSchedule { id: number; sectorId: number; startDate: string; endDate: string; scheduledTime: string; recurrenceUnit: RecurrenceUnit; recurrenceInterval: number; durationMinutes: number; volumeM3: number; assigneeId: number; justification: string; instructions: string; status: 'ACTIVE' | 'PAUSED' | 'CANCELED'; version: number; createdBy: number; createdAt: string; cancelReason?: string | null; canceledAt?: string | null; nextOccurrence?: string | null; upcoming?: IrrigationRecurringOccurrence[]; generatedCount?: number; taskCount?: number; historyCount?: number }
-export interface IrrigationExecution { id: number; planId: number; eventId: number; startedAt: string; endedAt: string; interruptionMinutes: number; volumeMode: 'METER' | 'FLOW'; meterUnit?: 'L' | 'M3'; meterStart?: number; meterEnd?: number; flowM3h?: number; varianceReason?: string; notes?: string; durationMinutes: number; volumeM3: number; createdBy: number; createdAt: string }
+export interface IrrigationExecution { id: number; planId: number; sectorId?: number; eventId: number; startedAt: string; endedAt: string; interruptionMinutes: number; volumeMode: 'METER' | 'FLOW'; meterUnit?: 'L' | 'M3'; meterStart?: number; meterEnd?: number; flowM3h?: number; varianceReason?: string; notes?: string; durationMinutes: number; volumeM3: number; createdBy: number; createdAt: string }
 export interface IrrigationWaterSource { id: number; farmId: number; name: string; sourceType: string; latitude?: number | null; longitude?: number | null; capacityM3?: number | null; active: boolean; notes?: string | null; version?: number }
 export interface IrrigationWaterQuality { id: number; sourceId: number; sampledOn: string; ph?: number | null; conductivityDsM?: number | null; salinityPpm?: number | null; suspendedSolidsMgL?: number | null; laboratoryReference?: string | null; notes?: string | null; version?: number }
 export interface IrrigationInfrastructure { id: number; farmId: number; blockId?: number | null; sourceId?: number | null; assetType: string; code: string; status: string; latitude?: number | null; longitude?: number | null; notes?: string | null; version?: number }
@@ -33,6 +33,11 @@ export interface IrrigationWaterBalance { id: number; sectorId: number; balanceD
 export interface IrrigationMaintenance { id: number; sectorId?: number | null; infrastructureId?: number | null; maintenanceType: string; scheduledOn: string; completedOn?: string | null; status: string; pressureKpa?: number | null; flowM3h?: number | null; notes?: string | null; taskId?: number | null; version?: number }
 export interface IrrigationSensorCheck { id: number; sectorId: number; sensorDeviceId: number; checkedOn: string; calibrationStatus: string; referenceValue?: number | null; observedValue?: number | null; technician?: string | null; notes?: string | null; version?: number }
 export interface IrrigationData { sectors: IrrigationSector[]; measurements: IrrigationMeasurement[]; plans: IrrigationPlan[]; executions: IrrigationExecution[]; recurringSchedules?: IrrigationRecurringSchedule[]; waterSources?: IrrigationWaterSource[]; waterQuality?: IrrigationWaterQuality[]; infrastructure?: IrrigationInfrastructure[]; waterBalances?: IrrigationWaterBalance[]; maintenance?: IrrigationMaintenance[]; sensorChecks?: IrrigationSensorCheck[] }
+export interface IrrigationPage<T> { items: T[]; nextCursor: string | null }
+/** Only the first page has the totals of the whole selection. */
+export interface IrrigationPlanPage extends IrrigationPage<IrrigationPlan> { total: number | null }
+export interface ExecutionTotals { count: number; volumeM3: number; durationMinutes: number; sectorCount: number; meteredCount: number }
+export interface IrrigationExecutionPage extends IrrigationPage<IrrigationExecution> { totals: ExecutionTotals | null }
 export const emptyIrrigation = (): IrrigationData => ({ sectors: [], measurements: [], plans: [], executions: [], recurringSchedules: [], waterSources: [], waterQuality: [], infrastructure: [], waterBalances: [], maintenance: [], sensorChecks: [] });
 export function moistureCondition(sector: Pick<IrrigationSector, 'maxAgeHours' | 'lowerBound' | 'upperBound'>, latest?: IrrigationMeasurement | null, now = Date.now()): MoistureCondition {
   if (!latest) return 'NO_DATA';
@@ -59,6 +64,15 @@ export function refreshIrrigation(data: IrrigationData, now = Date.now()): Irrig
     const sensorLatest = eligible.find(reading => reading.sectorId === sector.id && reading.source === 'SENSOR');
     return { ...sector, latest, condition: moistureCondition(sector, latest, now), sensorCondition: sector.sensorDeviceId ? moistureCondition(sector, sensorLatest, now) : undefined };
   }) };
+}
+export function executionTotals(executions: IrrigationExecution[]): ExecutionTotals {
+  return {
+    count: executions.length,
+    volumeM3: executions.reduce((total, item) => total + item.volumeM3, 0),
+    durationMinutes: executions.reduce((total, item) => total + item.durationMinutes, 0),
+    sectorCount: new Set(executions.map(item => item.sectorId)).size,
+    meteredCount: executions.filter(item => item.volumeMode === 'METER').length,
+  };
 }
 export function irrigationTotals(executions: IrrigationExecution[]) {
   return { measured: executions.filter(item => item.volumeMode === 'METER').reduce((sum, item) => sum + item.volumeM3, 0), estimated: executions.filter(item => item.volumeMode === 'FLOW').reduce((sum, item) => sum + item.volumeM3, 0) };

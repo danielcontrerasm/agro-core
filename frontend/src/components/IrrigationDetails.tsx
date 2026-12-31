@@ -88,10 +88,11 @@ function RescheduleHistory({ plan, demo }: { plan: IrrigationPlan; demo: boolean
   </section>;
 }
 
-export default function IrrigationDetails({ detail, demo, plans, measurements, sectorName, blockName, memberName, onPhotoBusy }: {
+export default function IrrigationDetails({ detail, demo, snapshotStatus, measurements, sectorName, blockName, memberName, onPhotoBusy }: {
   detail: RecordItem;
   demo: boolean;
-  plans: IrrigationPlan[];
+  /** Shown in place of the sector configuration of a plan while it is not available. */
+  snapshotStatus?: ReactNode;
   measurements: IrrigationMeasurement[];
   sectorName: (id: number) => string;
   blockName: (id: number) => string;
@@ -99,8 +100,7 @@ export default function IrrigationDetails({ detail, demo, plans, measurements, s
   onPhotoBusy: (busy: boolean) => void;
 }) {
   if ('eventId' in detail) {
-    const plan = plans.find(item => item.id === detail.planId);
-    const readings = measurements.filter(reading => reading.sectorId === plan?.sectorId && !reading.calibrationFailed)
+    const readings = measurements.filter(reading => reading.sectorId === detail.sectorId && !reading.calibrationFailed)
       .sort((first, second) => Date.parse(first.recordedAt) - Date.parse(second.recordedAt));
     const before = readings.filter(reading => Date.parse(reading.recordedAt) <= Date.parse(detail.startedAt)).at(-1);
     const after = readings.find(reading => Date.parse(reading.recordedAt) >= Date.parse(detail.endedAt));
@@ -110,7 +110,7 @@ export default function IrrigationDetails({ detail, demo, plans, measurements, s
       <div className="farm-work-context">
         <span className="farm-work-context-icon"><Droplets size={24} /></span>
         <div>
-          <strong>{plan ? sectorName(plan.sectorId) : 'Ejecución de riego'}</strong>
+          <strong>{detail.sectorId == null ? 'Ejecución de riego' : sectorName(detail.sectorId)}</strong>
           <small>Programación #{detail.planId}</small>
           <p>{number(detail.volumeM3, 6)} m³ · {metered ? 'Medido por contador' : 'Estimado por caudal'} · {number(detail.durationMinutes, 6)} min efectivos</p>
         </div>
@@ -158,7 +158,7 @@ export default function IrrigationDetails({ detail, demo, plans, measurements, s
       {detail.cancelReason && <DetailValue label="Motivo de anulación" wide>{detail.cancelReason}</DetailValue>}
       {detail.canceledBy != null && <DetailValue label="Anulada por">{memberName(detail.canceledBy)}</DetailValue>}
     </DetailSection>
-    {detail.sectorSnapshot && <SectorDetails sector={detail.sectorSnapshot} blockName={blockName} snapshot />}
+    {detail.sectorSnapshot ? <SectorDetails sector={detail.sectorSnapshot} blockName={blockName} snapshot /> : snapshotStatus}
     <RescheduleHistory key={`${detail.id}-${detail.version}`} plan={detail} demo={demo} />
     <p className="irrigation-detail-audit">Creada por {memberName(detail.createdBy)} · {recordedDate(detail.createdAt)}</p>
   </>;

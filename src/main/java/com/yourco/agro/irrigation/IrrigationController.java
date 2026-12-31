@@ -2,10 +2,13 @@ package com.yourco.agro.irrigation;
 
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,16 +17,50 @@ import static com.yourco.agro.irrigation.IrrigationDtos.*;
 @RestController @RequestMapping("/api/v1/irrigation")
 public class IrrigationController {
   private final IrrigationService service;
-  public IrrigationController(IrrigationService service) { this.service=service; }
+  private final IrrigationHistoryService history;
+  public IrrigationController(IrrigationService service, IrrigationHistoryService history) {
+    this.service=service;
+    this.history = history;
+  }
   @Operation(summary = "Consultar el riego de la finca", description = """
     En cada sector, latest contiene la medición de humedad más reciente admitida o null si faltan datos.
     El historial measurements conserva las lecturas excluidas con calibrationFailed=true.
     Un control FAILED excluye las lecturas del sensor desde su fecha UTC hasta un control VALID.
     Sin include, la respuesta trae todas las colecciones. Con include, trae solo las indicadas y omite las demás.
+    Con summaryDate (aaaa-mm-dd), plans y executions no traen todo el historial, sino lo que usa el resumen de ese día.
+    plans contiene los turnos vigentes de ese día y de hoy, los vencidos sin iniciar, los que superaron lo previsto
+    en cualquier fecha y los del próximo día con riego de cada sector, sin sectorSnapshot.
+    executions contiene las terminadas ese día en Colombia y la última de cada sector, con su sectorId.
     """)
   @GetMapping
-  public Map<String,Object> list(@RequestParam long farmId, @RequestParam(required = false) Set<IrrigationSection> include) {
-    return include == null || include.isEmpty() ? service.list(farmId) : service.list(farmId, include);
+  public Map<String,Object> list(@RequestParam long farmId, @RequestParam(required = false) Set<IrrigationSection> include,
+                                 @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate summaryDate) {
+    var sections = include == null || include.isEmpty() ? EnumSet.allOf(IrrigationSection.class) : include;
+    return service.list(farmId, sections, summaryDate);
+  }
+  @Operation(summary = "Consultar las programaciones de riego por páginas, de la más reciente a la más antigua", description = """
+    Cada elemento tiene los campos del listado sin sectorSnapshot, que se consulta en la programación.
+    Para continuar, envía nextCursor como cursor. Es null en la última página.
+    total cuenta todas las programaciones de la selección y solo aparece en la primera página.
+    """)
+  @GetMapping("/plans")
+  public PlanPage plans(@RequestParam long farmId, @RequestParam(required = false) Long sectorId,
+                        @RequestParam(required = false) String cursor, @RequestParam(defaultValue = "50") int limit) {
+    return history.plans(farmId, sectorId, cursor, limit);
+  }
+  @Operation(summary = "Consultar una programación de riego con la configuración del sector al programarla")
+  @GetMapping("/plans/{id}")
+  public Map<String,Object> plan(@PathVariable long id) { return service.requirePlan(id); }
+  @Operation(summary = "Consultar las ejecuciones de riego por páginas, desde la última en terminar", description = """
+    Cada elemento tiene los campos del listado y el sectorId de su programación.
+    Para continuar, envía nextCursor como cursor. Es null en la última página.
+    totals suma todas las ejecuciones de la selección y solo aparece en la primera página.
+    """)
+  @GetMapping("/executions")
+  public ExecutionPage executions(@RequestParam long farmId, @RequestParam(required = false) Long sectorId,
+                                  @RequestParam(required = false) String cursor,
+                                  @RequestParam(defaultValue = "50") int limit) {
+    return history.executions(farmId, sectorId, cursor, limit);
   }
   @PostMapping("/sectors") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> sector(@Valid @RequestBody Sector request) { return service.createSector(request); }

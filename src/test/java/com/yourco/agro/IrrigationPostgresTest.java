@@ -4,6 +4,7 @@ import com.yourco.agro.auth.*;
 import com.yourco.agro.events.service.EventService;
 import org.springframework.web.server.ResponseStatusException;
 import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.irrigation.IrrigationSection;
 import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationDtos.*;
 import com.yourco.agro.analytics.AnalyticsService;
@@ -165,6 +166,96 @@ class IrrigationPostgresTest {
     } finally {
       SecurityContextHolder.clearContext();
     }
+  }
+
+  @Test void theSummaryKeepsWhatEachDayNeedsAndLeavesOutTheRestOfTheHistory() {
+    var user = users.register(new AuthDtos.RegisterRequest("Resumen de riego", "resumen-" + UUID.randomUUID() + "@test.local", "Password123!"));
+    SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null, List.of()));
+    try {
+      long farmId = queries.insert("INSERT INTO farm(name) VALUES ('Resumen de riego')");
+      queries.execute("INSERT INTO farm_membership VALUES (?,?,'ADMIN')", farmId, user.id());
+      long fieldId = queries.insert("""
+        INSERT INTO field(farm_id,name,geom)
+        VALUES (?,'Campo QA',ST_GeomFromText('POLYGON((-75 4,-74.9 4,-74.9 4.1,-75 4.1,-75 4))',4326))
+        """, farmId);
+      long blockId = queries.insert("INSERT INTO block(field_id,code,geom,area_ha) SELECT id,'RES',geom,2 FROM field WHERE id=?", fieldId);
+      long north = summarySector(blockId, "Sector norte");
+      long south = summarySector(blockId, "Sector sur");
+      var today = FarmBusinessDate.today();
+      var day = today.minusDays(400);
+
+      long finished = summaryPlan(north, day.minusDays(30), user.id(), "completed");
+      long oldExecution = summaryExecution(finished, day.minusDays(30), 5);
+      long exceeded = summaryPlan(north, day.minusDays(20), user.id(), "completed");
+      summaryExecution(exceeded, day.minusDays(20), 11);
+      long exact = summaryPlan(north, day.minusDays(10), user.id(), "completed");
+      summaryExecution(exact, day.minusDays(10), 10);
+      long overdue = summaryPlan(south, day.minusDays(25), user.id(), "blocked");
+      long overdueWithoutTask = summaryPlan(south, day.minusDays(24), user.id(), null);
+      long inReview = summaryPlan(south, day.minusDays(23), user.id(), "review");
+      long canceled = summaryPlan(south, day, user.id(), null);
+      queries.execute("UPDATE irrigation_plan SET status='CANCELED' WHERE id=?", canceled);
+      long ofTheDay = summaryPlan(north, day, user.id(), "progress");
+      long dayExecution = summaryExecution(ofTheDay, day, 4);
+      long partialToday = summaryPlan(north, today, user.id(), "progress");
+      long latestNorth = summaryExecution(partialToday, today.minusDays(1), 2);
+      long latestSouth = summaryExecution(inReview, day.minusDays(23), 1);
+      long appliedInAdvance = summaryPlan(south, today.plusDays(1), user.id(), "progress");
+      queries.execute("UPDATE irrigation_plan SET details=REPLACE(details,'\"volumeM3\":10','\"volumeM3\":1') WHERE id=?", appliedInAdvance);
+      summaryExecution(appliedInAdvance, day.minusDays(40), 1);
+      long nextSouth = summaryPlan(south, today.plusDays(2), user.id(), "pending");
+      long nextNorth = summaryPlan(north, today.plusDays(3), user.id(), null);
+      long laterNorth = summaryPlan(north, today.plusDays(4), user.id(), null);
+
+      var sections = EnumSet.of(IrrigationSection.PLANS, IrrigationSection.EXECUTIONS);
+      var summary = service.list(farmId, sections, day);
+      assertThat(ids(summary, "plans")).containsExactly(nextNorth, nextSouth, partialToday, ofTheDay, overdueWithoutTask,
+        overdue, exceeded).doesNotContain(laterNorth, finished, exact);
+      assertThat(ids(summary, "executions")).containsExactly(latestNorth, dayExecution, latestSouth).doesNotContain(oldExecution);
+      assertThat((List<Map<String,Object>>) summary.get("plans")).allSatisfy(plan -> assertThat(plan)
+        .doesNotContainKey("sectorSnapshot").containsKeys("scheduledTime", "volumeM3", "actualVolumeM3", "version"));
+      assertThat((List<Map<String,Object>>) summary.get("executions")).extracting(item -> item.get("sectorId"))
+        .containsExactly(north, north, south);
+      assertThat(ids(service.list(farmId, sections), "plans")).hasSize(13);
+      assertThat(service.requirePlan(finished).get("sectorSnapshot")).isNotNull();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
+  }
+
+  private long summarySector(long blockId, String name) {
+    var sector = service.createSector(new Sector(blockId, name, BigDecimal.ONE, "Goteo", "Reservorio", null,
+      MoistureUnit.KPA, 20, null, null, null, 24, "Resumen de prueba"));
+    return ((Number) sector.get("id")).longValue();
+  }
+
+  private long summaryPlan(long sectorId, LocalDate date, long userId, String taskStatus) {
+    var plan = service.schedule(new Plan(sectorId, date, LocalTime.of(6, 0), BigDecimal.valueOf(60), BigDecimal.TEN,
+      userId, "Revisión de humedad", "Medir caudal"));
+    long planId = ((Number) plan.get("id")).longValue();
+    if (taskStatus != null) {
+      service.task(planId);
+      queries.execute("UPDATE farm_task SET status=? WHERE id=(SELECT task_id FROM irrigation_plan WHERE id=?)", taskStatus, planId);
+    }
+    return planId;
+  }
+
+  /** Ends at 23:30 in Colombia, which is already the next day in UTC. */
+  private long summaryExecution(long planId, LocalDate date, int volumeM3) {
+    var end = FarmBusinessDate.startOf(date.plusDays(1)).minusSeconds(1800);
+    long eventId = queries.insert("""
+      INSERT INTO field_event(event_type,block_id,occurred_at,created_by_user_id)
+      SELECT 'IRRIGATION_EVENT',s.block_id,?,p.created_by FROM irrigation_plan p
+      JOIN irrigation_sector s ON s.id=p.sector_id WHERE p.id=?
+      """, end, planId);
+    return queries.insert("""
+      INSERT INTO irrigation_execution(plan_id,event_id,started_at,ended_at,volume_m3,duration_minutes,volume_mode,details,created_by)
+      SELECT id,?,?,?,?,10,'METER','{}',created_by FROM irrigation_plan WHERE id=?
+      """, eventId, end.minusSeconds(600), end, volumeM3, planId);
+  }
+
+  private static List<Long> ids(Map<String,Object> listing, String section) {
+    return ((List<Map<String,Object>>) listing.get(section)).stream().map(item -> ((Number) item.get("id")).longValue()).toList();
   }
 
   @Test void migrationExecutionsAndMapPreserveUnitsAndProvenance() {

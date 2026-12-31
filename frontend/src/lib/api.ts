@@ -56,8 +56,21 @@ function requireReport<T extends { farmId: number; from: string; until: string }
   return report;
 }
 
+function irrigationPageQuery(farmId: number, sectorId: string, limit: number, cursor?: string) {
+  return new URLSearchParams({ farmId: String(farmId), limit: String(limit), ...(sectorId && { sectorId }), ...(cursor && { cursor }) });
+}
+
 export const api = {
-  irrigation: (farmId: number) => request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}`),
+  // With summaryDate, plans and executions carry only what the summary of that day needs, not the whole history.
+  irrigation: (farmId: number, summaryDate: string) =>
+    request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}&summaryDate=${summaryDate}`),
+  irrigationDay: (farmId: number, summaryDate: string) => request<Pick<import('./irrigation').IrrigationData, 'plans' | 'executions'>>(
+    `/irrigation?farmId=${farmId}&include=PLANS,EXECUTIONS&summaryDate=${summaryDate}`),
+  irrigationPlans: (farmId: number, sectorId: string, limit: number, cursor?: string) =>
+    request<import('./irrigation').IrrigationPlanPage>(`/irrigation/plans?${irrigationPageQuery(farmId, sectorId, limit, cursor)}`),
+  irrigationPlan: (planId: number) => request<import('./irrigation').IrrigationPlan>(`/irrigation/plans/${planId}`),
+  irrigationExecutions: (farmId: number, sectorId: string, limit: number, cursor?: string) =>
+    request<import('./irrigation').IrrigationExecutionPage>(`/irrigation/executions?${irrigationPageQuery(farmId, sectorId, limit, cursor)}`),
   // The full listing carries the whole irrigation history. The alerts only need these two collections.
   irrigationAlertSources: (farmId: number) => request<Pick<import('./irrigation').IrrigationData, 'sectors' | 'waterBalances'>>(
     `/irrigation?farmId=${farmId}&include=SECTORS,WATER_BALANCES`),
