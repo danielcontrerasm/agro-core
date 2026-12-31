@@ -22,6 +22,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class InspectionService {
+  private static final Instant EARLIEST_VISIT = FarmBusinessDate.startOf(LocalDate.of(1, 1, 1));
+
   private final PhytosanitaryInspectionRepository inspections;
   private final PhytosanitaryProblemRepository problems;
   private final InspectionTreatmentRepository treatments;
@@ -120,6 +122,9 @@ public class InspectionService {
       if (!request.blockId().equals(inspections.findRowBlockId(request.rowId()).orElse(null))) {
         throw badRequest("El surco debe pertenecer al bloque seleccionado");
       }
+    }
+    if (request.inspectedAt().isBefore(EARLIEST_VISIT) || request.nextVisit().getYear() > 9999) {
+      throw badRequest("Las fechas de la inspección y de la próxima visita deben estar entre los años 1 y 9999");
     }
     if (request.affectedPlants() > request.inspectedPlants()) throw badRequest("Las plantas afectadas no pueden superar las inspeccionadas");
     if (request.affectedAreaHa() == null || request.affectedAreaHa() < 0) throw badRequest("El área afectada no puede ser negativa");

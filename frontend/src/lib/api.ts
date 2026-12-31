@@ -98,6 +98,7 @@ export const api = {
   createSanitaryProblem: (payload: unknown) => request<SanitaryProblem>('/phytosanitary-problems', 'POST', payload),
   updateSanitaryProblem: (code: string, payload: unknown) => request<SanitaryProblem>(`/phytosanitary-problems/${encodeURIComponent(code)}`, 'PATCH', payload),
   inspections: (farmId: number) => request<Inspection[]>(`/inspections?farmId=${farmId}`),
+  inspection: (id: number) => request<Inspection>(`/inspections/${id}`),
   createInspection: (payload: NewInspection) => request<Inspection>('/inspections', 'POST', payload),
   inspectionReviews: (id: number) => request<InspectionReviewEntry[]>(`/inspections/${id}/reviews`),
   reviewInspection: (id: number, payload: InspectionReview) => request<Inspection>(`/inspections/${id}`, 'PATCH', payload),

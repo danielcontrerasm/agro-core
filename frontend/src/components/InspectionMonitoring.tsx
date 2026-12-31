@@ -3,9 +3,10 @@ import type { FormEvent } from 'react';
 import { Bell, CalendarDays, Plus } from 'lucide-react';
 import { useApp } from '../context';
 import { number } from '../lib/domain';
+import { farmDay } from '../lib/farm-business-date';
 import type { SanitaryProblem } from '../lib/inspections';
 import {
-  monitoringApi, monitoringDate, readDemoMonitoringPlans, saveDemoMonitoringPlans, summarizeDemoPlan,
+  monitoringApi, readDemoMonitoringPlans, saveDemoMonitoringPlans, summarizeDemoPlan,
 } from '../lib/inspection-monitoring';
 import type {
   DemoMonitoredInspection, MonitoringAlert, MonitoringPlan, MonitoringPlanSettings, MonitoringSchedule,
@@ -185,7 +186,7 @@ export default function InspectionMonitoring({
               {!problemActive && <p>El problema ya no está disponible en el catálogo activo.</p>}
             </div>
             <div className="monitoring-actions">
-              {scheduled && plan.startDate <= monitoringDate() && data.blocks.some(block => block.id === plan.blockId) && <button className="button secondary" disabled={busy} onClick={() => onRegister(plan)}>Registrar visita</button>}
+              {scheduled && plan.startDate <= farmDay() && data.blocks.some(block => block.id === plan.blockId) && <button className="button secondary" disabled={busy} onClick={() => onRegister(plan)}>Registrar visita</button>}
               {canManage && <>
                 <button className="button secondary" disabled={busy} onClick={() => showEditor({ plan })}>Editar plan</button>
                 <button className="button secondary" disabled={busy || (!plan.active && !problemActive)} onClick={() => togglePlan(plan)}>{plan.active ? 'Pausar plan' : 'Reanudar plan'}</button>
@@ -212,11 +213,11 @@ export default function InspectionMonitoring({
         {visibleAlerts.map(alert => <li className="monitoring-item" key={alert.id}>
           <div className="monitoring-item-copy">
             <div className="monitoring-item-title"><Bell size={16} aria-hidden="true" /><strong>{blockName(alert.blockId)} · {problemName(alert.problemCode)}</strong><Badge tone={alert.status === 'OPEN' ? 'gold' : 'green'}>{alert.status === 'OPEN' ? 'Pendiente de revisión' : 'Revisada'}</Badge></div>
-            <p>Incidencia de {number(alert.incidencePercent, 4)} % · Umbral de {number(alert.thresholdPercent, 4)} % · {displayDate(monitoringDate(new Date(alert.createdAt)))}</p>
+            <p>Incidencia de {number(alert.incidencePercent, 4)} % · Umbral de {number(alert.thresholdPercent, 4)} % · {displayDate(farmDay(new Date(alert.createdAt)))}</p>
             {alert.inspectionCanceledAt && <p>Inspección de origen anulada.</p>}
             {alert.reviewNotes && <p>Decisión: {alert.reviewNotes}</p>}
             {alert.reviewedAt && <p>
-              Revisión: <time dateTime={alert.reviewedAt}>{displayDate(monitoringDate(new Date(alert.reviewedAt)))}</time>
+              Revisión: <time dateTime={alert.reviewedAt}>{displayDate(farmDay(new Date(alert.reviewedAt)))}</time>
               {alert.reviewedByUserId && <> · {alert.reviewedByUserId === profile.user.id ? profile.user.name : `Usuario #${alert.reviewedByUserId}`}</>}
             </p>}
           </div>
@@ -239,7 +240,7 @@ export default function InspectionMonitoring({
           <label>Bloque<select name="blockId" required defaultValue=""><option value="">Seleccionar bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label>
           <label>Problema fitosanitario<select name="problemCode" required defaultValue=""><option value="">Seleccionar problema</option>{activeProblems.map(problem => <option key={problem.code} value={problem.code}>{problem.name}</option>)}</select></label>
         </>}
-        <label>Fecha de inicio<input name="startDate" type="date" min="0001-01-01" max="9999-12-31" required defaultValue={editor.plan?.startDate ?? monitoringDate()} /></label>
+        <label>Fecha de inicio<input name="startDate" type="date" min="0001-01-01" max="9999-12-31" required defaultValue={editor.plan?.startDate ?? farmDay()} /></label>
         <label>Frecuencia (días)<input name="intervalDays" type="number" min={1} max={365} step={1} required defaultValue={editor.plan?.intervalDays ?? 7} /></label>
         <label>Umbral de incidencia (%)<input name="incidenceThresholdPercent" type="number" min={0} max={100} step="any" defaultValue={editor.plan?.incidenceThresholdPercent ?? ''} /></label>
         <p className="inspection-form-hint">El umbral es opcional. La revisión de una alerta registra la decisión técnica.</p>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { farmDateTimeInput } from '../lib/farm-business-date';
+import { farmDay } from '../lib/farm-business-date';
 import { useApp } from '../context';
 import type { Inspection } from '../lib/inspections';
 import { laboratoryOutcomes, laboratoryResultsApi } from '../lib/laboratory-results';
@@ -58,10 +58,10 @@ export default function InspectionLaboratoryResults({ inspection, related, sampl
     .flatMap(visit => visit.laboratoryResults ?? []).filter(result => result.sampleId === sample.id)
     .sort((a, b) => b.resultOn.localeCompare(a.resultOn) || b.id - a.id)) : unlinked;
   const writable = !inspection.canceledAt && !!role && role !== 'WORKER' && !loading && !loadError;
-  const today = sample ? farmDateTimeInput().slice(0, 10) : new Date().toISOString().slice(0, 10);
-  const collectedDay = sample && farmDateTimeInput(new Date(sample.collectedAt)).slice(0, 10);
+  const today = farmDay();
+  const collectedDay = sample && farmDay(new Date(sample.collectedAt));
   const receipt = sample?.events.find(event => event.type === 'RECEIVED');
-  const receivedDay = receipt && farmDateTimeInput(new Date(receipt.occurredAt)).slice(0, 10);
+  const receivedDay = receipt && farmDay(new Date(receipt.occurredAt));
   const canRecord = writable && (!sample || !!receivedDay);
   const candidates = sample && receivedDay && writable ? unlinked.filter(result =>
     result.sampleReference === sample.reference && result.sampledOn === collectedDay && result.resultOn >= receivedDay) : [];
@@ -135,7 +135,7 @@ export default function InspectionLaboratoryResults({ inspection, related, sampl
     {canRecord && requestId && <form className="inspection-form-grid inspection-action-form" aria-label={actionTitle} onSubmit={submit}>
       {!sample && <label>Referencia de la muestra<input ref={firstField} name="sampleReference" maxLength={120} required /></label>}
       <label>Laboratorio<input ref={sample ? firstField : undefined} name="laboratory" maxLength={200} required /></label>
-      {!sample && <label>Fecha de toma de muestra<input name="sampledOn" type="date" max={today} defaultValue={inspection.inspectedAt.slice(0, 10)} required /></label>}
+      {!sample && <label>Fecha de toma de muestra<input name="sampledOn" type="date" max={today} defaultValue={farmDay(new Date(inspection.inspectedAt))} required /></label>}
       <label>Fecha del resultado<input name="resultOn" type="date" max={today} defaultValue={today} required /></label>
       <label>Resultado informado<select name="outcome" defaultValue="" required>
         <option value="" disabled>Selecciona un resultado</option>
