@@ -185,6 +185,51 @@ farm-scoped irrigation records as the Riego screen and labels demo values as fic
 The demo mode uses local browser storage and clearly labels its initial data as
 fictitious. Real mode reads and writes through the server API.
 
+### Water AI
+
+Open **Riego → Probar Water AI** in demo or connected mode to estimate the
+following week's volumetric water content (VWC) in soil. The simulator loads
+on demand and runs in the browser. It keeps inputs and results local and leaves
+farm records, alerts and schedules unchanged.
+
+**Replay the Varela trial**
+
+1. In **Ensayo de Varela**, select node 1 under **Nodo de medición** and
+   19 August 2024 under **Semana de referencia**. For the week starting
+   26 August, LightGBM estimates 19.268% VWC. Repeating the previous week's
+   value gives 19.171%.
+2. Select **Revelar medición** to see the observed 19.313% and compare absolute
+   errors. Changing the node or week hides the next measurement again.
+3. Expand **Comparar los 130 pares del ensayo** for all 26 nodes over five
+   held-out weeks. The mean absolute error was 0.0866 percentage points (pp)
+   for LightGBM and 0.1025 pp for repeating the last value.
+
+**Explore a scenario**
+
+1. Select **Ajustar condiciones** to copy the trial inputs or open
+   **Simulación libre** to start from scratch.
+2. Under **Origen de la humedad**, choose **Entrada manual** to enter the
+   reference week's mean VWC (0–100%) or select a sector in the current farm.
+   A sector supplies only its latest eligible VWC reading. This is a point
+   measurement used as a stand-in for the weekly mean. It must match the
+   sector and depth, be within the sector's age limit and have no failed
+   calibration. If a sector is unavailable, review its reading in **Sectores**
+   or enter a scenario manually. Tension in kPa and gravimetric percentages
+   cannot be substituted for VWC.
+3. Enter the week's mean soil temperature (°C). Optional inputs are mean daily
+   reference evapotranspiration (ET₀, mm/day), mean vapor pressure deficit
+   (VPD, kPa), total rainfall (mm) and the change in VWC from the previous
+   week (current minus previous, in pp). Leave unknown inputs blank. Zero
+   represents a measured value.
+4. Select **Calcular estimación**. Review the estimated VWC and change in pp.
+   A range warning means the scenario includes values outside the training
+   data. Check the units and inputs before interpreting the result.
+
+The [model and evaluation guide](../ml/water/README.md) describes a single
+season of Williams bananas grown under cover in Varela, Magdalena. The small
+error reduction needs validation in open fields. Do not use the simulation to
+choose irrigation dates or volumes.
+
 ## API
 
 The irrigation controller is rooted at `/api/v1/irrigation`.
@@ -280,8 +325,12 @@ The frontend irrigation workflow can be verified from `frontend` with:
 
 ```text
 npm run build
-npm run test:e2e -- tests/irrigation.spec.ts
+npm run test:e2e -- tests/irrigation.spec.ts tests/water-simulation.spec.ts
 ```
+
+The [Water AI browser tests](../frontend/tests/water-simulation.spec.ts)
+cover the trial example, local scenarios, retry after a failed download and
+sector eligibility with a simulated connected API.
 
 ### Tested functionality and results
 

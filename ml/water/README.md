@@ -5,8 +5,8 @@ calibrada (VWC, en %) del mismo nodo siete días después. Lee
 `pares_agua_1_semana.csv` del paquete AgroCore-Datos-CO. La tabla proviene del
 ensayo de riego en banano Williams de Varela, Magdalena: Beltran (2026),
 *Banana responses to irrigation deficit under controlled conditions*,
-[Mendeley Data](https://doi.org/10.17632/wmb385343f.1), CC BY 4.0. El
-repositorio no redistribuye los datos.
+[Mendeley Data](https://doi.org/10.17632/wmb385343f.1), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+La demostración incluye 130 ejemplos de prueba adaptados a pares semanales.
 
 ## Ejecución
 
@@ -23,6 +23,29 @@ python -m pip install -r ml/water/requirements.txt
 omp_dir=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/sklearn/.dylibs")')
 DYLD_LIBRARY_PATH="$omp_dir" python -B -W ignore ml/water/moisture.py ruta/pares_agua_1_semana.csv
 ```
+
+## Regenerar el modelo del navegador
+
+En el mismo entorno, ejecuta el [exportador](export_varela.py) con el CSV
+original de `AgroCore-Datos-CO/water`. Antes de procesarlo, comprueba su
+SHA-256 contra la huella del paquete público. Un archivo distinto se rechaza
+para evitar publicar datos privados con la aplicación.
+
+```sh
+DYLD_LIBRARY_PATH="$omp_dir" python -B ml/water/export_varela.py ruta/pares_agua_1_semana.csv
+python -B -m unittest discover -s ml/water -v
+```
+
+- `frontend/src/lib/waterVarela.json` contiene los 200 árboles LightGBM sin
+  riego planificado, los rangos de las 516 filas de ajuste y los ejemplos
+  de las cinco semanas de prueba. Las entradas, en orden, son VWC (%),
+  temperatura del suelo (°C), ET0 (mm/día), VPD (kPa), lluvia semanal (mm)
+  y cambio previo de VWC (pp). Los faltantes se representan con `null`.
+  Se suma el cambio estimado por los árboles a la VWC actual.
+- `frontend/src/lib/waterParity.test.json` permite comprobar las 130
+  predicciones contra LightGBM y repetir la comparación dejando ausentes
+  las últimas cuatro entradas. La tabla de resultados se refiere a las
+  mediciones originales.
 
 ## Datos y evaluación
 

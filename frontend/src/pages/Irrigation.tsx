@@ -13,6 +13,7 @@ import { Badge, Modal, Notice, Panel } from '../components/ui';
 import IrrigationDetails from '../components/IrrigationDetails';
 import IrrigationOverview from '../components/IrrigationOverview';
 import IrrigationExecutions from '../components/IrrigationExecutions';
+import WaterSimulationDialog from '../components/WaterSimulationDialog';
 import '../fertilization.css';
 
 type ManagementRecord = IrrigationWaterSource | IrrigationWaterQuality | IrrigationInfrastructure | IrrigationWaterBalance | IrrigationMaintenance | IrrigationSensorCheck;
@@ -71,6 +72,8 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [tab, setTab] = useState<IrrigationTab>('summary');
+  const [waterOpen, setWaterOpen] = useState(false);
+  const [readingsCurrent, setReadingsCurrent] = useState(false);
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [detail, setDetail] = useState<IrrigationExecution | IrrigationPlan | IrrigationSector>();
@@ -79,10 +82,12 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [photoBusy, setPhotoBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   useEffect(() => {
+    setWaterOpen(false);
+    setReadingsCurrent(false);
     let active = true; setLoading(true); setRecords(emptyIrrigation()); setError(''); setLoadError(''); setEditor(undefined); setDetail(undefined);
     const people = demo ? Promise.resolve([{ userId: 1, name: profile.user.name, email: profile.user.email, role: 'ADMIN' as const }, { userId: 2, name: 'María Rodríguez', email: 'maria@demo.local', role: 'WORKER' as const }]) : manager ? api.members(farmId) : Promise.resolve([]);
     Promise.all([demo ? Promise.resolve(readIrrigationDemo()) : api.irrigation(farmId), people, demo ? Promise.resolve([]) : api.sensorDevices(farmId)]).then(([result, users, sensorDevices]) => {
-      if (active) { setRecords(result); setMembers(users); setDevices(sensorDevices as Device[]); }
+      if (active) { setRecords(result); setReadingsCurrent(true); setMembers(users); setDevices(sensorDevices as Device[]); }
     }).catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : 'No se pudo cargar el riego.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [demo, farmId, manager, profile.user.id, profile.user.name, profile.user.email]);
@@ -124,8 +129,13 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       await operation();
       setEditor(undefined);
       if (!demo) {
+        // A saved sensor check may invalidate the previous reading even if reloading fails.
+        setReadingsCurrent(false);
         try {
-          await Promise.all([api.irrigation(farmId).then(setRecords), refreshTasks && app.refresh(true)]);
+          await Promise.all([api.irrigation(farmId).then(result => {
+            setRecords(result);
+            setReadingsCurrent(true);
+          }), refreshTasks && app.refresh(true)]);
         } catch {
           throw new Error('El registro se guardó. Recarga para actualizar la vista.');
         }
@@ -353,6 +363,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
       <header className="module-heading">
         <div><h1>Riego</h1><p>Gestiona sectores, consulta la humedad del suelo y programa ejecuciones de riego.</p></div>
         <div className="module-heading-actions">
+          <button type="button" className="button secondary" onClick={() => setWaterOpen(true)}><Droplets size={16} />Probar Water AI</button>
           <button className="button secondary" disabled={loading || !!loadError} onClick={exportCsv}><Download size={16} />Exportar CSV</button>
           {tab === 'summary' && manager && <button className="button" disabled={!sectors.length} onClick={() => open({ kind: 'plan' })}><CalendarDays size={16} />Programar riego</button>}
         </div>
@@ -453,6 +464,7 @@ export default function Irrigation({ onHistory }: { onHistory: () => void }) {
     </div>}
     </div>}
     </section>
+    {waterOpen && <WaterSimulationDialog key={`${mode}-${farmId}`} sectors={readingsCurrent ? sectors : []} demo={demo} onClose={() => setWaterOpen(false)} />}
     {editor && <Modal className="farm-work-modal water-modal irrigation-editor" title={editor.kind === 'sector' ? 'Nuevo sector de riego' : editor.kind === 'measurement' ? 'Nueva medición de humedad' : editor.kind === 'plan' ? 'Programar riego' : editor.kind === 'recurringSchedule' ? editor.record ? 'Editar recurrencia' : 'Nueva recurrencia' : editor.kind === 'recurringAction' ? editor.action === 'PAUSED' ? 'Pausar recurrencia' : editor.action === 'ACTIVE' ? 'Reanudar recurrencia' : 'Anular recurrencia' : editor.kind === 'waterSource' ? editor.record ? 'Editar fuente de agua' : 'Registrar fuente de agua' : editor.kind === 'quality' ? editor.record ? 'Editar calidad del agua' : 'Registrar calidad del agua' : editor.kind === 'infrastructure' ? editor.record ? 'Editar infraestructura hidráulica' : 'Registrar infraestructura hidráulica' : editor.kind === 'balance' ? editor.record ? 'Editar balance hídrico' : 'Registrar balance hídrico' : editor.kind === 'maintenance' ? editor.record ? 'Editar mantenimiento' : 'Programar mantenimiento' : editor.kind === 'sensorCheck' ? editor.record ? 'Editar verificación del sensor' : 'Verificar calibración del sensor' : editor.kind === 'execution' ? 'Registrar ejecución de riego' : editor.kind === 'reschedule' ? 'Reprogramar por lluvia' : editor.kind === 'thresholds' ? 'Configurar límites del sector' : 'Anular programación'} onClose={() => { if (!busy) setEditor(undefined); }} wide><form className="irrigation-form" onSubmit={submit}><fieldset className="irrigation-form-fields" disabled={busy}>{error && <p className="form-error" role="alert">{error}</p>}
       {editor.kind === 'sector' && <>
         <IrrigationFormSection title="Identificación del sector">

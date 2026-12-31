@@ -1,3 +1,5 @@
+.crop-app-shell .irrigation-map .farm-map:not(.map-expanded) { isolation: isolate; }
+
 .crop-app-shell .irrigation-dashboard .module-tabs button {
   min-height: 42px;
   font-size: 14px;

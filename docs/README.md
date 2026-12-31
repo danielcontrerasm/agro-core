@@ -18,7 +18,7 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 | Acceso a la finca y configuración | [Acceso, roles, equipo y catálogos](access-and-settings.md) |
 | Dashboard, mapas, tareas, reportes y alertas de sensores | [Operaciones y reportes](operations-and-reporting.md) |
 | Campos, bloques, surcos, plantas, siembra y centro agronómico | [Gestión del cultivo](crop-management-requirements.md) |
-| Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) |
+| Riego, humedad y gestión del agua | [Gestión del agua](water-management.md) y [simulador de Water AI](water-management.md#water-ai) |
 | Análisis, planes y aplicaciones de fertilizantes | [Fertilización](fertilization.md) |
 | Inspecciones, plagas, enfermedades y tratamientos | [Sanidad vegetal](pest-disease-management.md) y [simulador de Sanidad AI](pest-disease-management.md#probar-sanidad-ai) |
 | Medidas preventivas | [Prevención](preventive-management.md) |
@@ -41,7 +41,7 @@ y la propuesta de piloto para Sigatoka negra.
 | Prevención | Programación recurrente, asignaciones a partir de riesgos, verificación de eficacia y alertas de vencimiento. |
 | Cosecha | Planificar ventanas y cuadrillas, validar las proyecciones con fincas nuevas, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |
-| Riego | Conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
+| Riego | Validar Water AI a campo abierto, conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
 | Fertilización | Validar rangos por método y contexto, ampliar la trazabilidad de laboratorio y vincular aplicaciones aprobadas con movimientos de existencias y costos. |
 | Trabajo, mapas y reportes | Asignar tareas a surco, reprogramar y registrar ejecución estructurada. Ampliar el análisis de tendencias y la exportación por módulo. |
 | Acceso y configuración | Recuperar contraseñas, verificar correo, revocar membresías y registrar cambios de permisos. |

@@ -1,0 +1,82 @@
+.water-simulation-body,
+.water-free,
+.water-conditions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-size: var(--text-control);
+  color: var(--text-ink);
+}
+
+.water-simulation-body { padding-bottom: 22px; }
+.water-simulation-body p { margin: 0; line-height: 1.5; }
+.water-simulation-body > p, .water-free p:not(.form-error) { color: var(--text-muted); }
+.water-load-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.water-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  gap: 4px;
+  background: #edf3f2;
+  border-radius: 12px;
+}
+.water-modes button {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  color: #385d59;
+  font-weight: 700;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  padding: 6px;
+}
+.water-modes button:hover { background: #dcebe8; }
+.water-modes button[aria-pressed="true"] {
+  color: #00685e;
+  background: white;
+  box-shadow: 0 1px 5px #1e55532b;
+}
+.water-simulation-body :focus-visible { outline: 2px solid #00685e; outline-offset: 2px; }
+.water-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+.water-free label { display: grid; min-width: 0; gap: 5px; }
+.water-free :is(input, select) {
+  width: 100%;
+  border: 1px solid #a7bcc5;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.water-free input:read-only { background: #edf3f2; }
+.water-free p { font-size: var(--text-caption); }
+.water-conditions > button { justify-self: start; }
+.water-result {
+  border-radius: 12px;
+  padding: 16px;
+  background: linear-gradient(110deg, #edf8f4, #f0f6ff);
+  border: 1px solid #d5e8e7;
+  scroll-margin: 74px 0 14px;
+}
+.water-result h3 { font-size: 1rem; margin: 0; color: #164952; }
+.water-result dl { display: flex; gap: 10px 32px; flex-wrap: wrap; margin: 10px 0; }
+.water-result dt { color: #405f68; font-size: var(--text-caption); }
+.water-result dd { margin: 0; font-weight: 700; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.water-result dl div:first-child dd { color: #185bb4; }
+.water-range { background: #fff7e4; color: #794a06; border-radius: 8px; padding: 12px; margin: 12px 0; }
+.water-free .water-range p:not(.form-error) { color: inherit; }
+.water-range ul { padding-left: 20px; margin: 4px 0 0; font-size: var(--text-caption); }
+
+@media (max-width: 600px) {
+  .water-fields { grid-template-columns: minmax(0, 1fr); }
+  .water-modes button { font-size: 0.875rem; }
+  .water-modes svg { display: none; }
+  .water-conditions > button { width: 100%; }
+  .water-result dl { gap: 8px 16px; }
+}
