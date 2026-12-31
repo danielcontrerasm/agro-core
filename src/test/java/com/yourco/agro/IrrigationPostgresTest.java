@@ -55,12 +55,17 @@ class IrrigationPostgresTest {
       LocalDate newDate = otherDate.plusDays(2);
       LocalTime newTime = LocalTime.of(9, 15);
       String reason = "Lluvia durante el turno del sector sur";
+      assertThat(plannedTurns(farmId, originalDate)).isEqualTo(1);
+      assertThat(plannedTurns(farmId, newDate)).isZero();
       service.reschedulePlan(planId, new ReschedulePlan(newDate, newTime, reason, planVersion));
       service.generateRecurringSchedule(scheduleId, originalDate, otherDate);
 
       assertThat(queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE recurring_schedule_id=?", Long.class, scheduleId)).isEqualTo(2);
       assertThat(queries.value("SELECT occurrence_on FROM irrigation_plan WHERE id=? AND task_id=?", LocalDate.class, planId, taskId))
         .isEqualTo(originalDate);
+      assertThat(plannedTurns(farmId, originalDate)).isZero();
+      assertThat(plannedTurns(farmId, otherDate)).isEqualTo(1);
+      assertThat(plannedTurns(farmId, newDate)).isEqualTo(1);
       assertThat(queries.value("SELECT scheduled_date FROM farm_task WHERE id=?", LocalDate.class, taskId)).isEqualTo(newDate);
       assertThat(queries.value("SELECT scheduled_time FROM farm_task WHERE id=?", LocalTime.class, taskId)).isEqualTo(newTime);
       assertThat(queries.value("SELECT status FROM farm_task WHERE id=?", String.class, taskId)).isEqualTo("progress");
@@ -77,6 +82,11 @@ class IrrigationPostgresTest {
     } finally {
       SecurityContextHolder.clearContext();
     }
+  }
+
+  private long plannedTurns(long farmId, LocalDate date) {
+    var summary = (Map<?,?>) analytics.waterUsage(farmId, date, date).get("summary");
+    return ((Number) summary.get("plannedPlanCount")).longValue();
   }
 
   @Test void reschedulingKeepsMicrosecondsInTheTaskAndTheChangeHistory() {
@@ -199,6 +209,8 @@ class IrrigationPostgresTest {
       service.execute(planId,new Execution(Instant.now().minusSeconds(5400),Instant.now().minusSeconds(3600),BigDecimal.ZERO,VolumeMode.FLOW,null,null,null,BigDecimal.valueOf(12),null,"Estimado"));
       service.addBalance(new WaterBalance(sectorId,today,BigDecimal.valueOf(4),BigDecimal.valueOf(5),BigDecimal.ONE,BigDecimal.valueOf(40),BigDecimal.valueOf(18),BigDecimal.valueOf(12),BigDecimal.valueOf(10),null,"Balance de reporte"));
 
+      assertThat(plannedTurns(farm, today.minusDays(1))).isZero();
+      assertThat(plannedTurns(farm, today.plusDays(1))).isZero();
       var report=analytics.waterUsage(farm,today.minusDays(1),today);
       var summary=(Map<?,?>) report.get("summary");
       assertThat(new BigDecimal(summary.get("plannedVolumeM3").toString())).isEqualByComparingTo("12");

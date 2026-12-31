@@ -8,6 +8,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import static com.yourco.agro.irrigation.IrrigationDtos.*;
 
 @RestController @RequestMapping("/api/v1/irrigation")
@@ -18,8 +19,12 @@ public class IrrigationController {
     En cada sector, latest contiene la medición de humedad más reciente admitida o null si faltan datos.
     El historial measurements conserva las lecturas excluidas con calibrationFailed=true.
     Un control FAILED excluye las lecturas del sensor desde su fecha UTC hasta un control VALID.
+    Sin include, la respuesta trae todas las colecciones. Con include, trae solo las indicadas y omite las demás.
     """)
-  @GetMapping public Map<String,Object> list(@RequestParam long farmId) { return service.list(farmId); }
+  @GetMapping
+  public Map<String,Object> list(@RequestParam long farmId, @RequestParam(required = false) Set<IrrigationSection> include) {
+    return include == null || include.isEmpty() ? service.list(farmId) : service.list(farmId, include);
+  }
   @PostMapping("/sectors") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> sector(@Valid @RequestBody Sector request) { return service.createSector(request); }
   @PostMapping("/sectors/{id}/thresholds") public Map<String,Object> thresholds(@PathVariable long id,@Valid @RequestBody Thresholds request) { return service.thresholds(id,request); }
