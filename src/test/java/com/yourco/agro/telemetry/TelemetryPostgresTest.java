@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
+import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -30,6 +32,8 @@ class TelemetryPostgresTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper json;
   @Autowired UserService users;
+  @Autowired JpaSql queries;
+  @Autowired SensorReadingRepository readings;
 
   @Test
   void acknowledgeMovesTheAlertOutOfTheOpenList() throws Exception {
@@ -60,6 +64,43 @@ class TelemetryPostgresTest {
     mvc.perform(get("/api/v1/alerts").param("farmId", Long.toString(farmId)).param("status", "ACKNOWLEDGED")
         .with(authentication(login)))
       .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("ACKNOWLEDGED"));
+  }
+
+  @Test
+  void findLatestInBlocksReturnsTheNewestReadingOfEachDevice() {
+    long farmId = queries.insert("INSERT INTO farm(name) VALUES ('Finca de sensores')");
+    long fieldId = queries.insert(
+      "INSERT INTO field(farm_id,name,geom) VALUES (?,'Norte',ST_MakeEnvelope(-75,4,-74.9,4.1,4326))", farmId);
+    long blockId = block(fieldId, "A");
+    long otherBlockId = block(fieldId, "B");
+    long first = device(farmId, blockId);
+    long second = device(farmId, blockId);
+    device(farmId, blockId);
+    long elsewhere = device(farmId, otherBlockId);
+    // The newest reading was not the last one inserted.
+    long newest = reading(first, "2026-10-16T12:00:00Z");
+    reading(first, "2026-10-15T12:00:00Z");
+    // Two readings share the instant: the last one inserted wins.
+    reading(second, "2026-10-14T12:00:00Z");
+    long lastOfTie = reading(second, "2026-10-14T12:00:00Z");
+    reading(elsewhere, "2026-10-17T12:00:00Z");
+
+    assertThat(readings.findLatestInBlocks(List.of(blockId))).extracting(SensorReading::getId)
+      .containsExactlyInAnyOrder(newest, lastOfTie);
+  }
+
+  private long block(long fieldId, String code) {
+    return queries.insert("INSERT INTO block(field_id,code,crop,geom) SELECT id,?,'Banano',geom FROM field WHERE id=?", code, fieldId);
+  }
+
+  private long device(long farmId, long blockId) {
+    return queries.insert("INSERT INTO sensor_device(farm_id,block_id,name,device_key) VALUES (?,?,'Sensor',?)",
+      farmId, blockId, UUID.randomUUID().toString());
+  }
+
+  private long reading(long deviceId, String recordedAt) {
+    return queries.insert("INSERT INTO sensor_reading(device_id,recorded_at,soil_moisture) VALUES (?,CAST(? AS TIMESTAMPTZ),30)",
+      deviceId, recordedAt);
   }
 
   private JsonNode create(String resource, Map<String, ?> payload, UsernamePasswordAuthenticationToken login) throws Exception {
