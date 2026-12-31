@@ -43,7 +43,7 @@ agronomic prescription, open valves automatically, or replace technical review.
 6. **Generate repeated work.** Active recurring rules materialize each occurrence
    as a normal irrigation plan and farm task. The schedule/date uniqueness key and
    the daily generator prevent duplicate plans or tasks. The background job runs
-   daily (default cron: 00:15 in the API server's time zone) and fills the next 30
+   daily (default cron: 00:15 in `America/Bogota`) and fills the next 30
    days; managers can also preview or generate occurrences and pause, resume, edit,
    or cancel future generation. Set `AGRO_IRRIGATION_RECURRING_CRON` through the
    Spring property `agro.irrigation.recurring.cron` to change the job schedule.
@@ -135,6 +135,11 @@ computes `(requiredVolumeM3 - appliedVolumeM3) / (10 × sectorAreaHa)` in mm,
 rounded to three decimal places (half up). For example, a shortfall of 100 m³
 across 2 ha gives 5 mm. A negative result indicates a surplus. If either volume
 is missing and the deficit was omitted, the deficit is unknown.
+
+Earlier versions could store the difference in m³ as millimetres. The listing
+marks with `deficitNeedsReview` any balance whose `deficitMm` equals
+`requiredVolumeM3 - appliedVolumeM3`, and the screen asks to review it. The stored
+value does not change, because it could also have been entered as a depth.
 
 Maintenance can target either a sector or a hydraulic asset, but not both. Supported
 activities include filter washing, pump and valve checks, leak repair, meter

@@ -1,6 +1,7 @@
 package com.yourco.agro.monitoring;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -52,5 +53,7 @@ public final class CropMonitoringRecordDtos {
     public Double rejectedQuantity;
     public String rejectedReason;
     public String notes;
+    /** The version read before editing. When present, an update is rejected if the record changed since. */
+    @PositiveOrZero public Long version;
   }
 }

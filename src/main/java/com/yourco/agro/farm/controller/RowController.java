@@ -29,9 +29,7 @@ public class RowController {
   @GetMapping
   public Object list(@RequestParam(required = false) Long blockId) {
     if (blockId != null) access.require(access.blockFarm(blockId), false);
-    var farms = access.farmIds();
-    var entities = blockId == null ? repo.findAll() : repo.findByBlock_Id(blockId);
-    return entities.stream().filter(entity -> farms.contains(entity.getBlock().getField().getFarm().getId())).toList();
+    return blockId == null ? repo.findByBlock_Field_Farm_IdInOrderByIdAsc(access.farmIds()) : repo.findByBlock_Id(blockId);
   }
 
   @GetMapping("/{id}")

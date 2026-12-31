@@ -123,12 +123,19 @@ class AgriculturalApiTest {
           Map.entry("estimatedYield", 1250.0), Map.entry("harvestedQuantity", 1210.0),
           Map.entry("yieldUnit", "kg"), Map.entry("qualityGrade", "PREMIUM"),
           Map.entry("rejectedQuantity", 12.0), Map.entry("rejectedReason", "Daño de transporte"),
-          Map.entry("notes", "Registro corregido por supervisión")))))
+          Map.entry("notes", "Registro corregido por supervisión"), Map.entry("version", harvest.get("version").asLong())))))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.recordedAt").value("2026-10-17T07:00:00Z"))
       .andExpect(jsonPath("$.harvestedAreaHa").value(2.7))
       .andExpect(jsonPath("$.qualityGrade").value("PREMIUM"))
-      .andExpect(jsonPath("$.rejectedReason").value("Daño de transporte"));
+      .andExpect(jsonPath("$.rejectedReason").value("Daño de transporte"))
+      .andExpect(jsonPath("$.version").value(1));
+    mvc.perform(patch("/api/v1/monitoring-records/" + harvest.get("id").asLong()).with(authentication(login)).with(csrf())
+        .contentType("application/json").content(json.writeValueAsString(Map.of(
+          "recordType", "HARVEST", "recordedAt", "2026-10-17T08:00:00Z", "blockId", block.get("id").asLong(),
+          "actualHarvestDate", "2026-10-17", "harvestedAreaHa", 2.7, "harvestedQuantity", 900.0, "yieldUnit", "kg",
+          "qualityGrade", "B", "version", 0))))
+      .andExpect(status().isConflict());
     mvc.perform(get("/api/v1/analytics/map").param("farmId", farm.get("id").asText()).with(authentication(login)))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.features[0].properties.harvestedQuantity").value(1210.0))
@@ -183,6 +190,9 @@ class AgriculturalApiTest {
       "threshold", 20.0, "severity", "WARNING", "message", "Check the soil reading"), login);
     create("sensors/" + sensor.get("id").asText() + "/readings",
       Map.of("recordedAt", "2026-10-16T12:00:00Z", "soilMoisture", 16.0), login);
+    // Another reading out of range does not repeat an alert that is still open.
+    create("sensors/" + sensor.get("id").asText() + "/readings",
+      Map.of("recordedAt", "2026-10-16T12:10:00Z", "soilMoisture", 15.0), login);
 
     mvc.perform(get("/api/v1/alerts").param("farmId", Long.toString(farmId)).with(authentication(login)))
       .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))

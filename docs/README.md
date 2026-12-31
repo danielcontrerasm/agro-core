@@ -42,7 +42,7 @@ y la propuesta de piloto para Sigatoka negra.
 | Cosecha | Planificar ventanas y cuadrillas, validar las proyecciones con fincas nuevas, registrar pesaje y clasificación, seguir lotes o racimos hasta despacho y registrar mermas de poscosecha. |
 | Siembra y estructura agrícola | Completar el ciclo de vida de los catálogos, registrar auditoría de cambios de ciclo y ofrecer edición de geometrías. |
 | Riego | Validar Water AI a campo abierto, conectar telemetría de campo, completar la cartografía hidráulica y validar programación con clima y balance hídrico. |
-| Fertilización | Validar rangos por método y contexto, ampliar la trazabilidad de laboratorio y vincular aplicaciones aprobadas con movimientos de existencias y costos. |
+| Fertilización | Validar rangos por etapa y contexto y ampliar la trazabilidad de laboratorio. |
 | Trabajo, mapas y reportes | Asignar tareas a surco, reprogramar y registrar ejecución estructurada. Ampliar el análisis de tendencias y la exportación por módulo. |
 | Acceso y configuración | Recuperar contraseñas, verificar correo, revocar membresías y registrar cambios de permisos. |
 | Administración de finca | Integrar existencias, asistencia y costos con sus labores agrícolas, completar la trazabilidad y ampliar la cobertura de exportaciones. |

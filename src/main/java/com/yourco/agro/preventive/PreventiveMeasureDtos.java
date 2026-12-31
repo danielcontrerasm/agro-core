@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 public final class PreventiveMeasureDtos {
   private PreventiveMeasureDtos() {}
@@ -43,7 +44,8 @@ public final class PreventiveMeasureDtos {
     LocalDate scheduledFor, Long assignedToUserId, String assignedToName,
     AssignmentStatus status, String completionNotes, Instant completedAt,
     Long completedByUserId, String completedByName, Long createdByUserId,
-    String creatorName, Instant createdAt, Instant updatedAt, long version) {}
+    String creatorName, Instant createdAt, Instant updatedAt, long version,
+    List<Evidence> evidence) {}
 
   public record EvidenceRequest(
     @NotNull EvidenceKind kind,

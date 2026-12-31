@@ -30,9 +30,7 @@ public class BlockController {
   @GetMapping
   public Object list(@RequestParam(required = false) Long fieldId) {
     if (fieldId != null) access.require(access.fieldFarm(fieldId), false);
-    var farms = access.farmIds();
-    var entities = fieldId == null ? repo.findAll() : repo.findByField_Id(fieldId);
-    return entities.stream().filter(entity -> farms.contains(entity.getField().getFarm().getId())).toList();
+    return fieldId == null ? repo.findByField_Farm_IdInOrderByIdAsc(access.farmIds()) : repo.findByField_Id(fieldId);
   }
 
   @GetMapping("/{id}")
@@ -43,9 +41,8 @@ public class BlockController {
 
   @DeleteMapping("/{id}")
   @ApiResponse(responseCode = "200", description = "Bloque eliminado.")
-  @ApiResponse(responseCode = "409", description = "El bloque contiene tratamientos contabilizados.")
+  @ApiResponse(responseCode = "409", description = "El bloque tiene registros históricos.")
   public void delete(@PathVariable Long id) {
-    access.require(access.blockFarm(id), true);
-    repo.deleteById(id);
+    service.delete(id);
   }
 }

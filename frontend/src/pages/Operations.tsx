@@ -386,6 +386,7 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
       growthStage: 'HARVEST', harvestedAreaHa: Number(form.get('harvestedAreaHa')), estimatedYield: Number(form.get('estimatedYield')),
       harvestedQuantity: Number(form.get('harvestedQuantity')), yieldUnit: String(form.get('yieldUnit')), qualityGrade: String(form.get('qualityGrade')),
       rejectedQuantity, rejectedReason: rejectedReason || undefined, notes: String(form.get('notes') || '').trim() || undefined,
+      version: record?.version,
     };
     setError(''); await onSave(payload, record?.id);
   }

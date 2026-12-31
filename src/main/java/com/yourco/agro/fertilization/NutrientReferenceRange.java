@@ -33,6 +33,9 @@ public class NutrientReferenceRange {
   @Column(name = "upper_bound", nullable = false, precision = 16, scale = 6)
   private BigDecimal upperBound;
 
+  @Column(name = "method", length = 150)
+  private String method;
+
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
 
@@ -44,6 +47,9 @@ public class NutrientReferenceRange {
 
   public String getUnit() { return unit; }
   public void setUnit(String unit) { this.unit = unit; }
+
+  public String getMethod() { return method; }
+  public void setMethod(String method) { this.method = method; }
 
   public BigDecimal getLowerBound() { return lowerBound; }
   public void setLowerBound(BigDecimal lowerBound) { this.lowerBound = lowerBound; }

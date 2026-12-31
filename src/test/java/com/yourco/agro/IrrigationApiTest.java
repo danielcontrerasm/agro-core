@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.irrigation.*;
 import com.yourco.agro.persistence.JpaSql;
 import com.yourco.agro.tasks.FarmTaskTestConfiguration;
@@ -87,7 +88,7 @@ class IrrigationApiTest {
   @Test void reschedulePersistsRainReasonAndLaterCreatesTheTaskAtTheNewTime() throws Exception {
     long planId = scheduled(false);
     String planPath = "plans/" + planId;
-    LocalDate nextDate = LocalDate.now().plusDays(2);
+    LocalDate nextDate = FarmBusinessDate.today().plusDays(2);
     var request = Map.of("scheduledOn", nextDate.toString(), "scheduledTime", "15:30",
       "reason", "Lluvia intensa en el sector norte", "version", 0);
     var result = postAs(planPath + "/reschedule", request, 2).andExpect(status().isOk()).andReturn();
@@ -114,7 +115,7 @@ class IrrigationApiTest {
   @Test void rescheduleRejectsInvalidRequestsAndLeavesExecutedOrClosedTurnsUnchanged() throws Exception {
     long planId = scheduled(true);
     String path = "plans/" + planId + "/reschedule";
-    String nextDate = LocalDate.now().plusDays(1).toString();
+    String nextDate = FarmBusinessDate.today().plusDays(1).toString();
     var request = new HashMap<String,Object>(Map.of("scheduledOn", nextDate, "scheduledTime", "16:00",
       "reason", "Lluvia en el sector", "version", 1));
     postAs(path, request, 1).andExpect(status().isForbidden());
@@ -290,6 +291,22 @@ class IrrigationApiTest {
       .get("deficit_mm")).isNull();
   }
 
+  @Test void listFlagsABalanceWhoseDeficitRepeatsTheVolumeDifferenceWithoutChangingIt() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var balance = new HashMap<String,Object>(Map.of("sectorId", sectorId, "balanceDate", "2026-01-10", "rainfallMm", 0,
+      "requiredVolumeM3", 240, "appliedVolumeM3", 120, "deficitMm", 120));
+    long suspicious = created("water-balances", balance, 2).get("id").asLong();
+    balance.put("balanceDate", "2026-01-11");
+    balance.remove("deficitMm");
+    created("water-balances", balance, 2);
+
+    mvc.perform(get("/api/v1/irrigation?farmId=10").with(authentication(login(2)))).andExpect(status().isOk())
+      .andExpect(jsonPath("$.waterBalances[0].deficitNeedsReview").value(false))
+      .andExpect(jsonPath("$.waterBalances[1].id").value(suspicious))
+      .andExpect(jsonPath("$.waterBalances[1].deficitNeedsReview").value(true));
+    assertThat(storedDeficitMm(suspicious)).isEqualByComparingTo("120");
+  }
+
   private BigDecimal storedDeficitMm(long balanceId) {
     return queries.value("SELECT deficit_mm FROM irrigation_water_balance WHERE id=?", BigDecimal.class, balanceId);
   }
@@ -356,7 +373,7 @@ class IrrigationApiTest {
       .andExpect(jsonPath("$.sensorChecks[0].calibrationStatus").value("VALID")).andExpect(jsonPath("$.sensorChecks[0].sensorDeviceId").value(504));
   }
   @Test void recurringSchedulesGenerateIdempotentPlansAndSupportStateChanges() throws Exception {
-    long sectorId=created("sectors",sector(),2).get("id").asLong(); LocalDate today=LocalDate.now();
+    long sectorId=created("sectors",sector(),2).get("id").asLong(); LocalDate today=FarmBusinessDate.today();
     var request=new HashMap<String,Object>(); request.put("sectorId",sectorId); request.put("startDate",today.toString()); request.put("endDate",today.plusDays(8).toString()); request.put("scheduledTime","08:00"); request.put("recurrenceUnit","DAILY"); request.put("recurrenceInterval",2); request.put("durationMinutes",60); request.put("volumeM3",12); request.put("assigneeId",1); request.put("justification","Turno recurrente revisado"); request.put("instructions","Registrar contador");
     var schedule=created("recurring-schedules",request,2); long scheduleId=schedule.get("id").asLong();
     assertThat(queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE recurring_schedule_id=?",Integer.class,scheduleId)).isEqualTo(5);

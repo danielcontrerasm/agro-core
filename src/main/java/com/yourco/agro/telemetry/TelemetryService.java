@@ -108,6 +108,8 @@ public class TelemetryService {
       if (rule.getBlock() != null && (device.getBlock() == null || !rule.getBlock().getId().equals(device.getBlock().getId()))) continue;
       Double value = metricValue(rule.getMetric(), reading);
       if (value == null || !matches(rule.getOperator(), value, rule.getThreshold())) continue;
+      // One open alert is enough until someone acknowledges it.
+      if (alerts.hasOpenAlert(rule.getId(), device.getId())) continue;
       Long blockId = device.getBlock() == null ? null : device.getBlock().getId();
       var alert = new SensorAlert();
       alert.setRuleId(rule.getId());

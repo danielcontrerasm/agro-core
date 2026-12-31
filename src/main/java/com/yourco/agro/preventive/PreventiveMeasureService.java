@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 import static com.yourco.agro.preventive.PreventiveMeasureDtos.*;
 
@@ -70,7 +71,7 @@ public class PreventiveMeasureService {
     var rows = status == null
       ? assignments.findFarmAssignments(farmId)
       : assignments.findFarmAssignmentsByStatus(farmId, status.name());
-    return rows.stream().map(this::mapAssignment).toList();
+    return mapAssignments(rows);
   }
 
   @Transactional
@@ -116,8 +117,7 @@ public class PreventiveMeasureService {
   }
 
   public List<Evidence> evidence(long assignmentId) {
-    getAssignment(assignmentId);
-    return evidence.findAssignmentEvidence(assignmentId).stream().map(this::mapEvidence).toList();
+    return getAssignment(assignmentId).evidence();
   }
 
   @Transactional
@@ -136,7 +136,7 @@ public class PreventiveMeasureService {
   }
 
   private Assignment getAssignment(long id) {
-    return assignments.findAssignment(id).stream().findFirst().map(this::mapAssignment).map(assignment -> {
+    return mapAssignments(assignments.findAssignment(id)).stream().findFirst().map(assignment -> {
         access.require(assignment.farmId(), false);
         return assignment;
       }).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Asignación preventiva no encontrada"));
@@ -158,12 +158,19 @@ public class PreventiveMeasureService {
       row.createdAt());
   }
 
-  private Assignment mapAssignment(PreventiveMeasureAssignmentRepository.AssignmentView row) {
+  private List<Assignment> mapAssignments(List<PreventiveMeasureAssignmentRepository.AssignmentView> rows) {
+    var ids = rows.stream().map(PreventiveMeasureAssignmentRepository.AssignmentView::id).toList();
+    var evidenceByAssignment = evidence.findEvidence(ids).stream().map(this::mapEvidence)
+      .collect(Collectors.groupingBy(Evidence::assignmentId));
+    return rows.stream().map(row -> mapAssignment(row, evidenceByAssignment.getOrDefault(row.id(), List.of()))).toList();
+  }
+
+  private Assignment mapAssignment(PreventiveMeasureAssignmentRepository.AssignmentView row, List<Evidence> items) {
     return new Assignment(row.id(), row.farmId(), row.templateId(), row.templateCode(), row.templateName(),
       Category.valueOf(row.category()), row.instructions(), row.blockId(), row.blockCode(), row.scheduledFor(),
       row.assignedToUserId(), row.assignedToName(), AssignmentStatus.valueOf(row.status()),
       row.completionNotes(), row.completedAt(), row.completedByUserId(), row.completedByName(),
-      row.createdByUserId(), row.creatorName(), row.createdAt(), row.updatedAt(), row.version());
+      row.createdByUserId(), row.creatorName(), row.createdAt(), row.updatedAt(), row.version(), items);
   }
 
   private Evidence mapEvidence(PreventiveMeasureEvidenceRepository.EvidenceView row) {

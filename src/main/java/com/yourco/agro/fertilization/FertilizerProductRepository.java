@@ -21,8 +21,8 @@ interface FertilizerProductRepository extends JpaRepository<FertilizerProduct, L
   @Query(PRODUCT_VIEW + " where p.id = :productId and p.farmId = :farmId and p.active = true")
   Optional<ProductView> findActiveFarmProduct(@Param("productId") long productId, @Param("farmId") long farmId);
 
-  @Query("select p.id from FertilizerProduct p where p.farmId = :farmId and p.active = true order by p.name, p.id")
-  List<Long> findActiveProductIds(@Param("farmId") long farmId);
+  @Query(PRODUCT_VIEW + " where p.farmId = :farmId and p.active = true order by p.name, p.id")
+  List<ProductView> findActiveProducts(@Param("farmId") long farmId);
 
   record ProductView(Long id, Long farmId, String code, String name, String composition, String defaultDoseUnit,
     String notes, Boolean active, Long createdBy, Instant createdAt) {

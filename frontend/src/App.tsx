@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { LayoutDashboard, Map, Sprout, Droplets, FlaskConical, Bug, Wheat, FileChartColumn, Sparkles, Settings, ListTodo, Leaf, Search, Bell, ChevronDown, LogOut, Menu, X, ArrowRight, CalendarDays, RefreshCw, CheckCircle2, AlertCircle, LoaderCircle, ArrowUpRight, CloudSun, UsersRound, Box, Wallet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -8,14 +8,8 @@ import { demoData, demoProfile, demoTasks, readDemo, saveDemo } from './lib/demo
 import { localDate, roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
 import type { FarmData, Mode, Page, Profile, Role, Task } from './lib/types';
 import { Empty, Logo, Loading, Panel } from './components/ui';
+import PageLoadBoundary from './components/PageLoadBoundary';
 import Dashboard from './pages/Dashboard';
-import Maps from './pages/Maps';
-import Tasks from './pages/Tasks';
-import Records from './pages/Records';
-import Operations from './pages/Operations';
-import Planting from './pages/Planting';
-import SettingsPage from './pages/Settings';
-import FarmAdministration from './pages/FarmAdministration';
 import { ResourceForm } from './components/Forms';
 import { demoInspections, inspectionDemoKey, saveSanitaryProblemsDemo, sanitaryProblems } from './lib/inspections';
 import { inspectionSamplesDemoKey } from './lib/inspection-samples';
@@ -31,6 +25,14 @@ import { catalogKey, demoCatalog, readCatalogDemo, saveCatalogDemo } from './lib
 import { calendarKey, demoCalendars, readCalendarsDemo, saveCalendarsDemo } from './lib/calendar';
 import { clearDemoReports } from './lib/laboratory-report-files';
 import { clearDemoPhotos, deleteDemoEventPhotos } from './lib/photos';
+
+const Maps = lazy(() => import('./pages/Maps'));
+const Tasks = lazy(() => import('./pages/Tasks'));
+const Records = lazy(() => import('./pages/Records'));
+const Operations = lazy(() => import('./pages/Operations'));
+const Planting = lazy(() => import('./pages/Planting'));
+const SettingsPage = lazy(() => import('./pages/Settings'));
+const FarmAdministration = lazy(() => import('./pages/FarmAdministration'));
 
 const navigation: { id: Page; label: string; icon: LucideIcon; group?: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'MI FINCA' },
@@ -359,7 +361,7 @@ export default function App() {
       <div className={`environment-bar ${mode === 'live' ? 'live' : ''}`}><span><i />{mode === 'demo' ? 'Espacio de demostración' : 'Conectado a tu finca'}<span className="environment-description">{mode === 'demo' ? 'Explora AgroVision con datos de ejemplo. Los cambios son locales.' : 'Los registros agrícolas se guardan en el servidor.'}</span></span>{mode === 'demo' ? <button onClick={() => setAuthOpen(true)}>Conectar mi finca<ArrowUpRight size={13} /></button> : <button onClick={() => void loadLive().catch(() => {})} disabled={loading}><RefreshCw size={13} />Actualizar</button>}</div>
       <main id="main-content" className={page === 'dashboard' ? 'dashboard-main' : page === 'maps' ? 'maps-main' : ''}><div className={page === 'tasks' ? 'mobile-context workday-filters' : 'mobile-context'}><label><Leaf size={14} /><select aria-label="Finca en móvil" value={farmId} onChange={event => setFarmId(Number(event.target.value))}>{!allData.farms.length && <option value="0">Sin finca</option>}{allData.farms.map(farm => <option key={farm.id} value={farm.id}>{farm.name}</option>)}</select></label><label><CalendarDays size={14} /><input type="date" aria-label="Fecha de trabajo en móvil" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></label></div><div className="breadcrumbs"><span>{currentFarm?.name ?? 'AgroVision'}</span><span>/</span><strong>{pageLabel}</strong></div>
         {error && <div className="error-banner" role="alert"><AlertCircle size={19} /><div><strong>No se pudieron cargar todos los datos</strong><p>{error}</p></div><button className="button secondary" onClick={() => void loadLive().catch(() => {})}>Reintentar</button></div>}
-        {loading ? <Loading /> : mode === 'live' && error ? <Panel><Empty title="Reconectemos con tu finca" description="No podemos confirmar tus datos en este momento. Reintenta la carga o inicia sesión de nuevo para continuar." action={<button className="button secondary" onClick={() => setAuthOpen(true)}>Iniciar sesión de nuevo<ArrowRight size={16} /></button>} /></Panel> : mode === 'live' && !allData.farms.length ? <div className="onboarding panel"><Sprout size={44} /><span className="eyebrow">BIENVENIDO A AGROVISION</span><h1>Tu próxima cosecha empieza aquí.</h1><p>Crea tu primera finca o pide a su administrador que te asigne acceso con tu correo: <strong>{profile.user.email}</strong>.</p><button className="button" onClick={() => setNewFarm(true)}>Crear mi primera finca<ArrowRight size={17} /></button></div> : <Fragment key={`${mode}-${farmId}`}>{page === 'dashboard' && <Dashboard />}{page === 'maps' && <Maps />}{page === 'tasks' && <Tasks />}{(page === 'fields' || page === 'plants') && <Records page={page} />}{page === 'planting' && <Planting />}{['irrigation', 'fertilization', 'disease', 'harvest', 'reports', 'insights'].includes(page) && <Operations page={page} />}{isFarmAdministration && <FarmAdministration page={page} />}{page === 'settings' && <SettingsPage key={settingsTab} initialTab={settingsTab} />}</Fragment>}
+        {loading ? <Loading /> : mode === 'live' && error ? <Panel><Empty title="Reconectemos con tu finca" description="No podemos confirmar tus datos en este momento. Reintenta la carga o inicia sesión de nuevo para continuar." action={<button className="button secondary" onClick={() => setAuthOpen(true)}>Iniciar sesión de nuevo<ArrowRight size={16} /></button>} /></Panel> : mode === 'live' && !allData.farms.length ? <div className="onboarding panel"><Sprout size={44} /><span className="eyebrow">BIENVENIDO A AGROVISION</span><h1>Tu próxima cosecha empieza aquí.</h1><p>Crea tu primera finca o pide a su administrador que te asigne acceso con tu correo: <strong>{profile.user.email}</strong>.</p><button className="button" onClick={() => setNewFarm(true)}>Crear mi primera finca<ArrowRight size={17} /></button></div> : <PageLoadBoundary page={page}><Suspense key={`${mode}-${farmId}`} fallback={<Loading />}>{page === 'dashboard' && <Dashboard />}{page === 'maps' && <Maps />}{page === 'tasks' && <Tasks />}{(page === 'fields' || page === 'plants') && <Records page={page} />}{page === 'planting' && <Planting />}{['irrigation', 'fertilization', 'disease', 'harvest', 'reports', 'insights'].includes(page) && <Operations page={page} />}{isFarmAdministration && <FarmAdministration page={page} />}{page === 'settings' && <SettingsPage key={settingsTab} initialTab={settingsTab} />}</Suspense></PageLoadBoundary>}
         <footer className="footer"><span><Sprout size={13} />AgroVision <span>·</span> Cultivos con futuro</span><span>{mode === 'demo' ? 'Datos ilustrativos, decisiones con propósito.' : 'Tu finca, conectada.'}</span></footer>
       </main></div>
     </div>}

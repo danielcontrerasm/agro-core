@@ -20,6 +20,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.yourco.agro.planting.PlantingDtos.*;
 
@@ -107,6 +109,33 @@ public class PlantingService {
   }
 
   private Map<String, Object> presentCycle(CropCycle source) {
+    return presentCycles(List.of(source)).get(0);
+  }
+
+  private List<Map<String, Object>> presentCycles(List<CropCycle> sources) {
+    var ids = sources.stream().map(CropCycle::getId).toList();
+    var totals = plans.summarizeCycles(ids).stream()
+      .collect(Collectors.toMap(PlantingPlanRepository.CycleTotals::cycleId, Function.identity()));
+    var assessmentByCycle = assessments.findByCycleIdIn(ids).stream()
+      .collect(Collectors.toMap(CropCycleSiteAssessment::getCycleId, Function.identity()));
+    var stagesByCycle = stages.findByCycleIdInOrderByObservedOnDescIdDesc(ids).stream()
+      .collect(Collectors.groupingBy(CropCycleStageHistory::getCycleId));
+    var checksByCycle = checks.findByCycleIdInOrderByCheckedOnDescIdDesc(ids).stream()
+      .collect(Collectors.groupingBy(PlantingEstablishmentCheck::getCycleId));
+    var plansByCycle = plans.findByCycleIdInOrderByIdDesc(ids).stream()
+      .collect(Collectors.groupingBy(PlantingPlan::getCycleId));
+    return sources.stream().map(source -> {
+      Long id = source.getId();
+      return presentCycle(source, totals.get(id), assessmentByCycle.get(id), stagesByCycle.getOrDefault(id, List.of()),
+        checksByCycle.getOrDefault(id, List.of()), plansByCycle.getOrDefault(id, List.of()));
+    }).toList();
+  }
+
+  // The stage history and the checks come newest first.
+  private Map<String, Object> presentCycle(CropCycle source, PlantingPlanRepository.CycleTotals totals,
+                                           CropCycleSiteAssessment assessment, List<CropCycleStageHistory> stageHistory,
+                                           List<PlantingEstablishmentCheck> establishmentChecks,
+                                           List<PlantingPlan> cyclePlans) {
     var result = new LinkedHashMap<String, Object>();
     result.put("id", source.getId());
     result.put("blockId", source.getBlockId());
@@ -125,13 +154,11 @@ public class PlantingService {
     result.put("closedOn", source.getClosedOn());
     result.put("notes", source.getNotes());
     result.put("version", source.getVersion());
-    result.put("summary", summarizeCycle(source.getId()));
-    result.put("siteAssessment", assessments.findByCycleId(source.getId()).map(this::assessmentColumns).orElse(null));
-    result.put("stageHistory", stages.findByCycleIdOrderByObservedOnDescIdDesc(source.getId()).stream()
-      .map(this::presentStage).toList());
-    result.put("establishmentChecks", checks.findByCycleIdOrderByCheckedOnDescIdDesc(source.getId()).stream()
-      .map(this::presentCheck).toList());
-    result.put("plans", plans.findByCycleIdOrderByIdDesc(source.getId()).stream().map(this::presentCyclePlan).toList());
+    result.put("summary", summarizeCycle(totals, establishmentChecks.stream().findFirst().orElse(null)));
+    result.put("siteAssessment", assessment == null ? null : assessmentColumns(assessment));
+    result.put("stageHistory", stageHistory.stream().map(this::presentStage).toList());
+    result.put("establishmentChecks", establishmentChecks.stream().map(this::presentCheck).toList());
+    result.put("plans", cyclePlans.stream().map(this::presentCyclePlan).toList());
     return result;
   }
 
@@ -183,19 +210,17 @@ public class PlantingService {
     return check;
   }
 
-  private CycleSummary summarizeCycle(long cycleId) {
-    var totals = plans.summarizeCycle(cycleId);
-    BigDecimal planned = Objects.requireNonNullElse(totals.plannedAreaHa(), BigDecimal.ZERO);
-    BigDecimal executed = Objects.requireNonNullElse(totals.executedAreaHa(), BigDecimal.ZERO);
-    long target = Objects.requireNonNullElse(totals.targetPlants(), 0L);
-    long planted = Objects.requireNonNullElse(totals.plantsPlanted(), 0L);
-    long rejected = Objects.requireNonNullElse(totals.plantsRejected(), 0L);
-    var sample = checks.findLatestSample(cycleId);
-    return new CycleSummary(planned, executed, planned.subtract(executed), target, planted, rejected,
-      target - planted, totals.firstExecutionOn(), totals.lastExecutionOn(),
-      sample.map(PlantingEstablishmentCheckRepository.CheckSample::checkedOn).orElse(null),
-      sample.map(PlantingEstablishmentCheckRepository.CheckSample::plantsChecked).orElse(null),
-      sample.map(PlantingEstablishmentCheckRepository.CheckSample::survivingPlants).orElse(null));
+  private CycleSummary summarizeCycle(PlantingPlanRepository.CycleTotals totals, PlantingEstablishmentCheck latestCheck) {
+    BigDecimal planned = totals == null ? BigDecimal.ZERO : Objects.requireNonNullElse(totals.plannedAreaHa(), BigDecimal.ZERO);
+    BigDecimal executed = totals == null ? BigDecimal.ZERO : Objects.requireNonNullElse(totals.executedAreaHa(), BigDecimal.ZERO);
+    long target = totals == null ? 0 : Objects.requireNonNullElse(totals.targetPlants(), 0L);
+    long planted = totals == null ? 0 : Objects.requireNonNullElse(totals.plantsPlanted(), 0L);
+    long rejected = totals == null ? 0 : Objects.requireNonNullElse(totals.plantsRejected(), 0L);
+    return new CycleSummary(planned, executed, planned.subtract(executed), target, planted, rejected, target - planted,
+      totals == null ? null : totals.firstExecutionOn(), totals == null ? null : totals.lastExecutionOn(),
+      latestCheck == null ? null : latestCheck.getCheckedOn(),
+      latestCheck == null ? null : latestCheck.getPlantsChecked(),
+      latestCheck == null ? null : latestCheck.getSurvivingPlants());
   }
 
   private Map<String, Object> presentMaterial(PlantingMaterialLot source,
@@ -344,7 +369,7 @@ public class PlantingService {
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Map<String, Object> list(long farmId) {
     access.require(farmId, false);
-    var cycleViews = cycles.findFarmCycles(farmId).stream().map(this::presentCycle).toList();
+    var cycleViews = presentCycles(cycles.findFarmCycles(farmId));
     var materials = materialLots.findFarmLots(farmId).stream()
       .map(entry -> presentMaterial(entry.lot(), entry.balance())).toList();
     var planViews = plans.findFarmPlans(farmId).stream()

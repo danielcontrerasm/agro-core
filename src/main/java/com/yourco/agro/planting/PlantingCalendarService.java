@@ -1,6 +1,7 @@
 package com.yourco.agro.planting;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.catalog.CropCatalogService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -38,7 +39,7 @@ public class PlantingCalendarService {
     var selection = catalog.resolve(farmId, cropId, varietyId);
     String region = findFarmRegion(farmId);
     if (region == null || region.isBlank()) return List.of();
-    int selectedYear = year == null ? LocalDate.now().getYear() : year;
+    int selectedYear = year == null ? FarmBusinessDate.today().getYear() : year;
     if (selectedYear < 1900 || selectedYear > 2200) throw bad("El año de consulta no es válido");
     return matchingRules(farmId, region, selection.cropId(), selection.varietyId()).stream()
       .filter(CalendarRule::active)

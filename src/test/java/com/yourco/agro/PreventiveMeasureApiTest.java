@@ -105,7 +105,9 @@ class PreventiveMeasureApiTest {
         .contentType("application/json").content("{\"kind\":\"IMAGE\",\"s3Key\":\"preventive/monitoring.jpg\",\"contentType\":\"image/jpeg\"}"))
       .andExpect(status().isOk()).andExpect(jsonPath("assignmentId").value(assignmentId));
     mvc.perform(get("/api/v1/preventive-assignments").param("farmId", "10").param("status", "COMPLETED").with(authentication(login(1))))
-      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+      .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+      .andExpect(jsonPath("$[0].evidence.length()").value(1))
+      .andExpect(jsonPath("$[0].evidence[0].s3Key").value("preventive/monitoring.jpg"));
   }
 
   @Test

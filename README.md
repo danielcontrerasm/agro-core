@@ -888,6 +888,8 @@ cycle, explicit harvest date, area, estimate, actual quantity, unit, quality, re
 quantity, rejection reason, and notes, and shows per-unit totals plus estimated-versus-
 actual variance. Each record can be opened in a detail view or edited through
 `PATCH /api/v1/monitoring-records/{id}` with the same validation rules as creation.
+Send the `version` that was read: the update returns `409` if the record changed since.
+Without `version`, the update applies to the current record.
 Existing generic harvest events remain available in the activity history for backward
 compatibility.
 

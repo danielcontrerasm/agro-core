@@ -11,9 +11,13 @@ import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.finances.FinanceDtos;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.fertilization.FertilizationApplicationRepository.ApplicationView;
+import com.yourco.agro.fertilization.FertilizationApplicationRepository.PlanQuantity;
+import com.yourco.agro.fertilization.FertilizationFollowupRepository.FollowupView;
+import com.yourco.agro.fertilization.FertilizationFollowupRepository.PlanFollowup;
 import com.yourco.agro.fertilization.FertilizationPlanRepository.PlanView;
 import com.yourco.agro.fertilization.FertilizerProductRepository.ProductView;
-import com.yourco.agro.fertilization.NutrientReferenceProfileRepository.ReferenceRangeView;
+import com.yourco.agro.fertilization.NutrientAnalysisReviewRepository.ReviewView;
+import com.yourco.agro.fertilization.NutrientReferenceProfileRepository.ProfileRangeView;
 import com.yourco.agro.fertilization.SoilAnalysisRepository.AnalysisView;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.tasks.TaskDtos;
@@ -31,6 +35,8 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static com.yourco.agro.fertilization.FertilizationDtos.*;
 
@@ -114,6 +120,15 @@ public class FertilizationService {
         }
     }
 
+    private List<Map<String, Object>> decodeList(String value) {
+        try {
+            return json.readValue(value, new TypeReference<List<Map<String, Object>>>() {
+            });
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
     private AnalysisView analysisRow(long id) {
         var row = analyses.findAnalysis(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Análisis no encontrado"));
@@ -130,16 +145,48 @@ public class FertilizationService {
     }
 
     private Map<String, Object> presentAnalysis(AnalysisView row) {
-        var result = decode(row.details());
-        result.put("id", row.id());
-        result.put("createdBy", row.createdBy());
-        result.put("hasReport", row.reportType() != null);
-        result.put("interpretations", interpretations(row));
-        result.put("review", reviewRow(row.id()));
-        return result;
+        return presentAnalyses(List.of(row), row.farmId()).get(0);
+    }
+
+    private List<Map<String, Object>> presentAnalyses(List<AnalysisView> rows, long farmId) {
+        boolean needsRanges = rows.stream().anyMatch(row -> row.interpretations() == null);
+        return presentAnalyses(rows, needsRanges ? profiles.findActiveRanges(farmId) : List.of());
+    }
+
+    private List<Map<String, Object>> presentAnalyses(List<AnalysisView> rows, List<ProfileRangeView> activeRanges) {
+        var reviewByAnalysis = reviews.findReviews(rows.stream().map(AnalysisView::id).toList()).stream()
+                .collect(Collectors.toMap(ReviewView::analysisId, Function.identity()));
+        return rows.stream().map(row -> {
+            var result = decode(row.details());
+            result.put("id", row.id());
+            result.put("createdBy", row.createdBy());
+            result.put("hasReport", row.reportType() != null);
+            result.put("interpretations", row.interpretations() == null
+                    ? interpret(row, activeRanges).results() : decodeList(row.interpretations()));
+            result.put("review", presentReview(reviewByAnalysis.get(row.id())));
+            return result;
+        }).toList();
     }
 
     private Map<String, Object> presentPlan(PlanView row) {
+        return presentPlans(List.of(row)).get(0);
+    }
+
+    private List<Map<String, Object>> presentPlans(List<PlanView> rows) {
+        var planIds = rows.stream().map(PlanView::id).toList();
+        var approvedRecurringIds = rows.stream().filter(row -> !"NONE".equals(row.recurrence()) && "APPROVED".equals(row.status()))
+                .map(PlanView::id).collect(Collectors.toSet());
+        var appliedByPlan = applications.sumQuantities(planIds).stream()
+                .collect(Collectors.toMap(PlanQuantity::planId, PlanQuantity::quantity));
+        var occurrencesByPlan = occurrences.listOccurrences(planIds, approvedRecurringIds);
+        var followupsByPlan = followups.findPlanFollowups(planIds).stream()
+                .collect(Collectors.groupingBy(PlanFollowup::planId, Collectors.mapping(PlanFollowup::view, Collectors.toList())));
+        return rows.stream().map(row -> presentPlan(row, appliedByPlan.getOrDefault(row.id(), BigDecimal.ZERO),
+                occurrencesByPlan.getOrDefault(row.id(), List.of()), followupsByPlan.getOrDefault(row.id(), List.of()))).toList();
+    }
+
+    private Map<String, Object> presentPlan(PlanView row, BigDecimal appliedQuantity, List<Occurrence> planOccurrences,
+                                            List<FollowupView> planFollowups) {
         var result = decode(row.details());
         // Dates and instants are published as ISO text, as the plan contract has always done.
         result.put("id", row.id());
@@ -155,11 +202,8 @@ public class FertilizationService {
         result.put("recurrence", row.recurrence());
         result.put("recurrenceUntil", Objects.toString(row.recurrenceUntil(), null));
         result.put("inventoryProductId", row.inventoryProductId());
-        long planId = row.id();
-        var appliedQuantity = applications.sumPlanQuantity(planId);
         result.put("appliedQuantity", appliedQuantity);
         boolean recurring = !"NONE".equals(row.recurrence());
-        var planOccurrences = occurrences.listOccurrences(planId, recurring && "APPROVED".equals(row.status()));
         result.put("tasks", planOccurrences);
         BigDecimal totalQuantity = row.totalQuantity();
         if (recurring && !planOccurrences.isEmpty()) {
@@ -171,15 +215,15 @@ public class FertilizationService {
         result.put("pendingQuantity", totalQuantity.subtract(appliedQuantity).subtract(canceledQuantity).max(BigDecimal.ZERO));
         result.put("canceledBy", row.canceledBy());
         result.put("canceledAt", row.canceledAt());
-        result.put("followups", followups.findPlanFollowups(planId));
+        result.put("followups", planFollowups);
         return result;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> list(long farmId) {
         access.require(farmId, false);
-        var farmAnalyses = analyses.findFarmAnalyses(farmId).stream().map(this::presentAnalysis).toList();
-        var farmPlans = plans.findFarmPlans(farmId).stream().map(this::presentPlan).toList();
+        var farmAnalyses = presentAnalyses(analyses.findFarmAnalyses(farmId), farmId);
+        var farmPlans = presentPlans(plans.findFarmPlans(farmId));
         boolean includeFinance = canReadFinance(farmId);
         var farmApplications = applications.findFarmApplications(farmId).stream()
                 .map(row -> presentApplication(row, includeFinance)).toList();
@@ -211,12 +255,14 @@ public class FertilizationService {
 
     public List<Map<String, Object>> profiles(long farmId) {
         access.require(farmId, false);
-        return profiles.findActiveProfileIds(farmId).stream().map(this::profile).toList();
+        return profiles.findActiveRanges(farmId).stream()
+                .collect(Collectors.groupingBy(ProfileRangeView::id, LinkedHashMap::new, Collectors.toList()))
+                .values().stream().map(this::presentProfile).toList();
     }
 
     public List<Map<String, Object>> products(long farmId) {
         access.require(farmId, false);
-        return products.findActiveProductIds(farmId).stream().map(this::product).toList();
+        return products.findActiveProducts(farmId).stream().map(this::presentProduct).toList();
     }
 
     @Transactional
@@ -250,6 +296,10 @@ public class FertilizationService {
     private Map<String, Object> product(long id) {
         var row = products.findProduct(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto fertilizante no encontrado"));
+        return presentProduct(row);
+    }
+
+    private Map<String, Object> presentProduct(ProductView row) {
         var result = new LinkedHashMap<String, Object>();
         result.put("id", row.id());
         result.put("farmId", row.farmId());
@@ -282,6 +332,8 @@ public class FertilizationService {
             if (!nutrients.add(range.nutrient())) throw bad("No repitas un nutriente en el perfil");
             validateRange(range);
         }
+        // Readings already obtained with earlier profiles stay as they are.
+        saveInterpretations(request.farmId());
         var profile = new NutrientReferenceProfile();
         profile.setFarmId(request.farmId());
         profile.setName(request.name());
@@ -297,10 +349,13 @@ public class FertilizationService {
             referenceRange.setProfileId(id);
             referenceRange.setNutrient(range.nutrient().name());
             referenceRange.setUnit(range.unit().name());
+            referenceRange.setMethod(range.method().strip());
             referenceRange.setLowerBound(range.lowerBound());
             referenceRange.setUpperBound(range.upperBound());
             ranges.save(referenceRange);
         }
+        ranges.flush();
+        saveInterpretations(request.farmId());
         return profile(id);
     }
 
@@ -318,6 +373,10 @@ public class FertilizationService {
     private Map<String, Object> profile(long id) {
         var rows = profiles.findProfileRanges(id);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil nutricional no encontrado");
+        return presentProfile(rows);
+    }
+
+    private Map<String, Object> presentProfile(List<ProfileRangeView> rows) {
         var first = rows.get(0);
         var result = new LinkedHashMap<String, Object>();
         result.put("id", first.id());
@@ -333,6 +392,7 @@ public class FertilizationService {
             var range = new LinkedHashMap<String, Object>();
             range.put("nutrient", row.nutrient());
             range.put("unit", row.unit());
+            range.put("method", row.method());
             range.put("lowerBound", row.lowerBound());
             range.put("upperBound", row.upperBound());
             return range;
@@ -347,13 +407,11 @@ public class FertilizationService {
         if (reviews.updateReview(id, request.decision().name(), request.notes(), access.userId()) == 0) {
             reviews.insertReview(id, request.decision().name(), request.notes(), access.userId());
         }
-        return Objects.requireNonNull(reviewRow(id));
+        return presentReview(reviews.findReviews(List.of(id)).get(0));
     }
 
-    private Map<String, Object> reviewRow(long analysisId) {
-        var review = reviews.findReview(analysisId);
-        if (review.isEmpty()) return null;
-        var row = review.get();
+    private Map<String, Object> presentReview(ReviewView row) {
+        if (row == null) return null;
         var result = new LinkedHashMap<String, Object>();
         result.put("decision", row.decision());
         result.put("notes", row.notes());
@@ -362,43 +420,86 @@ public class FertilizationService {
         return result;
     }
 
+    private record Interpretation(boolean applied, List<Map<String, Object>> results) {
+    }
+
+    /** Keeps the current reading of every analysis that a profile can interpret and that has none saved. */
+    private void saveInterpretations(long farmId) {
+        var pending = analyses.findWithoutSavedInterpretation(farmId);
+        if (pending.isEmpty()) return;
+        var activeRanges = profiles.findActiveRanges(farmId);
+        for (var row : pending) {
+            var interpretation = interpret(row, activeRanges);
+            if (interpretation.applied()) analyses.saveInterpretation(row.id(), encode(interpretation.results()));
+        }
+    }
+
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> interpretations(AnalysisView row) {
+    private Interpretation interpret(AnalysisView row, List<ProfileRangeView> activeRanges) {
         var analysis = decode(row.details());
-        var context = scopes.findBlockCrop(row.blockId()).orElseThrow();
-        var profileRows = profiles.findCompatibleRanges(context.farmId(), context.crop(),
-                (String) analysis.get("sampleType"), context.variety());
-        Long selectedProfile = profileRows.isEmpty() ? null : profileRows.get(0).profileId();
-        var selected = selectedProfile == null ? List.<ReferenceRangeView>of() : profileRows.stream().filter(item -> item.profileId().equals(selectedProfile)).toList();
         var results = (List<Map<String, Object>>) analysis.get("results");
-        return results.stream().<Map<String, Object>>map(item -> {
-            var interpretation = new LinkedHashMap<String, Object>();
-            interpretation.put("nutrient", item.get("nutrient"));
-            interpretation.put("value", item.get("value"));
-            interpretation.put("unit", item.get("unit"));
-            var range = selected.stream().filter(candidate -> candidate.nutrient().equals(item.get("nutrient")) && candidate.unit().equals(item.get("unit"))).findFirst().orElse(null);
-            String status = "UNKNOWN";
-            String reason;
-            if (range == null)
-                reason = selected.isEmpty() ? "No hay un perfil activo compatible con este cultivo y tipo de muestra." : "No hay un rango compatible para este nutriente y unidad.";
-            else {
-                var value = new BigDecimal(item.get("value").toString());
-                var lower = range.lowerBound();
-                var upper = range.upperBound();
-                status = value.compareTo(lower) < 0 ? "LOW" : value.compareTo(upper) > 0 ? "HIGH" : "ADEQUATE";
-                reason = "Rango de referencia: " + lower + "–" + upper + " " + range.unit() + ". Requiere revisión técnica.";
-                interpretation.put("profileId", range.profileId());
-                interpretation.put("profileName", range.name());
-                interpretation.put("profileVersion", range.version());
-                interpretation.put("source", range.source());
-            }
-            String label = "UNKNOWN".equals(status) ? "Sin interpretar" : "PH".equals(item.get("nutrient")) ? "LOW".equals(status) ? "pH ácido" : "HIGH".equals(status) ? "pH alcalino" : "pH en rango" : "LOW".equals(status) ? "Bajo" : "HIGH".equals(status) ? "Alto" : "En rango";
-            interpretation.put("status", status);
-            interpretation.put("label", label);
-            interpretation.put("requiresTechnicalReview", true);
-            interpretation.put("reason", reason);
-            return interpretation;
-        }).toList();
+        var selected = selectProfile(row, analysis.get("sampleType"), results, activeRanges);
+        boolean applied = results.stream().anyMatch(item -> findRange(selected, item).isPresent());
+        return new Interpretation(applied, results.stream().map(item -> interpretResult(item, selected)).toList());
+    }
+
+    /**
+     * The profile that applies to a sample: one for the exact variety before a crop-wide one, then the newest.
+     * A profile whose methods match no result gives way to one that can interpret the sample.
+     */
+    private List<ProfileRangeView> selectProfile(AnalysisView row, Object sampleType, List<Map<String, Object>> results,
+                                                 List<ProfileRangeView> activeRanges) {
+        var candidates = activeRanges.stream()
+                .filter(range -> range.crop().equalsIgnoreCase(row.crop()) && range.sampleType().equals(sampleType)
+                        && (range.variety() == null || range.variety().equalsIgnoreCase(row.variety())))
+                .collect(Collectors.groupingBy(ProfileRangeView::id, LinkedHashMap::new, Collectors.toList()))
+                .values().stream().sorted(Comparator.comparing(profile -> profile.get(0).variety() == null)).toList();
+        return candidates.stream()
+                .filter(profile -> results.stream().anyMatch(item -> findRange(profile, item).isPresent()))
+                .findFirst().orElse(candidates.isEmpty() ? List.of() : candidates.get(0));
+    }
+
+    private static Optional<ProfileRangeView> findRange(List<ProfileRangeView> profile, Map<String, Object> item) {
+        return profile.stream().filter(range -> range.nutrient().equals(item.get("nutrient")) && range.unit().equals(item.get("unit"))
+                && isSameMethod(range.method(), item.get("method"))).findFirst();
+    }
+
+    private static boolean isSameMethod(String rangeMethod, Object resultMethod) {
+        return rangeMethod != null && resultMethod != null
+                && normalizeMethod(rangeMethod).equalsIgnoreCase(normalizeMethod(resultMethod.toString()));
+    }
+
+    private static String normalizeMethod(String method) {
+        return method.strip().replaceAll("\\s+", " ");
+    }
+
+    private Map<String, Object> interpretResult(Map<String, Object> item, List<ProfileRangeView> selected) {
+        var interpretation = new LinkedHashMap<String, Object>();
+        interpretation.put("nutrient", item.get("nutrient"));
+        interpretation.put("value", item.get("value"));
+        interpretation.put("unit", item.get("unit"));
+        var range = findRange(selected, item).orElse(null);
+        String status = "UNKNOWN";
+        String reason;
+        if (range == null)
+            reason = selected.isEmpty() ? "No hay un perfil activo compatible con este cultivo y tipo de muestra." : "No hay un rango compatible para este nutriente, unidad y método de laboratorio.";
+        else {
+            var value = new BigDecimal(item.get("value").toString());
+            var lower = range.lowerBound();
+            var upper = range.upperBound();
+            status = value.compareTo(lower) < 0 ? "LOW" : value.compareTo(upper) > 0 ? "HIGH" : "ADEQUATE";
+            reason = "Rango de referencia: " + lower + "–" + upper + " " + range.unit() + " (" + range.method() + "). Requiere revisión técnica.";
+            interpretation.put("profileId", range.id());
+            interpretation.put("profileName", range.name());
+            interpretation.put("profileVersion", range.version());
+            interpretation.put("source", range.source());
+        }
+        String label = "UNKNOWN".equals(status) ? "Sin interpretar" : "PH".equals(item.get("nutrient")) ? "LOW".equals(status) ? "pH ácido" : "HIGH".equals(status) ? "pH alcalino" : "pH en rango" : "LOW".equals(status) ? "Bajo" : "HIGH".equals(status) ? "Alto" : "En rango";
+        interpretation.put("status", status);
+        interpretation.put("label", label);
+        interpretation.put("requiresTechnicalReview", true);
+        interpretation.put("reason", reason);
+        return interpretation;
     }
 
     @Transactional
@@ -421,6 +522,7 @@ public class FertilizationService {
         analysis.setDetails(encode(request));
         analysis.setCreatedBy(access.userId());
         long id = analyses.saveAndFlush(analysis).getId();
+        saveInterpretations(access.blockFarm(request.blockId()));
         return presentAnalysis(analysisRow(id));
     }
 
@@ -708,11 +810,20 @@ public class FertilizationService {
         return analyses.findReport(id);
     }
 
-    public Map<String, Object> latestSoil(long blockId) {
-        for (var row : analyses.findBlockAnalyses(blockId)) {
-            var sample = decode(row.details());
-            if ("SOIL".equals(sample.get("sampleType"))) return presentAnalysis(row);
+    /** The latest soil sample of each block that has one. The caller must have checked access to the blocks. */
+    public Map<Long, Map<String, Object>> latestSoils(Collection<Long> blockIds) {
+        var latestByBlock = new LinkedHashMap<Long, AnalysisView>();
+        for (var row : analyses.findBlockAnalyses(blockIds)) {
+            if (!latestByBlock.containsKey(row.blockId()) && "SOIL".equals(decode(row.details()).get("sampleType")))
+                latestByBlock.put(row.blockId(), row);
         }
-        return null;
+        var samplesByFarm = latestByBlock.values().stream()
+                .collect(Collectors.groupingBy(AnalysisView::farmId));
+        var result = new HashMap<Long, Map<String, Object>>();
+        samplesByFarm.forEach((farmId, rows) -> {
+            var samples = presentAnalyses(rows, farmId);
+            for (int index = 0; index < rows.size(); index++) result.put(rows.get(index).blockId(), samples.get(index));
+        });
+        return result;
     }
 }

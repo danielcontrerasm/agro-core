@@ -7,9 +7,13 @@ import com.yourco.agro.inspections.InspectionService;
 import com.yourco.agro.fertilization.FertilizationService;
 import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository;
+import com.yourco.agro.analytics.FarmDashboardRepository.UnitHarvest;
+import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.monitoring.CropMonitoringRecordRepository;
-import com.yourco.agro.telemetry.SensorDeviceRepository;
+import com.yourco.agro.monitoring.CropMonitoringRecordRepository.BlockHarvest;
+import com.yourco.agro.monitoring.CropMonitoringRecordRepository.BlockStage;
 import com.yourco.agro.telemetry.SensorReading;
 import com.yourco.agro.telemetry.SensorReadingRepository;
 import org.springframework.stereotype.Service;
@@ -19,11 +23,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
+import java.util.function.BinaryOperator;
+import java.util.stream.Collectors;
 
 @Service
 public class AnalyticsService {
     private final BlockRepository blocks;
-    private final SensorDeviceRepository devices;
     private final SensorReadingRepository readings;
     private final CropMonitoringRecordRepository monitoring;
     private final FarmAccess access;
@@ -36,13 +41,12 @@ public class AnalyticsService {
     private final IrrigationMoistureReadingRepository irrigationMoistureReadings;
     private final ObjectMapper json;
 
-    public AnalyticsService(BlockRepository blocks, SensorDeviceRepository devices, SensorReadingRepository readings, CropMonitoringRecordRepository monitoring,
+    public AnalyticsService(BlockRepository blocks, SensorReadingRepository readings, CropMonitoringRecordRepository monitoring,
                             FarmAccess access, FarmDashboardRepository farmTotals, WaterUsageRepository waterRecords,
                             InspectionService inspections, FertilizationService fertilization,
                             FertilizerUsageRepository fertilizerUsage, IrrigationService irrigation,
                             IrrigationMoistureReadingRepository irrigationMoistureReadings, ObjectMapper json) {
         this.blocks = blocks;
-        this.devices = devices;
         this.readings = readings;
         this.access = access;
         this.farmTotals = farmTotals;
@@ -60,14 +64,23 @@ public class AnalyticsService {
         if (farmId != null) access.require(farmId, false);
         var allowed = farmId == null ? access.farmIds() : List.of(farmId);
         var features = new ArrayList<Map<String, Object>>();
-        for (var block : blocks.findByField_Farm_IdInOrderByIdAsc(allowed)) {
-            var latest = latestForBlock(block.getId(), block.getField().getFarm().getId());
+        var farmBlocks = blocks.findByField_Farm_IdInOrderByIdAsc(allowed);
+        var blockIds = farmBlocks.stream().map(Block::getId).toList();
+        var latestReadings = latestReadings(blockIds);
+        var sectorsByBlock = irrigation.sectorsByBlock(blockIds);
+        var healthByBlock = inspections.healthStatuses(blockIds, FarmBusinessDate.today());
+        var soilByBlock = fertilization.latestSoils(blockIds);
+        var harvestByBlock = monitoring.findHarvestByBlockAndUnit(blockIds).stream().collect(Collectors.groupingBy(BlockHarvest::blockId));
+        var stageByBlock = monitoring.findLatestHarvestStages(blockIds).stream()
+                .collect(Collectors.toMap(BlockStage::blockId, BlockStage::growthStage));
+        for (var block : farmBlocks) {
+            var latest = latestReadings.get(block.getId());
             var values = new LinkedHashMap<String, Object>();
             values.put("blockId", block.getId());
             values.put("blockCode", block.getCode());
             values.put("crop", block.getCrop());
             values.put("layer", layer == null ? "conditions" : layer);
-            var sectors = irrigation.forBlock(block.getId());
+            var sectors = sectorsByBlock.getOrDefault(block.getId(), List.of());
             values.put("irrigationSectors", sectors);
             Object moisture = null;
             if (sectors.size() == 1 && sectors.get(0).get("latest") instanceof Map<?, ?> measurement)
@@ -76,13 +89,19 @@ public class AnalyticsService {
             values.put("airHumidity", latest == null ? null : latest.getAirHumidity());
             values.put("airTemperature", latest == null ? null : latest.getAirTemperature());
             values.put("soilTemperature", latest == null ? null : latest.getSoilTemperature());
-            var healthStatus = inspections.healthStatus(block.getId(), java.time.LocalDate.now(java.time.ZoneOffset.UTC));
-            var harvest = monitoring.harvestTotals(block.getId());
-            values.put("healthStatus", healthStatus);
-            values.put("harvestedQuantity", harvest.getHarvestedQuantity());
-            values.put("soilAnalysis", fertilization.latestSoil(block.getId()));
-            values.put("growthStage", harvest.getGrowthStage());
-            values.put("estimatedYield", harvest.getEstimatedYield());
+            var harvest = harvestByBlock.getOrDefault(block.getId(), List.of());
+            values.put("healthStatus", healthByBlock.get(block.getId()));
+            values.put("harvestedQuantity", singleUnitTotal(harvest.stream().map(BlockHarvest::harvestedQuantity).toList()));
+            values.put("soilAnalysis", soilByBlock.get(block.getId()));
+            values.put("growthStage", stageByBlock.get(block.getId()));
+            values.put("estimatedYield", singleUnitTotal(harvest.stream().map(BlockHarvest::estimatedYield).toList()));
+            values.put("harvestByUnit", harvest.stream().map(total -> {
+                var unitTotal = new LinkedHashMap<String, Object>();
+                unitTotal.put("unit", total.unit());
+                unitTotal.put("harvestedQuantity", total.harvestedQuantity());
+                unitTotal.put("estimatedYield", total.estimatedYield());
+                return unitTotal;
+            }).toList());
             values.put("areaHa", block.getAreaHa());
             values.put("conditionStatus", sectors.size() == 1 ? sectors.get(0).get("condition") : sectors.isEmpty() ? "NO_DATA" : "MULTIPLE_SECTORS");
             values.put("pestRisk", "NO_DATA");
@@ -97,34 +116,35 @@ public class AnalyticsService {
 
     public Map<String, Object> dashboard(Long farmId) {
         access.require(farmId, false);
-        var totals = farmTotals.findMonitoringTotals(farmId);
+        var harvest = farmTotals.findHarvestByUnit(farmId);
         var result = new LinkedHashMap<String, Object>();
-        result.put("blocks", totals.blocks());
-        // Replaced below by the metered irrigation volume; kept here so the response keeps its field order.
-        result.put("water_volume", totals.waterVolume());
-        result.put("harvested_quantity", totals.harvestedQuantity());
-        result.put("health_observations", totals.healthObservations());
+        result.put("blocks", farmTotals.countBlocks(farmId));
+        var water = farmTotals.findExecutedWater(farmId);
+        result.put("water_volume", water.measuredVolumeM3());
+        result.put("harvested_quantity", singleUnitTotal(harvest.stream().map(UnitHarvest::harvestedQuantity).toList()));
+        result.put("health_observations", farmTotals.countHealthObservations(farmId));
         result.put("fertilizer_quantity", fertilizerUsage.sumAppliedQuantity(farmId));
         result.put("openAlerts", farmTotals.countOpenAlerts(farmId));
         result.put("connectedDevices", farmTotals.countConnectedDevices(farmId));
-        var water = farmTotals.findExecutedWater(farmId);
-        result.put("water_volume", water.measuredVolumeM3());
         result.put("estimatedWaterVolumeM3", water.estimatedVolumeM3());
         result.put("waterUsageUnit", "m³ measured");
         result.put("fertilizerQuantityUnit", "configured unit");
         result.put("yieldUnit", "configured unit");
+        result.put("harvestByUnit", harvest);
         return result;
     }
 
     public Map<String, Object> waterUsage(Long farmId, LocalDate from, LocalDate until) {
         access.require(farmId, false);
-        LocalDate end = until == null ? LocalDate.now(ZoneOffset.UTC) : until;
+        LocalDate end = until == null ? FarmBusinessDate.today() : until;
         LocalDate start = from == null ? end.minusDays(29) : from;
         if (end.isBefore(start))
             throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "El final del periodo debe ser posterior al inicio");
         if (start.plusDays(366).isBefore(end))
             throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "El periodo no puede superar 366 días");
 
+        var periodStart = FarmBusinessDate.startOf(start);
+        var periodEnd = FarmBusinessDate.startOf(end.plusDays(1));
         var sectors = new LinkedHashMap<Long, Map<String, Object>>();
         for (var row : waterRecords.findSectors(farmId)) {
             long sectorId = row.sectorId();
@@ -153,9 +173,9 @@ public class AnalyticsService {
             sectors.put(sectorId, value);
         }
 
-        for (var plan : waterRecords.findPlans(farmId)) {
+        for (var plan : waterRecords.findScheduledPlans(farmId)) {
             var value = sectors.get(plan.sectorId());
-            if (value == null || !"SCHEDULED".equals(plan.status())) continue;
+            if (value == null) continue;
             var details = decode(plan.details());
             LocalDate scheduledOn = LocalDate.parse(Objects.toString(details.get("scheduledOn")));
             if (scheduledOn.isBefore(start) || scheduledOn.isAfter(end)) continue;
@@ -164,11 +184,9 @@ public class AnalyticsService {
         }
 
         var executedPlans = new HashMap<Long, Set<Long>>();
-        for (var execution : waterRecords.findExecutions(farmId)) {
+        for (var execution : waterRecords.findExecutions(farmId, periodStart, periodEnd)) {
             var value = sectors.get(execution.sectorId());
             if (value == null) continue;
-            LocalDate executedOn = execution.startedAt().atZone(ZoneOffset.UTC).toLocalDate();
-            if (executedOn.isBefore(start) || executedOn.isAfter(end)) continue;
             add(value, "actualVolumeM3", execution.volumeM3());
             if ("METER".equals(execution.volumeMode())) {
                 add(value, "measuredVolumeM3", execution.volumeM3());
@@ -196,8 +214,6 @@ public class AnalyticsService {
 
         var moistureSums = new HashMap<Long, BigDecimal>();
         var moistureCounts = new HashMap<Long, Long>();
-        var periodStart = start.atStartOfDay(ZoneOffset.UTC).toInstant();
-        var periodEnd = end.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
         for (var reading : waterRecords.findMeasurements(farmId, periodStart, periodEnd)) {
             var value = sectors.get(reading.sectorId());
             if (value == null) continue;
@@ -287,10 +303,18 @@ public class AnalyticsService {
         return denominator.signum() == 0 ? null : numerator.multiply(BigDecimal.valueOf(100)).divide(denominator, 2, RoundingMode.HALF_UP);
     }
 
-    private SensorReading latestForBlock(Long blockId, Long farmId) {
-        return devices.findByFarm_Id(farmId).stream().filter(device -> device.getBlock() != null && blockId.equals(device.getBlock().getId()))
-                .map(device -> readings.findTopByDevice_IdOrderByRecordedAtDesc(device.getId())).filter(Objects::nonNull)
-                .max(Comparator.comparing(SensorReading::getRecordedAt)).orElse(null);
+    private Map<Long, SensorReading> latestReadings(List<Long> blockIds) {
+        var latest = new HashMap<Long, SensorReading>();
+        for (var reading : readings.findLatestInBlocks(blockIds)) {
+            latest.merge(reading.getDevice().getBlock().getId(), reading,
+                    BinaryOperator.maxBy(Comparator.comparing(SensorReading::getRecordedAt)));
+        }
+        return latest;
     }
 
+    /** The total when every record shares one unit, zero without records, and null when the units differ. */
+    private static Double singleUnitTotal(List<Double> totalsByUnit) {
+        if (totalsByUnit.isEmpty()) return 0.0;
+        return totalsByUnit.size() == 1 ? totalsByUnit.get(0) : null;
+    }
 }

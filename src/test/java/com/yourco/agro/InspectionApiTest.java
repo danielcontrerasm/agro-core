@@ -177,11 +177,11 @@ class InspectionApiTest {
     long id = create(payload());
     SecurityContextHolder.getContext().setAuthentication(login(2));
     try {
-      assertThat(service.healthStatus(15L, LocalDate.of(2026, 1, 12))).isEqualTo("NO_RECENT_INSPECTION");
-      assertThat(service.healthStatus(12L, LocalDate.of(2026, 1, 12))).isEqualTo("ACTIVE_FINDINGS");
-      assertThat(service.healthStatus(12L, LocalDate.of(2026, 2, 12))).isEqualTo("NO_RECENT_INSPECTION");
+      assertThat(service.healthStatuses(List.of(15L), LocalDate.of(2026, 1, 12)).get(15L)).isEqualTo("NO_RECENT_INSPECTION");
+      assertThat(service.healthStatuses(List.of(12L), LocalDate.of(2026, 1, 12)).get(12L)).isEqualTo("ACTIVE_FINDINGS");
+      assertThat(service.healthStatuses(List.of(12L), LocalDate.of(2026, 2, 12)).get(12L)).isEqualTo("NO_RECENT_INSPECTION");
       service.review(id, new InspectionDtos.ReviewRequest(InspectionDtos.AssessmentStatus.DISCARDED, true, "Descartado", 0L));
-      assertThat(service.healthStatus(12L, LocalDate.of(2026, 1, 12))).isEqualTo("NO_ACTIVE_FINDINGS");
+      assertThat(service.healthStatuses(List.of(12L), LocalDate.of(2026, 1, 12)).get(12L)).isEqualTo("NO_ACTIVE_FINDINGS");
     } finally { SecurityContextHolder.clearContext(); }
   }
 
@@ -204,12 +204,12 @@ class InspectionApiTest {
       service.cancel(firstFollowup, new InspectionDtos.CancelRequest("Visita intermedia duplicada", 0L));
       service.review(secondFocus, discard);
       service.review(latestFollowup, discard);
-      assertThat(service.healthStatus(12L, today)).isEqualTo("NO_ACTIVE_FINDINGS");
+      assertThat(service.healthStatuses(List.of(12L), today).get(12L)).isEqualTo("NO_ACTIVE_FINDINGS");
 
       service.cancel(latestFollowup, new InspectionDtos.CancelRequest("Seguimiento duplicado", 1L));
-      assertThat(service.healthStatus(12L, today)).isEqualTo("ACTIVE_FINDINGS");
+      assertThat(service.healthStatuses(List.of(12L), today).get(12L)).isEqualTo("ACTIVE_FINDINGS");
       service.review(firstFocus, discard);
-      assertThat(service.healthStatus(12L, today)).isEqualTo("NO_ACTIVE_FINDINGS");
+      assertThat(service.healthStatuses(List.of(12L), today).get(12L)).isEqualTo("NO_ACTIVE_FINDINGS");
     } finally {
       SecurityContextHolder.clearContext();
     }
@@ -261,7 +261,7 @@ class InspectionApiTest {
     mvc.perform(post(path + "/evidence").with(authentication(login(1))).with(csrf()).contentType("application/json")
       .content("{\"kind\":\"DOCUMENT\",\"s3Key\":\"blocked.pdf\"}")).andExpect(status().isConflict());
     SecurityContextHolder.getContext().setAuthentication(login(2));
-    try { assertThat(service.healthStatus(12L, LocalDate.of(2026, 1, 12))).isEqualTo("NO_RECENT_INSPECTION"); }
+    try { assertThat(service.healthStatuses(List.of(12L), LocalDate.of(2026, 1, 12)).get(12L)).isEqualTo("NO_RECENT_INSPECTION"); }
     finally { SecurityContextHolder.clearContext(); }
   }
 

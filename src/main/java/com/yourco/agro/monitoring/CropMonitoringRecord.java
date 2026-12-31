@@ -14,6 +14,10 @@ public class CropMonitoringRecord {
   @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
 
+  @Version
+  @Column(nullable = false)
+  private Long version;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "record_type", nullable = false)
   private MonitoringRecordType recordType;
@@ -81,6 +85,7 @@ public class CropMonitoringRecord {
   private Instant createdAt = Instant.now();
 
   public Long getId() { return id; }
+  public Long getVersion() { return version; }
   public Long getFieldId() { return field == null ? null : field.getId(); }
   public Long getBlockId() { return block == null ? null : block.getId(); }
   public Long getRowId() { return row == null ? null : row.getId(); }

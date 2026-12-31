@@ -9,6 +9,7 @@ import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
 import com.yourco.agro.farm.repo.RowRepository;
 import jakarta.transaction.Transactional;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -71,6 +72,9 @@ public class CropMonitoringRecordService {
     if (record.getRecordType() != request.recordType) {
       throw bad("No se puede cambiar el tipo de registro");
     }
+    if (request.version != null && !request.version.equals(record.getVersion())) {
+      throw staleRecord();
+    }
     var location = resolveLocation(request);
     access.require(location.field().getFarm().getId(), false);
     if (!Objects.equals(farmId, location.field().getFarm().getId())) {
@@ -89,7 +93,11 @@ public class CropMonitoringRecordService {
     record.setCropCycleId(cycle == null ? null : cycle.id());
     record.setRecordedAt(request.recordedAt);
     copy(request, record, cycle, normalizedUnit, normalizedQuality);
-    return records.save(record);
+    try {
+      return records.saveAndFlush(record);
+    } catch (OptimisticLockingFailureException exception) {
+      throw staleRecord();
+    }
   }
 
   private Location resolveLocation(CropMonitoringRecordDtos.CreateRequest request) {
@@ -180,13 +188,7 @@ public class CropMonitoringRecordService {
     if (blockId != null) access.require(access.blockFarm(blockId), false);
     if (fieldId != null) access.require(access.fieldFarm(fieldId), false);
     var farms = farmId == null ? access.farmIds() : List.of(farmId);
-    return records.search(blockId, fieldId, cropCycleId, type, from, to).stream()
-      .filter(record -> {
-        var field = record.getField();
-        var block = record.getBlock();
-        var recordFarmId = field != null ? field.getFarm().getId() : block == null ? null : block.getField().getFarm().getId();
-        return recordFarmId != null && farms.contains(recordFarmId);
-      }).toList();
+    return records.search(farms, blockId, fieldId, cropCycleId, type, from, to);
   }
 
   public CropMonitoringRecord get(Long id) {
@@ -204,6 +206,10 @@ public class CropMonitoringRecordService {
 
   private ResponseStatusException bad(String message) {
     return ProductionRecordRules.bad(message);
+  }
+
+  private ResponseStatusException staleRecord() {
+    return new ResponseStatusException(HttpStatus.CONFLICT, "El registro cambió; actualiza la página antes de guardarlo");
   }
 
   private ResponseStatusException notFound(String message) {

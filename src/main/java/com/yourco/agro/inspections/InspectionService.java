@@ -4,6 +4,7 @@ import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.finances.FinanceDtos.Category;
 import com.yourco.agro.finances.FinanceService;
+import com.yourco.agro.inspections.PhytosanitaryInspectionRepository.HealthVisit;
 import com.yourco.agro.inventory.InventoryDtos.ApplicationConsumption;
 import com.yourco.agro.inventory.InventoryService;
 import org.springframework.context.ApplicationEventPublisher;
@@ -15,9 +16,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class InspectionService {
@@ -126,7 +127,7 @@ public class InspectionService {
     var blockArea = inspections.findBlockAreaHa(request.blockId()).orElse(null);
     if (blockArea != null && request.affectedAreaHa() > blockArea) throw badRequest("El área afectada no puede superar el área del bloque");
     if (request.affectedPlants() == 0 && request.severityPercent() != 0) throw badRequest("Sin plantas afectadas la severidad debe ser cero");
-    if (request.nextVisit().isBefore(request.inspectedAt().atZone(ZoneOffset.UTC).toLocalDate())) throw badRequest("La próxima visita no puede ser anterior a la inspección");
+    if (request.nextVisit().isBefore(FarmBusinessDate.from(request.inspectedAt()))) throw badRequest("La próxima visita no puede ser anterior a la inspección");
     if (!problems.existsByCodeAndActiveTrue(problemCode)) throw badRequest("Problema sanitario desconocido o inactivo");
     if (request.parentInspectionId() != null) {
       var parent = writable(request.parentInspectionId());
@@ -192,26 +193,35 @@ public class InspectionService {
     return reviews.findHistory(inspectionId);
   }
 
-  public String healthStatus(Long blockId, LocalDate today) {
-    var inspections = list(null, blockId, null, null, null);
+  /** The health status of each block. The caller must have checked access to the blocks. */
+  public Map<Long, String> healthStatuses(Collection<Long> blockIds, LocalDate today) {
+    var visitsByBlock = inspections.findHealthVisits(blockIds).stream().collect(Collectors.groupingBy(HealthVisit::blockId));
+    var statuses = new HashMap<Long, String>();
+    for (Long blockId : blockIds) {
+      statuses.put(blockId, healthStatus(visitsByBlock.getOrDefault(blockId, List.of()), today));
+    }
+    return statuses;
+  }
+
+  private static String healthStatus(List<HealthVisit> visits, LocalDate today) {
     var focusByInspection = new HashMap<Long, Long>();
-    var latestByFocus = new HashMap<Long, InspectionDtos.Inspection>();
-    // A follow-up is recorded at or after its parent. For equal instants the later insert has the higher ID.
-    for (int index = inspections.size() - 1; index >= 0; index--) {
-      var inspection = inspections.get(index);
-      Long focusId = focusByInspection.getOrDefault(inspection.parentInspectionId(), inspection.id());
-      focusByInspection.put(inspection.id(), focusId);
-      if (inspection.canceledAt() == null) {
-        latestByFocus.put(focusId, inspection);
+    var latestByFocus = new HashMap<Long, HealthVisit>();
+    // Visits come oldest first. A follow-up is recorded at or after its parent, and for equal instants
+    // the later insert has the higher ID.
+    for (var visit : visits) {
+      Long focusId = focusByInspection.getOrDefault(visit.parentInspectionId(), visit.id());
+      focusByInspection.put(visit.id(), focusId);
+      if (visit.canceledAt() == null) {
+        latestByFocus.put(focusId, visit);
       }
     }
-    Instant cutoff = today.minusDays(30).atStartOfDay(ZoneOffset.UTC).toInstant();
+    Instant cutoff = FarmBusinessDate.startOf(today.minusDays(30));
     boolean hasRecentInspection = false;
     boolean hasStaleFinding = false;
-    for (var inspection : latestByFocus.values()) {
-      boolean isRecent = !inspection.inspectedAt().isBefore(cutoff) && !inspection.nextVisit().isBefore(today);
-      boolean hasFinding = !inspection.resolved() && inspection.affectedPlants() > 0
-        && inspection.assessmentStatus() != InspectionDtos.AssessmentStatus.DISCARDED;
+    for (var visit : latestByFocus.values()) {
+      boolean isRecent = !visit.inspectedAt().isBefore(cutoff) && !visit.nextVisit().isBefore(today);
+      boolean hasFinding = !Boolean.TRUE.equals(visit.resolved()) && visit.affectedPlants() > 0
+        && !InspectionDtos.AssessmentStatus.DISCARDED.name().equals(visit.assessmentStatus());
       if (isRecent && hasFinding) {
         return "ACTIVE_FINDINGS";
       }

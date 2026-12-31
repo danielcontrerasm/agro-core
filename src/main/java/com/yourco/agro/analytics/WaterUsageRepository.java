@@ -19,21 +19,22 @@ interface WaterUsageRepository extends Repository<IrrigationSector, Long> {
   List<SectorRow> findSectors(@Param("farmId") Long farmId);
 
   @Query("""
-    select new com.yourco.agro.analytics.WaterUsageRepository$PlanRow(p.sectorId, p.details, p.status)
+    select new com.yourco.agro.analytics.WaterUsageRepository$PlanRow(p.sectorId, p.details)
     from IrrigationPlan p
     join IrrigationSector s on s.id = p.sectorId join Block b on b.id = s.blockId join b.field f
-    where f.farm.id = :farmId
+    where f.farm.id = :farmId and p.status = 'SCHEDULED'
     """)
-  List<PlanRow> findPlans(@Param("farmId") Long farmId);
+  List<PlanRow> findScheduledPlans(@Param("farmId") Long farmId);
 
   @Query("""
     select new com.yourco.agro.analytics.WaterUsageRepository$ExecutionRow(
       e.planId, e.startedAt, e.volumeM3, e.volumeMode, p.sectorId)
     from IrrigationExecution e join IrrigationPlan p on p.id = e.planId
     join IrrigationSector s on s.id = p.sectorId join Block b on b.id = s.blockId join b.field f
-    where f.farm.id = :farmId
+    where f.farm.id = :farmId and e.startedAt >= :start and e.startedAt < :end
     """)
-  List<ExecutionRow> findExecutions(@Param("farmId") Long farmId);
+  List<ExecutionRow> findExecutions(@Param("farmId") Long farmId, @Param("start") Instant start,
+                                    @Param("end") Instant end);
 
   @Query("""
     select new com.yourco.agro.analytics.WaterUsageRepository$BalanceRow(
@@ -57,7 +58,7 @@ interface WaterUsageRepository extends Repository<IrrigationSector, Long> {
   record SectorRow(Long sectorId, String details, Long blockId, String blockCode, Double areaHa) {
   }
 
-  record PlanRow(Long sectorId, String details, String status) {
+  record PlanRow(Long sectorId, String details) {
   }
 
   record ExecutionRow(Long planId, Instant startedAt, BigDecimal volumeM3, String volumeMode, Long sectorId) {

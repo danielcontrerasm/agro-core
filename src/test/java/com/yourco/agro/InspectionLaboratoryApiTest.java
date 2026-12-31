@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.finances.FinanceService;
 import com.yourco.agro.inspections.InspectionController;
 import com.yourco.agro.inspections.InspectionLaboratoryController;
@@ -27,7 +28,6 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -93,7 +93,7 @@ class InspectionLaboratoryApiTest {
       INSERT INTO phytosanitary_inspection (id, block_id, problem_code, inspected_at, inspected_plants,
         affected_plants, affected_area_ha, symptoms, severity_percent, severity_method, next_visit, created_by_user_id)
       VALUES (30, 12, 'SIGATOKA', ?, 20, 4, 1, 'Observación QA', 20, 'Visual', ?, 1)
-      """, today().minusDays(3).atStartOfDay(ZoneOffset.UTC).toInstant(), today().plusDays(4));
+      """, FarmBusinessDate.startOf(today().minusDays(3)), today().plusDays(4));
   }
 
   @Test
@@ -229,6 +229,6 @@ class InspectionLaboratoryApiTest {
   }
 
   private static LocalDate today() {
-    return LocalDate.now(ZoneOffset.UTC);
+    return FarmBusinessDate.today();
   }
 }

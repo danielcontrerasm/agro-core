@@ -1,6 +1,7 @@
 package com.yourco.agro.inspections;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.FarmBusinessDate;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -11,7 +12,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -36,7 +36,7 @@ public class InspectionMonitoringService {
 
   public List<Plan> plans(long farmId) {
     access.require(farmId, false);
-    var today = LocalDate.now(ZoneOffset.UTC);
+    var today = FarmBusinessDate.today();
     return plans.findFarmViews(farmId).stream().map(view -> plan(view, today)).toList();
   }
 
@@ -110,11 +110,11 @@ public class InspectionMonitoringService {
   void recordThresholdAlert(InspectionService.Recorded event) {
     var inspection = event.inspection();
     alerts.recordThresholdAlerts(inspection.id(), inspection.incidencePercent(), inspection.blockId(),
-      inspection.problemCode(), inspection.inspectedAt().atZone(ZoneOffset.UTC).toLocalDate());
+      inspection.problemCode(), FarmBusinessDate.from(inspection.inspectedAt()));
   }
 
   private Plan findPlan(long id) {
-    var today = LocalDate.now(ZoneOffset.UTC);
+    var today = FarmBusinessDate.today();
     return plans.findView(id).map(view -> plan(view, today))
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Plan de monitoreo no encontrado"));
   }
@@ -144,7 +144,7 @@ public class InspectionMonitoringService {
     var start = view.startDate();
     int interval = view.intervalDays();
     var inspectedAt = view.lastInspectedAt();
-    var lastInspectionDate = inspectedAt == null ? null : inspectedAt.atZone(ZoneOffset.UTC).toLocalDate();
+    var lastInspectionDate = inspectedAt == null ? null : FarmBusinessDate.from(inspectedAt);
     if (lastInspectionDate != null && lastInspectionDate.isBefore(start)) lastInspectionDate = null;
     var lastInspectionId = lastInspectionDate == null ? null : view.lastInspectionId();
     boolean active = Boolean.TRUE.equals(view.active());

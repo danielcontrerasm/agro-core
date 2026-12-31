@@ -3,6 +3,7 @@ package com.yourco.agro;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,7 +17,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +52,7 @@ class InspectionMonitoringPostgresTest {
 
   @BeforeEach
   void seed() {
-    today = LocalDate.now(ZoneOffset.UTC);
+    today = FarmBusinessDate.today();
     worker = login(users.register(new AuthDtos.RegisterRequest("Operario QA", "monitor-" + UUID.randomUUID() + "@example.com", "test-password-123")));
     supervisor = login(users.register(new AuthDtos.RegisterRequest("Supervisora QA", "monitor-" + UUID.randomUUID() + "@example.com", "test-password-123")));
     farmId = queries.insert("INSERT INTO farm(name) VALUES ('Finca QA de monitoreo')");
@@ -116,7 +116,7 @@ class InspectionMonitoringPostgresTest {
 
   private long visit(long block, Long row, String problem, LocalDate day, int affected) throws Exception {
     var payload = new HashMap<String, Object>(Map.of(
-      "blockId", block, "problemCode", problem, "inspectedAt", day.atStartOfDay().toInstant(ZoneOffset.UTC),
+      "blockId", block, "problemCode", problem, "inspectedAt", FarmBusinessDate.startOf(day),
       "inspectedPlants", 20, "affectedPlants", affected, "affectedAreaHa", 0.1,
       "symptoms", "Observación de prueba", "severityPercent", 2, "severityMethod", "Evaluación visual",
       "nextVisit", day.plusDays(7)));
