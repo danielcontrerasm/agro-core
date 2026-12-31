@@ -167,14 +167,16 @@ coordinates. Select a colored block to open the details for its visible sectors.
 ![Mockup · Irrigation overview with sector map and alerts](<mockups/08_Riego.png>)
 
 - **Sectores** shows configuration, moisture history, and operational alerts.
-- **Programación** provides one-time and recurring schedules, task and occurrence
+- **Programación** loads the plans 50 at a time; **Cargar más** brings older ones.
+  It provides one-time and recurring schedules, task and occurrence
   generation, upcoming-occurrence preview, pause/resume/edit/cancel controls,
   and sector context.
 - **Ejecuciones** summarizes recorded volume, effective time and irrigated
   sectors for the selected filter. It counts meter readings and flow estimates
-  separately. Open a record to review interruptions, variance, moisture readings
+  separately. These totals cover the whole history, while the table loads 50
+  executions at a time. Open a record to review interruptions, variance, moisture readings
   before and after execution, and attached evidence. **Exportar CSV** exports
-  execution records.
+  every execution record of the selection, including those not loaded in the table.
 ![Captura de QA · Recording effective time and water used · 25 Nov 2026](<qa-evidence/2026-11-25/riego/04.jpg>)
 ![Captura de QA · Saved irrigation execution and evidence after reload · 25 Nov 2026](<qa-evidence/2026-11-25/riego/05.jpg>)
 
@@ -248,6 +250,10 @@ The irrigation controller is rooted at `/api/v1/irrigation`.
 | --- | --- |
 | List irrigation data | `GET /api/v1/irrigation?farmId={farmId}` |
 | List only some collections | `GET /api/v1/irrigation?farmId={farmId}&include=SECTORS,WATER_BALANCES` |
+| List only what the summary of a date needs | `GET /api/v1/irrigation?farmId={farmId}&summaryDate={yyyy-mm-dd}` |
+| List plans by pages | `GET /api/v1/irrigation/plans?farmId={farmId}&sectorId={id}&limit={1-200}&cursor={cursor}` |
+| Read one plan | `GET /api/v1/irrigation/plans/{id}` |
+| List executions by pages | `GET /api/v1/irrigation/executions?farmId={farmId}&sectorId={id}&limit={1-200}&cursor={cursor}` |
 | Create sector | `POST /api/v1/irrigation/sectors` |
 | Update sector thresholds | `POST /api/v1/irrigation/sectors/{id}/thresholds` |
 | Record moisture measurement | `POST /api/v1/irrigation/measurements` |
@@ -290,6 +296,23 @@ only part of it can pass `include` with one or more of `SECTORS`, `MEASUREMENTS`
 `INFRASTRUCTURE`, `WATER_BALANCES`, `MAINTENANCE`, and `SENSOR_CHECKS`. The response
 then omits the other fields. Without `include`, it contains every collection.
 
+With `summaryDate`, `plans` and `executions` carry only the records that the **Resumen**
+tab uses, and the other collections do not change:
+
+- `plans` has the scheduled plans of that date and of today, the earlier ones without a
+  first execution whose task is open or missing, the ones that exceeded their planned
+  volume or duration on any date, and those of the next day with pending water in each
+  sector. They omit `sectorSnapshot`.
+- `executions` has the ones that ended on that date in Colombia and the last one of each
+  sector. They add `sectorId`.
+
+The paged lists return `items` and `nextCursor`. Send `nextCursor` back as `cursor` to
+continue; it is null on the last page. Plans go from the newest record to the oldest and
+omit `sectorSnapshot`, which the single plan includes. Executions go from the last to
+finish to the first and add `sectorId`. The first page also has the `total` of plans, or
+the `totals` of executions (`count`, `volumeM3`, `durationMinutes`, `sectorCount` and
+`meteredCount`), for the whole selection. `sectorId` is optional. `limit` is 50 by default.
+
 The water-use report counts a plan on its current date. Rescheduling a plan moves its
 planned volume to the new date.
 
@@ -308,11 +331,13 @@ aggregate queries. [JPA persistence](../README.md#jpa-persistence)
 
 - `src/main/java/com/yourco/agro/irrigation/IrrigationController.java`
 - `src/main/java/com/yourco/agro/irrigation/IrrigationService.java`
+- `src/main/java/com/yourco/agro/irrigation/IrrigationHistoryService.java`
 - `src/main/java/com/yourco/agro/irrigation/IrrigationDtos.java`
 - `src/main/resources/db/migration/V11__irrigation_workflow.sql`
 - `src/main/resources/db/migration/V13__irrigation_water_and_maintenance.sql`
 - `src/main/resources/db/migration/V23__irrigation_management_updates.sql`
 - `src/main/resources/db/migration/V17__irrigation_recurring_schedules.sql`
+- `src/main/resources/db/migration/V55__irrigation_plan_planned_amounts.sql`
 - `src/main/java/com/yourco/agro/irrigation/IrrigationRecurrenceJob.java`
 - `src/main/java/com/yourco/agro/analytics/AnalyticsController.java`
 - `src/main/java/com/yourco/agro/analytics/AnalyticsService.java`
@@ -320,7 +345,9 @@ aggregate queries. [JPA persistence](../README.md#jpa-persistence)
 - `frontend/src/components/IrrigationOverview.tsx`
 - `frontend/src/pages/Operations.tsx`
 - `frontend/src/lib/analytics.ts`
+- `frontend/src/useIrrigationHistory.ts`
 - `frontend/tests/irrigation.spec.ts`
+- `frontend/tests/irrigation-history.spec.ts`
 
 ## Remaining gaps
 

@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import org.hibernate.annotations.DynamicInsert;
@@ -28,6 +29,13 @@ public class IrrigationPlan {
   /** The current date of the turn, equal to scheduledOn in the details. */
   @Column(name = "scheduled_on", nullable = false)
   private LocalDate scheduledOn;
+
+  /** The database generates both planned amounts from the details. Only queries read them. */
+  @Column(name = "planned_volume_m3", insertable = false, updatable = false)
+  private BigDecimal plannedVolumeM3;
+
+  @Column(name = "planned_duration_minutes", insertable = false, updatable = false)
+  private BigDecimal plannedDurationMinutes;
 
   @Column(name = "task_id")
   private Long taskId;

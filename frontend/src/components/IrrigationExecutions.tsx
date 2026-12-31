@@ -1,29 +1,26 @@
+import type { ReactNode } from 'react';
 import { ArrowRight, Clock3, Droplets, Gauge, Layers3 } from 'lucide-react';
 import { number } from '../lib/domain';
-import type { IrrigationExecution, IrrigationPlan } from '../lib/irrigation';
+import type { ExecutionTotals, IrrigationExecution } from '../lib/irrigation';
 import { Badge, Panel } from './ui';
 
 type Props = {
   executions: IrrigationExecution[];
-  plans: IrrigationPlan[];
+  /** Cover the whole selection, also when executions has only its first pages. */
+  totals: ExecutionTotals;
+  footer?: ReactNode;
   sectorName: (id: number) => string;
   onView: (execution: IrrigationExecution) => void;
   onPlans: () => void;
 };
 
-export default function IrrigationExecutions({ executions, plans, sectorName, onView, onPlans }: Props) {
-  const plansById = new Map(plans.map(plan => [plan.id, plan]));
-  const rows = executions.flatMap(execution => {
-    const plan = plansById.get(execution.planId);
-    return plan ? [{ execution, plan }] : [];
-  }).sort((first, second) => Date.parse(second.execution.endedAt) - Date.parse(first.execution.endedAt));
-  const metered = rows.filter(({ execution }) => execution.volumeMode === 'METER').length;
-  const estimated = rows.length - metered;
+export default function IrrigationExecutions({ executions, totals, footer, sectorName, onView, onPlans }: Props) {
+  const rows = [...executions].sort((first, second) => Date.parse(second.endedAt) - Date.parse(first.endedAt));
   const metrics = [
-    { icon: Droplets, tone: 'blue', label: 'Volumen registrado', value: `${number(rows.reduce((total, { execution }) => total + execution.volumeM3, 0), 2)} m³`, note: 'Medido o estimado' },
-    { icon: Clock3, tone: 'teal', label: 'Tiempo efectivo', value: `${number(rows.reduce((total, { execution }) => total + execution.durationMinutes, 0), 2)} min`, note: 'Descontando interrupciones' },
-    { icon: Layers3, tone: 'green', label: 'Sectores regados', value: new Set(rows.map(({ plan }) => plan.sectorId)).size, note: 'Con ejecución registrada' },
-    { icon: Gauge, tone: 'gold', label: 'Ejecuciones registradas', value: rows.length, note: 'Incluye ejecuciones parciales' },
+    { icon: Droplets, tone: 'blue', label: 'Volumen registrado', value: `${number(totals.volumeM3, 2)} m³`, note: 'Medido o estimado' },
+    { icon: Clock3, tone: 'teal', label: 'Tiempo efectivo', value: `${number(totals.durationMinutes, 2)} min`, note: 'Descontando interrupciones' },
+    { icon: Layers3, tone: 'green', label: 'Sectores regados', value: totals.sectorCount, note: 'Con ejecución registrada' },
+    { icon: Gauge, tone: 'gold', label: 'Ejecuciones registradas', value: totals.count, note: 'Incluye ejecuciones parciales' },
   ];
 
   return <div className="irrigation-executions">
@@ -37,8 +34,8 @@ export default function IrrigationExecutions({ executions, plans, sectorName, on
       <Panel title="Ejecuciones y evidencia" className="irrigation-execution-records">
         {rows.length > 0 ? <div className="table-wrap"><table className="farm-record-table" role="table">
           <thead role="rowgroup"><tr role="row"><th>Sector / programación</th><th>Inicio / fin</th><th>Tiempo efectivo</th><th>Volumen / origen</th><th>Evidencia</th></tr></thead>
-          <tbody role="rowgroup">{rows.map(({ execution, plan }) => <tr role="row" key={execution.id}>
-            <td role="cell"><strong>{sectorName(plan.sectorId)}</strong><small>Programación #{plan.id}</small></td>
+          <tbody role="rowgroup">{rows.map(execution => <tr role="row" key={execution.id}>
+            <td role="cell"><strong>{execution.sectorId == null ? 'Ejecución de riego' : sectorName(execution.sectorId)}</strong><small>Programación #{execution.planId}</small></td>
             <td role="cell" data-label="Inicio / fin">
               <time dateTime={execution.startedAt}>{new Date(execution.startedAt).toLocaleString('es-CO')}</time>
               <small><time dateTime={execution.endedAt}>{new Date(execution.endedAt).toLocaleString('es-CO')}</time></small>
@@ -52,11 +49,12 @@ export default function IrrigationExecutions({ executions, plans, sectorName, on
           <div><h4>Aún no hay ejecuciones en esta selección</h4><p>Abre una programación con tarea para registrar el tiempo efectivo y el agua utilizada.</p></div>
           <button className="button secondary" onClick={onPlans}>Ver programación <ArrowRight size={16} /></button>
         </div>}
+        {footer}
       </Panel>
       <Panel title="Cómo se registró el volumen" className="irrigation-execution-methods">
         <ul>
-          <li><span className="module-kpi-icon blue"><Gauge size={17} /></span><div><strong>Lectura del contador</strong><small>Diferencia entre las lecturas inicial y final</small></div><Badge tone="blue">{metered}</Badge></li>
-          <li><span className="module-kpi-icon teal"><Droplets size={17} /></span><div><strong>Estimación por caudal</strong><small>Caudal utilizado y tiempo efectivo</small></div><Badge>{estimated}</Badge></li>
+          <li><span className="module-kpi-icon blue"><Gauge size={17} /></span><div><strong>Lectura del contador</strong><small>Diferencia entre las lecturas inicial y final</small></div><Badge tone="blue">{totals.meteredCount}</Badge></li>
+          <li><span className="module-kpi-icon teal"><Droplets size={17} /></span><div><strong>Estimación por caudal</strong><small>Caudal utilizado y tiempo efectivo</small></div><Badge>{totals.count - totals.meteredCount}</Badge></li>
         </ul>
       </Panel>
     </div>

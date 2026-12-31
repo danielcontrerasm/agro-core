@@ -7,6 +7,7 @@ import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.events.entity.EventType;
 import com.yourco.agro.events.entity.FieldEvent;
 import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.irrigation.IrrigationExecutionRepository.SectorExecution;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.ManualReading;
 import com.yourco.agro.irrigation.IrrigationMoistureReadingRepository.MoistureReading;
 import com.yourco.agro.irrigation.IrrigationPlanRepository.ExecutedTotals;
@@ -189,6 +190,13 @@ public class IrrigationService {
     return byBlock;
   }
   private Map<String,Object> presentPlan(IrrigationPlan plan) { return presentPlans(List.of(plan)).get(0); }
+  /** The snapshot of the sector is the largest part of a plan and only its detail shows it. */
+  List<Map<String,Object>> presentPlansWithoutSnapshot(List<IrrigationPlan> plans) {
+    var presented = presentPlans(plans);
+    presented.forEach(plan -> plan.remove("sectorSnapshot"));
+    return presented;
+  }
+  public Map<String,Object> requirePlan(long id) { return presentPlan(plan(id, false, false)); }
   private List<Map<String,Object>> presentPlans(List<IrrigationPlan> plans) {
     var planIds = plans.stream().map(IrrigationPlan::getId).toList();
     var taskIds = plans.stream().map(IrrigationPlan::getTaskId).filter(Objects::nonNull).toList();
@@ -332,6 +340,11 @@ public class IrrigationService {
   private Map<String,Object> presentExecution(IrrigationExecution execution) {
     var value=present(execution.getDetails(),execution.getId(),execution.getCreatedBy(),execution.getCreatedAt()); value.put("planId",execution.getPlanId()); value.put("eventId",execution.getEventId()); value.put("volumeM3",execution.getVolumeM3()); value.put("durationMinutes",execution.getDurationMinutes()); return value;
   }
+  Map<String,Object> presentExecution(SectorExecution item) {
+    var value = presentExecution(item.execution());
+    value.put("sectorId", item.sectorId());
+    return value;
+  }
   private List<Map<String,Object>> listing(List<Map<String,Object>> rows,List<String> columns) {
     return rows.stream().map(row -> IrrigationRecordColumns.listing(row,columns)).toList();
   }
@@ -340,15 +353,52 @@ public class IrrigationService {
   }
   /** Reads only the given sections. The others are absent from the result. */
   public Map<String,Object> list(long farmId, Set<IrrigationSection> sections) {
+    return list(farmId, sections, null);
+  }
+  /**
+   * With a summary date, plans and executions contain only the records that the summary of that day needs instead of
+   * the whole history.
+   */
+  @Transactional(readOnly = true)
+  public Map<String,Object> list(long farmId, Set<IrrigationSection> sections, LocalDate summaryDate) {
     access.require(farmId, false);
+    if (summaryDate != null && (summaryDate.getYear() < 1 || summaryDate.getYear() > 9999)) {
+      throw bad("summaryDate debe estar entre los años 1 y 9999");
+    }
     var sectors = records.sectors().findFarmSectors(farmId);
     var result = new LinkedHashMap<String,Object>();
     for (var section : IrrigationSection.values()) {
       if (sections.contains(section)) {
-        result.put(section.field(), listSection(section, farmId, sectors));
+        result.put(section.field(), summaryDate == null
+          ? listSection(section, farmId, sectors) : listSummarySection(section, farmId, sectors, summaryDate));
       }
     }
     return result;
+  }
+  private List<Map<String,Object>> listSummarySection(IrrigationSection section, long farmId,
+                                                      List<IrrigationSector> sectors, LocalDate summaryDate) {
+    var sectorIds = sectors.stream().map(IrrigationSector::getId).toList();
+    return switch (section) {
+      case PLANS -> presentPlansWithoutSnapshot(summaryPlans(sectorIds, summaryDate));
+      case EXECUTIONS -> summaryExecutions(sectorIds, summaryDate).stream().map(this::presentExecution).toList();
+      default -> listSection(section, farmId, sectors);
+    };
+  }
+  private List<IrrigationPlan> summaryPlans(List<Long> sectorIds, LocalDate summaryDate) {
+    var today = FarmBusinessDate.today();
+    var plansById = new TreeMap<Long,IrrigationPlan>(Comparator.reverseOrder());
+    for (var found : List.of(records.plans().findDueAndOnDays(sectorIds, Set.copyOf(List.of(summaryDate, today)), today),
+        records.plans().findNextBySector(sectorIds, today), records.plans().findExceeded(sectorIds))) {
+      found.forEach(plan -> plansById.put(plan.getId(), plan));
+    }
+    return List.copyOf(plansById.values());
+  }
+  private Collection<SectorExecution> summaryExecutions(List<Long> sectorIds, LocalDate summaryDate) {
+    var executions = new LinkedHashSet<>(records.executions().findEndedBetween(sectorIds,
+      FarmBusinessDate.startOf(summaryDate), FarmBusinessDate.startOf(summaryDate.plusDays(1))));
+    executions.addAll(records.executions().findLatestBySector(sectorIds));
+    return executions.stream().sorted(Comparator.comparing((SectorExecution item) -> item.execution().getEndedAt())
+      .thenComparing(item -> item.execution().getId()).reversed()).toList();
   }
   private List<Map<String,Object>> listSection(IrrigationSection section, long farmId, List<IrrigationSector> sectors) {
     return switch (section) {

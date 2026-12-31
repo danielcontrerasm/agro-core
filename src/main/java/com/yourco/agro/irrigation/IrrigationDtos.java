@@ -3,6 +3,8 @@ package com.yourco.agro.irrigation;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.*;
+import java.util.List;
+import java.util.Map;
 
 public class IrrigationDtos {
   // Largest value that each NUMERIC(precision, scale) column of V13 can store.
@@ -122,4 +124,13 @@ public class IrrigationDtos {
     @NotNull @PastOrPresent LocalDate checkedOn, @NotNull CalibrationStatus calibrationStatus,
     @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal referenceValue, @DecimalMin("0") @DecimalMax(MAX_NUMERIC_16_6) BigDecimal observedValue,
     @Size(max=150) String technician, @Size(max=2000) String notes, @NotNull @Min(0) Long version) {}
+
+  /** Plans from newest to oldest. nextCursor is null on the last page and total appears only on the first one. */
+  public record PlanPage(List<Map<String,Object>> items, String nextCursor, Long total) {}
+
+  /** Executions from the last to finish. nextCursor is null on the last page and totals appears only on the first one. */
+  public record ExecutionPage(List<Map<String,Object>> items, String nextCursor, ExecutionTotals totals) {}
+
+  public record ExecutionTotals(long count, BigDecimal volumeM3, BigDecimal durationMinutes, long sectorCount,
+                                long meteredCount) {}
 }
