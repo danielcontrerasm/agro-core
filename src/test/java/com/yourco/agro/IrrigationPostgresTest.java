@@ -4,6 +4,7 @@ import com.yourco.agro.auth.*;
 import com.yourco.agro.events.service.EventService;
 import org.springframework.web.server.ResponseStatusException;
 import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.irrigation.IrrigationHistoryService;
 import com.yourco.agro.irrigation.IrrigationSection;
 import com.yourco.agro.irrigation.IrrigationService;
 import com.yourco.agro.irrigation.IrrigationDtos.*;
@@ -16,6 +17,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest @Transactional
 class IrrigationPostgresTest {
   @Autowired IrrigationService service; @Autowired AnalyticsService analytics;
+  @Autowired IrrigationHistoryService history;
   @Autowired UserService users; @Autowired JpaSql queries; @Autowired EventService events;
 
   @Test void reschedulingOneRecurringTurnMovesItsTaskAndPreservesTheOriginalOccurrence() {
@@ -218,6 +221,30 @@ class IrrigationPostgresTest {
         .containsExactly(north, north, south);
       assertThat(ids(service.list(farmId, sections), "plans")).hasSize(13);
       assertThat(service.requirePlan(finished).get("sectorSnapshot")).isNotNull();
+
+      var plannedAmounts = "SELECT COUNT(*) FROM irrigation_plan WHERE id=? AND planned_volume_m3=10 AND planned_duration_minutes=60";
+      assertThat(queries.value(plannedAmounts, Long.class, finished)).isEqualTo(1);
+      queries.execute("UPDATE irrigation_plan SET details=REPLACE(details,'\"volumeM3\":10','\"volumeM3\":\"\"') WHERE id=?", laterNorth);
+      assertThat(queries.value("SELECT COUNT(*) FROM irrigation_plan WHERE id=? AND planned_volume_m3 IS NULL", Long.class, laterNorth))
+        .isEqualTo(1);
+
+      var firstPlans = history.plans(farmId, null, null, 12);
+      assertThat(firstPlans.total()).isEqualTo(13);
+      assertThat(history.plans(farmId, null, firstPlans.nextCursor(), 12).items()).extracting(item -> item.get("id"))
+        .containsExactly(finished);
+      var executionIds = new ArrayList<Object>();
+      String cursor = null;
+      do {
+        var page = history.executions(farmId, null, cursor, 1);
+        page.items().forEach(item -> executionIds.add(item.get("id")));
+        cursor = page.nextCursor();
+      } while (cursor != null);
+      assertThat(executionIds).hasSize(7).startsWith(latestNorth, dayExecution).doesNotHaveDuplicates();
+      var totals = history.executions(farmId, null, null, 1).totals();
+      assertThat(totals.count()).isEqualTo(7);
+      assertThat(totals.volumeM3()).isEqualByComparingTo("34");
+      var outOfRange = Base64.getUrlEncoder().encodeToString("+999999999-12-31T23:59:59Z|1".getBytes(StandardCharsets.UTF_8));
+      assertThatThrownBy(() -> history.executions(farmId, null, outOfRange, 1)).isInstanceOf(ResponseStatusException.class);
     } finally {
       SecurityContextHolder.clearContext();
     }

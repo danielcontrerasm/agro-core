@@ -34,11 +34,14 @@ export function useIrrigationHistory<T, P extends IrrigationPage<T>>(key: string
   async function loadMore() {
     if (!current?.nextCursor || loadingMore) return;
     const request = generation.current;
+    const cursor = current.nextCursor;
     setLoadingMore(true);
     try {
-      const page = await read(PAGE_SIZE, current.nextCursor);
+      const page = await read(PAGE_SIZE, cursor);
       if (request !== generation.current) return;
-      setLoaded({ ...current, items: [...current.items, ...page.items], nextCursor: page.nextCursor });
+      // A reload may have replaced the list meanwhile. The page only continues a list that still ends at its cursor.
+      setLoaded(latest => latest?.key === key && latest.nextCursor === cursor
+        ? { ...latest, items: [...latest.items, ...page.items], nextCursor: page.nextCursor } : latest);
       setFailure(undefined);
     } catch (error) {
       if (request === generation.current) setFailure({ key, message: messageOf(error) });

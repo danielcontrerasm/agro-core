@@ -19,6 +19,7 @@ import java.util.List;
 @Service
 public class IrrigationHistoryService {
   private static final int MAX_PAGE_SIZE = 200;
+  private static final Instant OLDEST_END = Instant.parse("0001-01-01T00:00:00Z");
   // No recorded execution ends in the future, so the first page starts before this position.
   private static final ExecutionPosition NEWEST = new ExecutionPosition(Instant.parse("9999-12-31T00:00:00Z"), Long.MAX_VALUE);
 
@@ -95,7 +96,11 @@ public class IrrigationHistoryService {
     try {
       var parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", 2);
       if (parts.length == 2) {
-        return new ExecutionPosition(Instant.parse(parts[0]), Long.parseLong(parts[1]));
+        var endedAt = Instant.parse(parts[0]);
+        // PostgreSQL cannot compare every instant that Java can read.
+        if (!endedAt.isBefore(OLDEST_END) && !endedAt.isAfter(NEWEST.endedAt())) {
+          return new ExecutionPosition(endedAt, Long.parseLong(parts[1]));
+        }
       }
     } catch (IllegalArgumentException | DateTimeException error) {
       throw badRequest("cursor no es válido.");

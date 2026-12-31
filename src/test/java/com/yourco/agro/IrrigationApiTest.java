@@ -27,6 +27,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.web.servlet.*;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -210,6 +211,11 @@ class IrrigationApiTest {
       mvc.perform(get("/api/v1/irrigation/" + resource + "?farmId=20").with(authentication(login(1)))).andExpect(status().isForbidden());
       mvc.perform(get("/api/v1/irrigation/" + resource + "?farmId=10&sectorId=" + foreignSectorId)
         .with(authentication(login(1)))).andExpect(status().isNotFound());
+    }
+    for (var endedAt : List.of("+999999999-12-31T23:59:59Z", "-999999999-01-01T00:00:00Z")) {
+      var cursor = Base64.getUrlEncoder().withoutPadding().encodeToString((endedAt + "|1").getBytes(StandardCharsets.UTF_8));
+      mvc.perform(get("/api/v1/irrigation/executions?farmId=10&cursor=" + cursor).with(authentication(login(1))))
+        .andExpect(status().isBadRequest());
     }
     mvc.perform(get("/api/v1/irrigation/plans/" + foreignPlanId).with(authentication(login(1)))).andExpect(status().isForbidden());
     for (var date : List.of("ayer", "%2B10000-01-01")) {

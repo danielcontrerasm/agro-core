@@ -162,3 +162,35 @@ test('a turn that only its page has receives a task and shows it after the reloa
   await detail.getByRole('button', { name: 'Cerrar', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Sector sur' })).toContainText('Tarea #77');
 });
+
+test('loading more while a reload arrives keeps the reloaded rows', async ({ page }) => {
+  await openFarm(page);
+  let saved = { ...plans[0], taskId: undefined as number | undefined, taskStatus: undefined as string | undefined,
+    actualVolumeM3: 0, actualDurationMinutes: 0 };
+  let holdReload = false;
+  const release: Array<() => void> = [];
+  await page.route('**/api/v1/irrigation/plans?*', async route => {
+    const cursor = Number(new URL(route.request().url()).searchParams.get('cursor') ?? 0);
+    if (holdReload) await new Promise<void>(resolve => { release[cursor ? 1 : 0] = resolve; });
+    const all = [saved, ...plans.slice(1)];
+    await route.fulfill({ json: { items: all.slice(cursor, cursor + 50), nextCursor: cursor + 50 < all.length ? String(cursor + 50) : null,
+      total: cursor ? null : all.length } });
+  });
+  await page.route('**/api/v1/irrigation/plans/120/task', route => {
+    saved = { ...saved, taskId: 77, taskStatus: 'pending', version: 2 };
+    holdReload = true;
+    return route.fulfill({ json: saved });
+  });
+  await page.getByRole('button', { name: 'Programación', exact: true }).click();
+  const first = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Ver programación 120', exact: true }) });
+  await first.getByRole('button', { name: 'Generar tarea', exact: true }).click();
+  await expect(page.getByText('Registro de riego guardado.')).toBeVisible();
+  await expect.poll(() => Boolean(release[0])).toBeTruthy();
+  await page.getByRole('button', { name: 'Cargar más', exact: true }).click();
+  await expect.poll(() => Boolean(release[1])).toBeTruthy();
+  release[0]();
+  await expect(first).toContainText('Tarea #77');
+  release[1]();
+  await expect(page.getByRole('button', { name: /^Ver programación/ })).toHaveCount(100);
+  await expect(first).toContainText('Tarea #77');
+});
