@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 
@@ -26,16 +27,18 @@ public class CropMonitoringRecordService {
   private final RowRepository rows;
   private final FarmAccess access;
   private final MonitoringCycleRepository cycles;
+  private final HarvestCorrectionRepository corrections;
 
   public CropMonitoringRecordService(CropMonitoringRecordRepository records, FieldRepository fields,
                                      BlockRepository blocks, RowRepository rows, FarmAccess access,
-                                     MonitoringCycleRepository cycles) {
+                                     MonitoringCycleRepository cycles, HarvestCorrectionRepository corrections) {
     this.records = records;
     this.fields = fields;
     this.blocks = blocks;
     this.rows = rows;
     this.access = access;
     this.cycles = cycles;
+    this.corrections = corrections;
   }
 
   @Transactional
@@ -75,6 +78,9 @@ public class CropMonitoringRecordService {
     if (request.version != null && !request.version.equals(record.getVersion())) {
       throw staleRecord();
     }
+    if (request.correctionReason != null && request.correctionReason.isBlank()) {
+      throw bad("Indica el motivo de la corrección");
+    }
     var location = resolveLocation(request);
     access.require(location.field().getFarm().getId(), false);
     if (!Objects.equals(farmId, location.field().getFarm().getId())) {
@@ -87,17 +93,30 @@ public class CropMonitoringRecordService {
     var normalizedQuality = request.recordType == MonitoringRecordType.HARVEST
       ? ProductionRecordRules.quality(request.qualityGrade)
       : request.qualityGrade;
+    var previousValues = HarvestSnapshot.of(record);
     record.setField(location.field());
     record.setBlock(location.block());
     record.setRow(location.row());
     record.setCropCycleId(cycle == null ? null : cycle.id());
     record.setRecordedAt(request.recordedAt);
     copy(request, record, cycle, normalizedUnit, normalizedQuality);
+    CropMonitoringRecord saved;
     try {
-      return records.saveAndFlush(record);
+      saved = records.saveAndFlush(record);
     } catch (OptimisticLockingFailureException exception) {
       throw staleRecord();
     }
+    if (saved.getRecordType() == MonitoringRecordType.HARVEST) {
+      recordCorrection(saved, previousValues, request.correctionReason);
+    }
+    return saved;
+  }
+
+  private void recordCorrection(CropMonitoringRecord saved, HarvestSnapshot previousValues, String reason) {
+    var newValues = HarvestSnapshot.of(saved);
+    if (newValues.equals(previousValues)) return;
+    corrections.save(new HarvestCorrection(saved, previousValues, newValues, reason == null ? null : reason.strip(),
+      access.userId()));
   }
 
   private Location resolveLocation(CropMonitoringRecordDtos.CreateRequest request) {
@@ -147,13 +166,18 @@ public class CropMonitoringRecordService {
         (request.rejectedReason == null || request.rejectedReason.isBlank())) {
       throw bad("Indica el motivo de la cantidad rechazada");
     }
-    if (request.actualHarvestDate != null && request.actualHarvestDate.isAfter(FarmBusinessDate.today())) {
+    if (harvestDate(request).isAfter(FarmBusinessDate.today())) {
       throw bad("La fecha de cosecha no puede estar en el futuro");
     }
     if (request.yieldUnit == null || request.yieldUnit.isBlank()) throw bad("La unidad de rendimiento es obligatoria");
     if (request.qualityGrade == null || request.qualityGrade.isBlank()) throw bad("El grado de calidad es obligatorio");
     if (cycle == null && request.cropCycleId != null) throw bad("El ciclo de cultivo no es válido");
     return ProductionRecordRules.unit(request.yieldUnit);
+  }
+
+  /** The Colombian day of the record stands in for a harvest date that was not sent. */
+  private static LocalDate harvestDate(CropMonitoringRecordDtos.CreateRequest request) {
+    return request.actualHarvestDate == null ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate;
   }
 
   private void copy(CropMonitoringRecordDtos.CreateRequest request, CropMonitoringRecord record,
@@ -163,8 +187,8 @@ public class CropMonitoringRecordService {
     record.setPlantingDate(request.plantingDate);
     record.setGrowthStage(request.growthStage); record.setExpectedHarvestDate(request.expectedHarvestDate == null && cycle != null && cycle.expectedHarvestOn() != null
       ? cycle.expectedHarvestOn() : request.expectedHarvestDate);
-    record.setActualHarvestDate(request.actualHarvestDate == null && request.recordType == MonitoringRecordType.HARVEST
-      ? FarmBusinessDate.from(request.recordedAt) : request.actualHarvestDate);
+    record.setActualHarvestDate(request.recordType == MonitoringRecordType.HARVEST
+      ? harvestDate(request) : request.actualHarvestDate);
     record.setSampleType(request.sampleType);
     record.setPh(request.ph); record.setNitrogen(request.nitrogen); record.setPhosphorus(request.phosphorus);
     record.setPotassium(request.potassium); record.setNutrientDeficiencies(request.nutrientDeficiencies);
@@ -195,6 +219,11 @@ public class CropMonitoringRecordService {
     var record = records.findById(id).orElseThrow(() -> notFound("Registro no encontrado"));
     access.require(access.monitoringRecordFarm(id), false);
     return record;
+  }
+
+  public List<HarvestCorrectionRepository.CorrectionView> findCorrections(Long id) {
+    get(id);
+    return corrections.findByRecord(id);
   }
 
   @Transactional

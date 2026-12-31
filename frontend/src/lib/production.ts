@@ -51,6 +51,7 @@ export type ProductionRecord = {
   recordedAt: string;
   crop?: string;
   variety?: string;
+  plantingDate?: string;
   growthStage?: string;
   expectedHarvestDate?: string;
   actualHarvestDate?: string;
@@ -63,7 +64,41 @@ export type ProductionRecord = {
   rejectedReason?: string;
   notes?: string;
   version?: number;
+  /** Only in the demonstration. The connected farm reads them from the API. */
+  corrections?: HarvestCorrection[];
 };
+
+const correctedFields = ['fieldId', 'blockId', 'rowId', 'cropCycleId', 'recordedAt', 'actualHarvestDate', 'expectedHarvestDate',
+  'plantingDate', 'growthStage', 'crop', 'variety', 'harvestedAreaHa', 'estimatedYield', 'harvestedQuantity', 'yieldUnit',
+  'qualityGrade', 'rejectedQuantity', 'rejectedReason', 'notes'] as const;
+
+export type HarvestSnapshot = { [Field in typeof correctedFields[number]]?: ProductionRecord[Field] | null };
+
+export type HarvestCorrection = {
+  version: number;
+  correctedAt: string;
+  correctedByUserId: number;
+  correctedByName: string;
+  reason: string | null;
+  before: HarvestSnapshot;
+  after: HarvestSnapshot;
+};
+
+export function changedHarvestFields(before: HarvestSnapshot, after: HarvestSnapshot) {
+  return correctedFields.filter(field => (before[field] ?? null) !== (after[field] ?? null));
+}
+
+/** Adds the correction that the server would store. Saving the same values leaves none. */
+export function withDemoCorrection(before: ProductionRecord, after: ProductionRecord, reason: string,
+  author: { id: number; name: string }): ProductionRecord {
+  const corrections = before.corrections ?? [];
+  if (!changedHarvestFields(before, after).length) return { ...after, corrections };
+  const snapshot = (record: ProductionRecord): HarvestSnapshot => Object.fromEntries(correctedFields.map(field => [field, record[field]]));
+  return { ...after, corrections: [{
+    version: corrections.length + 1, correctedAt: new Date().toISOString(), correctedByUserId: author.id, correctedByName: author.name,
+    reason, before: snapshot(before), after: snapshot(after),
+  }, ...corrections] };
+}
 
 export const productionKey = 'production-v1';
 

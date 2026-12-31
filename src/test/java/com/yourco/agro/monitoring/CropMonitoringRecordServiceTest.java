@@ -31,7 +31,8 @@ class CropMonitoringRecordServiceTest {
   private final CropMonitoringRecordRepository records = mock(CropMonitoringRecordRepository.class);
   private final FieldRepository fields = mock(FieldRepository.class);
   private final CropMonitoringRecordService service = new CropMonitoringRecordService(records, fields,
-    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(MonitoringCycleRepository.class));
+    mock(BlockRepository.class), mock(RowRepository.class), mock(FarmAccess.class), mock(MonitoringCycleRepository.class),
+    mock(HarvestCorrectionRepository.class));
 
   @BeforeEach
   void createField() {
@@ -62,6 +63,20 @@ class CropMonitoringRecordServiceTest {
 
       harvest.actualHarvestDate = SUNDAY;
       assertThat(service.create(harvest).getActualHarvestDate()).isEqualTo(SUNDAY);
+    }
+  }
+
+  @Test
+  void createWithoutHarvestDateRejectsARecordOnAFutureColombianDay() {
+    try (var calendar = mockStatic(FarmBusinessDate.class, CALLS_REAL_METHODS)) {
+      calendar.when(FarmBusinessDate::today).thenReturn(SUNDAY);
+
+      // Midnight on Monday in Colombia, the first instant after the current day.
+      assertThatThrownBy(() -> service.create(harvestRecordedAt("2026-01-05T05:00:00Z")))
+        .isInstanceOf(ResponseStatusException.class).hasMessageContaining("no puede estar en el futuro");
+      verify(records, never()).save(any());
+
+      assertThat(service.create(harvestRecordedAt("2026-01-05T04:59:59Z")).getActualHarvestDate()).isEqualTo(SUNDAY);
     }
   }
 

@@ -1,7 +1,9 @@
 package com.yourco.agro.monitoring;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -55,5 +57,7 @@ public final class CropMonitoringRecordDtos {
     public String notes;
     /** The version read before editing. When present, an update is rejected if the record changed since. */
     @PositiveOrZero public Long version;
+    @Schema(description = "Motivo al corregir una cosecha. Si falta, la corrección se guarda sin motivo", nullable = true)
+    @Size(max = 1000) public String correctionReason;
   }
 }

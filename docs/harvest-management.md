@@ -10,13 +10,33 @@ La pantalla **Cosecha y producción** registra cortes y resultados productivos a
 | --- | --- | --- |
 | COS-01 | Registrar una cosecha en el campo, bloque o surco donde ocurrió. | Implementado. La pantalla exige seleccionar un ciclo compatible con la ubicación y registra fecha, cultivo, variedad y área. |
 | COS-02 | Registrar producción, calidad y merma de cada corte. | Implementado. Se guardan estimado, cantidad cosechada, unidad, grado de calidad, cantidad rechazada, motivo si hay rechazo y notas. Se admiten `g`, `kg`, `t`, `lb`, `cajas`, `racimos` y `unidades`. |
-| COS-03 | Consultar y corregir registros de cosecha. | Implementado. El historial permite abrir el detalle y editar el registro. La API valida ubicación, ciclo, fecha y cantidades y aplica permisos por finca. |
-| COS-04 | Filtrar producción y comparar el estimado con el resultado. | Implementado. Se puede filtrar por bloque, ciclo y unidad y buscar por texto. La tabla calcula la variación por registro como `cosechado + rechazado − estimado`. Los totales usan una sola unidad a la vez. |
+| COS-03 | Consultar y corregir registros de cosecha. | Implementado. El historial permite abrir el detalle y editar el registro. La API valida ubicación, ciclo, fecha y cantidades y aplica permisos por finca. Rechaza una fecha de cosecha futura en Colombia, también cuando falta y se toma de la fecha del registro. |
+| COS-04 | Filtrar producción y comparar el estimado con el resultado. | Implementado. Se puede filtrar por bloque, ciclo y unidad y buscar por texto. La tabla calcula la variación por registro como `cosechado + rechazado − estimado`. Los totales usan una sola unidad a la vez y omiten los registros antiguos sin unidad. Si ninguno tiene unidad, muestran una raya. |
 | COS-05 | Consultar producción por bloque y distribución de calidades. | Implementado. El mapa muestra la cantidad cosechada por bloque para la unidad del resumen. La distribución de calidades cuenta registros por grado. |
 | COS-06 | Mostrar próximos cortes programados. | Parcial. La pantalla lista tareas de cosecha próximas y enlaza a **Tareas**. Falta relacionar cada corte realizado con la tarea que lo originó y conciliar estimado, ejecución y entregas. |
-| COS-07 | Conservar la trazabilidad histórica. | Parcial. Los registros `HARVEST` admiten correcciones y los eventos históricos `HARVEST_EVENT` siguen disponibles en los flujos de actividad. Falta un historial de correcciones por corte con autor, fecha y motivo. |
+| COS-07 | Conservar la trazabilidad histórica. | Implementado para las correcciones. El detalle del corte muestra autor, fecha, motivo y valores anteriores y nuevos. Los eventos históricos `HARVEST_EVENT` siguen disponibles en los flujos de actividad. Falta anexar evidencia (COS-12). |
 
-[Pantalla y formulario de cosecha](../frontend/src/pages/Operations.tsx) · [API de registros productivos](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordController.java) · [Validaciones de producción](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordService.java) · [Criterios de las guías agronómicas](guias-agronomicas-aplicadas.md#cosecha-y-producción)
+[Pantalla y formulario de cosecha](../frontend/src/pages/Harvest.tsx) · [API de registros productivos](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordController.java) · [Validaciones de producción](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordService.java) · [Criterios de las guías agronómicas](guias-agronomicas-aplicadas.md#cosecha-y-producción)
+
+## Correcciones de un corte
+
+Al editar una cosecha, la pantalla exige el **motivo de la corrección**. El detalle del corte
+muestra cada corrección en la sección **Correcciones**, con la más reciente primero.
+
+- `PATCH /api/v1/monitoring-records/{id}` acepta `correctionReason`, de hasta 1.000 caracteres.
+  Un texto en blanco devuelve 400. Es opcional para no romper a otros clientes: si falta, la
+  corrección se guarda sin motivo.
+- `GET /api/v1/monitoring-records/{id}/corrections` devuelve `version`, `correctedAt`,
+  `correctedByUserId`, `correctedByName`, `reason`, `before` y `after`. Requiere pertenecer a la
+  finca. En registros que no son cosechas la lista queda vacía.
+- La corrección se guarda en `harvest_correction` junto con el cambio. Guardar los mismos valores,
+  o una edición rechazada, no deja corrección.
+- Las ediciones anteriores a esta función no tienen historial. Los cambios que no pasan por la
+  edición, como los de la base de datos, tampoco.
+- Al eliminar un corte se eliminan sus correcciones.
+
+Pruebas de [correcciones en PostgreSQL](../src/test/java/com/yourco/agro/monitoring/HarvestCorrectionPostgresTest.java)
+y [navegador](../frontend/tests/harvest-records.spec.ts).
 
 ## Harvest AI
 
@@ -174,6 +194,6 @@ y [navegador](../frontend/tests/harvest-forecast.spec.ts).
 | COS-09 | Planificar y conciliar cortes. | Relacionar la tarea programada con una o más ejecuciones, responsables, fecha efectiva, cantidades pesadas y diferencias frente al estimado. |
 | COS-10 | Clasificar y dar trazabilidad a la producción después del corte. | Registrar lotes de cosecha, cantidades por grado, mermas y motivos, y conservar la relación con el corte de origen hasta el empaque o despacho cuando se use ese flujo. |
 | COS-11 | Cerrar un ciclo con su balance productivo. | Consolidar producción, merma, calidad, duración y desviaciones, guardar la decisión de renovación o cierre y preservar los registros originales. |
-| COS-12 | Auditar las correcciones y anexar evidencia al corte. | Mostrar usuario, fecha, motivo y cambios de cada edición y permitir adjuntar comprobantes de pesaje o fotos al registro de producción. |
+| COS-12 | Anexar evidencia al corte y a sus correcciones. | Permitir adjuntar comprobantes de pesaje o fotos al registro de producción. |
 
 Queda por ampliar la verificación en navegador a registros nuevos en campo y surco, filtros por ciclo y unidad, sumas con unidades distintas y permisos de corrección.

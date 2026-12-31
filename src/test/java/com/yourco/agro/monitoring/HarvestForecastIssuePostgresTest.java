@@ -93,6 +93,21 @@ class HarvestForecastIssuePostgresTest {
   }
 
   @Test
+  void issueForecastIgnoresTheUnfinishedWeekAndLaterHarvests() {
+    harvestWeeks(40, 80, 120, 160);
+    harvest("Banano", "kg", MONDAY, 5);
+    harvest("Banano", "kg", MONDAY.plusWeeks(1), 900);
+
+    assertThat(issueOn(MONDAY.plusDays(6))).isEqualTo(7);
+
+    assertThat(storedWeeks()).allSatisfy(week -> {
+      assertThat(week.get("quantity")).isEqualTo(100.0);
+      assertThat(week.get("consecutive_weeks")).isEqualTo(4);
+      assertThat(JpaSql.convert(week.get("history_through"), LocalDate.class)).isEqualTo(MONDAY.minusDays(1));
+    });
+  }
+
+  @Test
   void findSeriesGroupsSpellingsAndSkipsUnknownCropsAndOlderHarvests() {
     var lastWeek = MONDAY.minusDays(1);
     harvest("Banano", "kg", lastWeek, 10);

@@ -223,6 +223,7 @@ test('Harvest AI isolates queries, handles missing history, retries and refreshe
   await page.getByRole('button', { name: 'Editar cosecha 13' }).click();
   const editor = page.getByRole('dialog', { name: 'Editar cosecha' });
   await editor.getByLabel('Cantidad cosechada').fill('52');
+  await editor.getByLabel('Motivo de la corrección').fill('Conteo repetido');
   await editor.getByRole('button', { name: 'Guardar cambios' }).click();
   await expect(weeks.first()).toContainText('105 cajas');
   await page.locator('.record-filters').getByLabel('Unidad').selectOption('kg');

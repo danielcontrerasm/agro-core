@@ -1,5 +1,6 @@
 package com.yourco.agro.monitoring;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,6 +35,15 @@ public class CropMonitoringRecordController {
   @GetMapping("/{id}")
   public CropMonitoringRecord get(@PathVariable Long id) {
     return service.get(id);
+  }
+
+  @GetMapping("/{id}/corrections")
+  @Operation(summary = "Consultar las correcciones de una cosecha", description = """
+    Requiere pertenecer a la finca. Devuelve primero la más reciente, con autor, fecha, motivo y los valores
+    anteriores y nuevos. La lista queda vacía si el registro no se ha corregido o no es una cosecha.
+    """)
+  public java.util.List<HarvestCorrectionRepository.CorrectionView> corrections(@PathVariable Long id) {
+    return service.findCorrections(id);
   }
 
   @PatchMapping("/{id}")
