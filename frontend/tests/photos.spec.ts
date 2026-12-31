@@ -75,6 +75,22 @@ test('inspection photos can target a treatment and remain viewable after annulme
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
 });
 
+test('a truncated or oversized photo is rejected before it is saved', async ({ page }) => {
+  await page.goto('/#disease');
+  await page.getByRole('button', { name: 'Ver inspección 1', exact: true }).click();
+  const gallery = page.getByRole('dialog').getByRole('region', { name: 'Fotos adjuntas' });
+  const complete = await readFile(new URL('./fixtures/leaf-sigatoka.jpg', import.meta.url));
+  const select = (name: string, buffer: Buffer) =>
+    gallery.getByLabel('Seleccionar fotos').setInputFiles({ name, mimeType: 'image/jpeg', buffer });
+  await select('cortada.jpg', complete.subarray(0, Math.floor(complete.length * .6)));
+  await expect(gallery.getByRole('alert')).toContainText('No se pudo leer la foto');
+  await select('grande.jpg', Buffer.concat([complete, Buffer.alloc(10 * 1024 * 1024)]));
+  await expect(gallery.getByRole('alert')).toContainText('10 MB');
+  await expect(gallery.locator('.photo-grid img')).toHaveCount(0);
+  await select('completa.jpg', complete);
+  await expect(gallery.getByRole('img', { name: 'completa.jpg', exact: true })).toBeVisible();
+});
+
 test('live photo upload sends multipart with CSRF and previews authenticated content', async ({ page }) => {
   const file = await image(page, 'live.png');
   const farm = { id: 1, name: 'Finca conectada' };
