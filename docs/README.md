@@ -28,6 +28,10 @@ contrasta sus 65 requisitos con el código y las pruebas y propone un orden de i
 
 ## Aprendizaje automático aplicado
 
+El [informe general de los modelos de IA](ia/informe-modelos-ia.md) explica qué
+predice cada modelo, cómo se entrenó, sus métricas y qué alimenta hoy las alertas.
+Enlaza un informe por modelo.
+
 El [curso de Harvest AI y Sanidad AI](curso-ml/README.md) incluye una guía
 interactiva, fichas de repaso, talleres con soluciones y un laboratorio con
 datos ficticios. Distingue el pronóstico conectado, la simulación de cosecha
