@@ -5,6 +5,7 @@ import com.yourco.agro.auth.FarmMembershipRepository;
 import com.yourco.agro.catalog.CropCatalogService;
 import com.yourco.agro.events.entity.EventType;
 import com.yourco.agro.events.entity.FieldEvent;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -386,6 +387,9 @@ public class PlantingService {
     long farmId = access.blockFarm(request.blockId());
     access.require(farmId, false);
     if (request.plannedPlantingTo().isBefore(request.plannedPlantingFrom())) throw bad("La ventana de siembra es inválida");
+    if (request.expectedHarvestOn() != null && request.expectedHarvestOn().isBefore(request.plannedPlantingFrom())) {
+      throw bad("La fecha estimada de cosecha debe ser igual o posterior al inicio de la siembra");
+    }
     if (request.rowId() != null && access.rowFarm(request.rowId()) != farmId) throw bad("La hilera no pertenece a la finca");
     if (request.rowId() != null && !rows.isRowInBlock(request.rowId(), request.blockId())) throw bad("La hilera no pertenece al bloque");
     var selection = catalog.resolve(farmId, request.cropId(), request.varietyId());
@@ -673,6 +677,9 @@ public class PlantingService {
       || (cycleRowId != null && !cycleRowId.equals(rowId)))) {
       throw bad("El surco del control debe pertenecer al bloque y coincidir con el surco del ciclo");
     }
+    if (cycle.getPlantedOn() != null && request.checkedOn().isBefore(cycle.getPlantedOn())) {
+      throw bad("La fecha del control debe ser igual o posterior a la primera jornada de siembra");
+    }
     if ((long) request.survivingPlants() + request.deadPlants() > request.plantsChecked()) {
       throw bad("Supervivientes y muertas no pueden superar el conteo");
     }
@@ -716,7 +723,7 @@ public class PlantingService {
     LocalDate plantedOn = cycle.getPlantedOn();
     boolean precedesPlanting = plantedOn != null && request.observedOn().isBefore(plantedOn);
     boolean closesBeforeExecution = isClosure && stages.hasLaterFieldWork(cycleId, request.observedOn());
-    if (!precedesPlanting && !closesBeforeExecution && !stages.hasLaterObservation(cycleId, request.observedOn())) {
+    if (!precedesPlanting && !closesBeforeExecution && !stages.hasLaterObservation(cycleId, request.observedOn(), FarmBusinessDate.today())) {
       String status = switch (request.stage()) {
         case CLOSED -> "CLOSED";
         case PLANNED -> "PLANNED";

@@ -137,6 +137,19 @@ linked material decisions, checks, tasks or field work are allowed.
 Requesting an existing task or replaying a confirmed field execution still
 works, as does verifying a resowing that was already executed.
 
+### Dates of the cycle
+
+Workdays must fall inside the window of their approved plan. An establishment
+check cannot precede the first recorded workday, and the expected harvest cannot
+precede the start of the planned planting window. Both cases return 400. Records
+saved before these rules keep their dates.
+
+Creating a cycle adds its planned start to the stage history as PLANNED. While
+that date is in the future it does not count as a later observation, so a cycle
+planned for next month can advance or close today. A plan may use a window
+outside the one planned for its cycle, because a cycle's window cannot be edited
+after creation. The plan form shows a warning in that case.
+
 ### Resowing after a mortality check
 
 In **Seguimiento**, record the sample and select its row. A cycle assigned to one row uses that row by default.
