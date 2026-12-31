@@ -405,7 +405,7 @@ that needs agreement and measurement, not a current service guarantee.
 | NFR-12 | Support maintainable, testable changes. | Domain packages, Flyway migrations, the Gradle wrapper, OpenAPI documentation, and automated tests exist. Add CI checks and meaningful tests alongside new workflows. | Partial |
 | NFR-13 | Provide understandable, accessible field workflows. | The frontend provides responsive Spanish layouts, labeled controls, keyboard-accessible dialogs, and visible task/block/status information. Browser tests cover desktop and mobile flows; evaluation with workers and a full accessibility audit remain pending. | Partial |
 | NFR-14 | Handle agricultural dates and units consistently. | Events use timestamps and tasks use explicit dates/times; geometry uses SRID 4326 and many measurements name their units. Farm time zones and broader quantity/unit-pair validation remain missing. | Partial |
-| NFR-15 | Deploy reproducibly with environment-specific configuration. | Database Compose setup, Flyway migrations, and configurable session/CORS settings exist. Production packaging/deployment, secret management, and production configuration need completion. | Partial |
+| NFR-15 | Deploy reproducibly with environment-specific configuration. | Database Compose setup, Flyway migrations, and configurable session/CORS settings exist. A Docker image, a production profile, and a [Railway guide](docs/deploy-railway.md) package the web app and API. Deployment automation and restore drills need completion. | Partial |
 | NFR-16 | Minimize and protect personal and operational data. | Farm authorization and access-controlled PostgreSQL photo storage exist. Data retention, account deletion/export policy, backup access, and formal data lifecycle controls remain undefined. | Partial |
 
 Performance, availability, and recovery targets must be confirmed against the
@@ -757,6 +757,9 @@ Override Spring settings with environment properties such as
 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
 `SPRING_DATASOURCE_PASSWORD`, and `SERVER_PORT`. Set
 `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+
+To publish the web app and the API as one container, follow the
+[Railway deployment guide](docs/deploy-railway.md).
 
 ## Main endpoints
 
