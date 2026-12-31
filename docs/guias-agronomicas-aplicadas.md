@@ -127,7 +127,7 @@ IES CINOC, Colombia, primera edición, febrero de 2025.
 - [Flujo de ciclos y siembra](../src/main/java/com/yourco/agro/planting/PlantingController.java)
 - [Migración del flujo de ciclos productivos](../src/main/resources/db/migration/V12__planting_cycles_workflow.sql)
 - [Migración del flujo de producción y cosecha](../src/main/resources/db/migration/V18__production_records_workflow.sql)
-- [Pantalla de cosecha y producción](../frontend/src/pages/Operations.tsx)
+- [Pantalla de cosecha y producción](../frontend/src/pages/Harvest.tsx)
 - [Auditoría de gestión de cultivos](crop-management-requirements.md)
 - [Registros genéricos de cultivo](../src/main/resources/db/migration/V4__crop_monitoring_records.sql)
 - [Flujo de fertilización](../src/main/java/com/yourco/agro/fertilization/FertilizationService.java)

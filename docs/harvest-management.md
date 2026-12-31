@@ -16,7 +16,7 @@ La pantalla **Cosecha y producción** registra cortes y resultados productivos a
 | COS-06 | Mostrar próximos cortes programados. | Parcial. La pantalla lista tareas de cosecha próximas y enlaza a **Tareas**. Falta relacionar cada corte realizado con la tarea que lo originó y conciliar estimado, ejecución y entregas. |
 | COS-07 | Conservar la trazabilidad histórica. | Parcial. Los registros `HARVEST` admiten correcciones y los eventos históricos `HARVEST_EVENT` siguen disponibles en los flujos de actividad. Falta un historial de correcciones por corte con autor, fecha y motivo. |
 
-[Pantalla y formulario de cosecha](../frontend/src/pages/Operations.tsx) · [API de registros productivos](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordController.java) · [Validaciones de producción](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordService.java) · [Criterios de las guías agronómicas](guias-agronomicas-aplicadas.md#cosecha-y-producción)
+[Pantalla y formulario de cosecha](../frontend/src/pages/Harvest.tsx) · [API de registros productivos](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordController.java) · [Validaciones de producción](../src/main/java/com/yourco/agro/monitoring/CropMonitoringRecordService.java) · [Criterios de las guías agronómicas](guias-agronomicas-aplicadas.md#cosecha-y-producción)
 
 ## Harvest AI
 
