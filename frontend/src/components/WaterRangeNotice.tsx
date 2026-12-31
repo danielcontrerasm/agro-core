@@ -13,7 +13,7 @@ export default function WaterRangeNotice({ inputs }: { inputs: WaterInputs }) {
     const [min, max] = trainingRanges[index];
     const value = inputs[key];
     return value != null && (value < min || value > max)
-      ? [`${labels[key]} de ${number(min, 4)} a ${number(max, 4)}`] : [];
+      ? [`${labels[key]} de ${number(min, 10)} a ${number(max, 10)}`] : [];
   });
   if (!outside.length) return null;
   return <div className="water-range">

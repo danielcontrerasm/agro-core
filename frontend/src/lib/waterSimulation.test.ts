@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { IrrigationSector } from './irrigation';
-import { predictMoisture, readingIssue, simulateTrial, trialSummary, trialWeeks, waterNodes } from './waterSimulation.ts';
+import { nextReadingChange, predictMoisture, readingIssue, simulateTrial, trainingRanges, trialSummary, trialWeeks, waterFeatures, waterNodes } from './waterSimulation.ts';
 import dataset from './waterVarela.json' with { type: 'json' };
 import native from './waterParity.test.json' with { type: 'json' };
 
@@ -65,20 +65,47 @@ test('zero, missing and signed weekly changes are distinct, and invalid values a
   assert.throws(() => predictMoisture({ ...sample, ...zeros, moisture: 0 }), /estimación queda fuera/);
 });
 
-test('only a compatible, current, calibrated volumetric sample from this sector can be imported', () => {
+test('the weekly change warning uses VWC source precision without rounding weather ranges', () => {
+  const change = waterFeatures.indexOf('previousChange');
+  assert.deepEqual(trainingRanges[change], [-0.4042, 0.4097]);
+  assert.deepEqual(trainingRanges.slice(0, change), dataset.ranges.slice(0, change));
+});
+
+function sectorWithReading(): IrrigationSector {
   const recordedAt = '2024-04-03T15:00:00Z';
-  const start = Date.parse(recordedAt);
   const latest = { id: 1, recordedAt, sectorId: 1, unit: 'VWC_PERCENT', depthCm: 20, value: 18,
     instrument: 'VWC', source: 'SENSOR' } as const;
-  const sector: IrrigationSector = {
+  return {
     id: 1, name: 'Lote 1', blockId: 1, createdBy: 1, createdAt: recordedAt, version: 0,
     system: 'Goteo', areaHa: 1, waterSource: 'Pozo', technicalBasis: 'Prueba', maxAgeHours: 24,
     unit: 'VWC_PERCENT', depthCm: 20, latest, condition: 'UNCONFIGURED',
   };
+}
+
+test('the next update accounts for all eligible sectors, the last valid millisecond and long validity periods', () => {
+  const sector = sectorWithReading();
+  const start = Date.parse(sector.latest!.recordedAt);
+  const hour = 3600000;
+  const longLived = { ...sector, id: 2, latest: { ...sector.latest!, sectorId: 2 }, maxAgeHours: 720 };
+  const invalid = { ...sector, id: 3, latest: { ...sector.latest!, sectorId: 3, calibrationFailed: true }, maxAgeHours: 1 };
+  const sectors = [longLived, invalid, sector];
+  assert.equal(nextReadingChange(sectors, start - 1), start);
+  assert.equal(nextReadingChange(sectors, start), start + 24 * hour + 1);
+  assert.equal(nextReadingChange(sectors, start + 24 * hour), start + 24 * hour + 1);
+  assert.equal(nextReadingChange(sectors, start + 24 * hour + 1), start + 720 * hour + 1);
+  assert.equal(nextReadingChange(sectors, start + 720 * hour + 1), null);
+  assert.equal(nextReadingChange([], start), null);
+});
+
+test('only a compatible, current, calibrated volumetric sample from this sector can be imported', () => {
+  const sector = sectorWithReading();
+  const latest = sector.latest!;
+  const start = Date.parse(latest.recordedAt);
   assert.equal(readingIssue(sector, start), null);
   assert.equal(readingIssue(sector, start + 86400000), null);
   assert.ok(readingIssue(sector, start + 86400001));
   assert.ok(readingIssue(sector, start - 1));
+  assert.ok(readingIssue(sector, NaN));
   for (const condition of ['STALE', 'NO_DATA'] as const) assert.ok(readingIssue({ ...sector, condition }, start));
   assert.ok(readingIssue({ ...sector, latest: null }, start));
   for (const unit of ['GRAV_PERCENT', 'KPA'] as const) {

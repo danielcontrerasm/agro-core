@@ -12,10 +12,18 @@ export type WaterInputs = {
 
 // Keep this order aligned with the LightGBM feature indices in the export.
 export const waterFeatures = ['moisture', 'soilTemp', 'et0', 'vpd', 'rain', 'previousChange'] as const;
-export const trainingRanges = dataset.ranges;
+// The weekly change subtracts two four-decimal VWC readings. Correct only the
+// advisory bounds, leaving the original features and tree thresholds intact.
+export const trainingRanges = dataset.ranges.map((bounds, index) =>
+  waterFeatures[index] === 'previousChange' ? bounds.map(value => Number(value.toFixed(4))) : bounds);
 
 function validMoisture(value: number) {
   return Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function expiresAt(recordedAt: number, maxAgeHours: number) {
+  // Exactly maxAgeHours old is still eligible.
+  return recordedAt + maxAgeHours * 3600000 + 1;
 }
 
 export function readingIssue(sector: IrrigationSector, now = Date.now()): string | null {
@@ -26,11 +34,23 @@ export function readingIssue(sector: IrrigationSector, now = Date.now()): string
     return 'Medición incompatible';
   if (reading.calibrationFailed) return 'Calibración fallida';
   if (!validMoisture(reading.value)) return 'Humedad inválida';
-  const age = now - Date.parse(reading.recordedAt);
-  if (!Number.isFinite(age) || age < 0) return 'Fecha inválida o futura';
-  if (sector.condition === 'STALE' || !Number.isFinite(sector.maxAgeHours) || age > sector.maxAgeHours * 3600000)
+  const recordedAt = Date.parse(reading.recordedAt);
+  if (!Number.isFinite(recordedAt) || !Number.isFinite(now) || recordedAt > now) return 'Fecha inválida o futura';
+  if (sector.condition === 'STALE' || !Number.isFinite(sector.maxAgeHours) || now >= expiresAt(recordedAt, sector.maxAgeHours))
     return 'Medición antigua';
   return null;
+}
+
+export function nextReadingChange(sectors: IrrigationSector[], now: number): number | null {
+  let next = Infinity;
+  for (const sector of sectors) {
+    if (!sector.latest) continue;
+    const recordedAt = Date.parse(sector.latest.recordedAt);
+    if (readingIssue(sector, Math.max(recordedAt, now))) continue;
+    const change = recordedAt > now ? recordedAt : expiresAt(recordedAt, sector.maxAgeHours);
+    next = Math.min(next, change);
+  }
+  return Number.isFinite(next) ? next : null;
 }
 
 export function predictMoisture(inputs: WaterInputs): number {
