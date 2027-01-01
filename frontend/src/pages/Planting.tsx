@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  History,
   Home,
   ListChecks,
   MapPin,
@@ -45,6 +46,8 @@ import {
 } from '../lib/planting';
 import { csvCell, localDate } from '../lib/domain';
 import PlantingFollowup from '../components/PlantingFollowup';
+import PlantingPreparation from '../components/PlantingPreparation';
+import PlantingTimeline from '../components/PlantingTimeline';
 import FarmMap from '../components/FarmMap';
 import PhotoGallery from '../components/PhotoGallery';
 import { Badge, Empty, Loading, Modal, Notice } from '../components/ui';
@@ -109,7 +112,7 @@ type ExecutionSubmission = {
 };
 
 type ModalName = 'cycle' | 'assessment' | 'material' | 'materialDecision' | 'plan' | 'planDecision' | 'execution' | 'establishment' | 'stage' | null;
-type DetailTab = 'summary' | 'material' | 'plan' | 'execution' | 'followup' | 'files';
+type DetailTab = 'summary' | 'material' | 'plan' | 'execution' | 'followup' | 'timeline' | 'files';
 type DemoUpdate = (current: PlantingData) => PlantingData;
 
 const tabs: { id: DetailTab; label: string; icon: LucideIcon }[] = [
@@ -118,6 +121,7 @@ const tabs: { id: DetailTab; label: string; icon: LucideIcon }[] = [
   { id: 'plan', label: 'Plan de siembra', icon: ClipboardList },
   { id: 'execution', label: 'Ejecución', icon: Play },
   { id: 'followup', label: 'Seguimiento', icon: ListChecks },
+  { id: 'timeline', label: 'Historial', icon: History },
   { id: 'files', label: 'Archivos', icon: FileText },
 ];
 
@@ -894,7 +898,8 @@ export default function Planting() {
       || cycleResowings.some(record => record.executedOn && record.executedOn > payload.observedOn));
     const isHistorical = !cycleOpen || closesBeforeLastExecution
       || (selectedCycle.plantedOn != null && selectedCycle.plantedOn > payload.observedOn)
-      || selectedCycle.stageHistory?.some(stage => stageDate(stage) > payload.observedOn);
+      || selectedCycle.stageHistory?.some(stage => stageDate(stage) > payload.observedOn
+        && !(stage.stage === 'PLANNED' && stageDate(stage) > localDate()));
     const saved = await post<Cycle>(
       'cycles/' + selectedCycle.id + '/stages',
       payload,
@@ -926,7 +931,13 @@ export default function Planting() {
     if (mode === 'demo' && payload.stage === 'CLOSED' && !isHistorical) {
       const canceledTasks = new Set(cycleResowings.filter(record => record.status === 'SCHEDULED').map(record => String(record.taskId)));
       const planTasks = new Map(selectedPlans.filter(plan => plan.taskId).map(plan => [String(plan.taskId), plan.id]));
+      const preparationTaskId = planting.preparations?.[selectedCycle.id]?.taskId;
       app.setTasks(previous => previous.map(task => {
+        if (task.id === preparationTaskId) {
+          if (['completed', 'review'].includes(task.status)) return { ...task, plantingClosed: true };
+          return { ...task, plantingClosed: true, status: 'blocked', notes: task.notes || 'Preparación bloqueada por cierre del ciclo.',
+            version: (task.version ?? 0) + 1 };
+        }
         if (canceledTasks.has(task.id)) {
           return { ...task, status: 'blocked', resowingStatus: 'CANCELED', version: (task.version ?? 0) + 1 };
         }
@@ -1097,6 +1108,8 @@ export default function Planting() {
         </div>}
 
         {detailTab === 'material' && <CycleMaterials materials={cycleMaterials} canManage={canManage && cycleOpen} onDecide={openMaterialDecision} />}
+        {detailTab === 'plan' && <PlantingPreparation key={selectedCycle.id} cycle={selectedCycle} assignees={members}
+          demoTask={planting.preparations?.[selectedCycle.id]} onDemoChange={applyDemo} />}
         {detailTab === 'plan' && <CyclePlans plans={selectedPlans} members={members} canManage={canManage && cycleOpen}
           canExecute={canOpenExecution} cycleOpen={cycleOpen} onDecide={openPlanDecision} onGenerateTask={generateTask} onExecute={openExecution} />}
         {detailTab === 'execution' && <CycleExecutions executions={selectedExecutions} plans={selectedPlans} />}
@@ -1105,6 +1118,8 @@ export default function Planting() {
             materials={planMaterialOptions} assignees={members} onDemoChange={applyDemo} onSaved={reload} />
           <CycleStageHistory cycle={selectedCycle} />
         </div>}
+        {detailTab === 'timeline' && <PlantingTimeline key={selectedCycle.id} cycle={selectedCycle}
+          executions={selectedExecutions} resowings={cycleResowings} stageLabels={stageLabels} />}
         {detailTab === 'files' && <section className="panel planting-files-panel">
           <h3>Archivos del ciclo</h3>
           {selectedExecutions.length ? selectedExecutions.map(execution => <div key={execution.id}>
@@ -1123,7 +1138,7 @@ export default function Planting() {
 
     {modal === 'materialDecision' && activeMaterial && <Modal title="Aceptar o rechazar material" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={decideMaterial}><Notice>{activeMaterial.crop} · {activeMaterial.variety} · Recibido: {numberLabel(activeMaterial.quantityReceived)}</Notice><label>Decisión<select name="status" defaultValue="ACCEPTED"><option value="ACCEPTED">Aceptar lote</option><option value="REJECTED">Rechazar lote</option></select></label><label>Cantidad aceptada<input name="quantityAccepted" type="number" min="0" max={activeMaterial.quantityReceived} step="0.001" defaultValue={activeMaterial.quantityReceived} /></label><label>Cantidad rechazada<input name="quantityRejected" type="number" min="0" max={activeMaterial.quantityReceived} step="0.001" defaultValue={activeMaterial.quantityRejected ?? 0} /></label><label>Motivo y decisión técnica<textarea name="reason" required maxLength={4000} placeholder="Deja trazabilidad de la aceptación o rechazo." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar decisión" /></form></Modal>}
 
-    {modal === 'plan' && selectedCycle && <Modal title="Crear plan de siembra" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createPlan}><Notice>{selectedCycle.siteAssessment?.status === 'APPROVED' ? 'La evaluación técnica está aprobada. El plan quedará en borrador hasta su aprobación.' : 'Aprueba primero la evaluación del lote para poder guardar el plan.'}</Notice><label>Material aceptado<select name="materialLotId" required>{planMaterialOptions.map(material => <option key={material.id} value={material.id}>{material.materialType ? materialTypeLabels[material.materialType] : 'Material'} · {material.supplier} · {material.variety} · {numberLabel(material.quantityAvailable, 3)} disponibles</option>)}</select></label><label>Responsable<select name="responsibleId" required>{members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label><label>Área planificada (ha)<input name="plannedAreaHa" type="number" min="0.001" step="0.001" defaultValue={selectedBlock?.areaHa ?? 1} required /></label><label>Sistema de siembra<input name="plantingSystem" required defaultValue="Rectangular configurable" /></label><label>Distancia entre surcos (m)<input name="rowSpacingM" type="number" min="0.001" step="0.001" defaultValue="3" required /></label><label>Distancia entre plantas (m)<input name="plantSpacingM" type="number" min="0.001" step="0.001" defaultValue="0.8" required /></label><label>Densidad objetivo (plantas/ha)<input name="targetDensityHa" type="number" min="0.001" step="0.001" defaultValue="500" required /></label><label>Plantas objetivo<input name="targetPlants" type="number" min="1" step="1" defaultValue={Math.round((selectedBlock?.areaHa ?? 1) * 500)} required /></label><label>Ventana desde<input name="windowFrom" type="date" defaultValue={selectedCycle.plannedPlantingFrom} required /></label><label>Ventana hasta<input name="windowTo" type="date" defaultValue={selectedCycle.plannedPlantingTo} required /></label><label className="full-span">Fundamento técnico<textarea name="technicalBasis" required maxLength={4000} defaultValue="Densidad definida por protocolo del cultivo, material aceptado y área disponible del bloque." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Crear plan" /></form></Modal>}
+    {modal === 'plan' && selectedCycle && <Modal title="Crear plan de siembra" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createPlan}><Notice>{selectedCycle.siteAssessment?.status === 'APPROVED' ? 'La evaluación técnica está aprobada. El plan quedará en borrador hasta su aprobación.' : 'Aprueba primero la evaluación del lote para poder guardar el plan.'}</Notice><label>Material aceptado<select name="materialLotId" required>{planMaterialOptions.map(material => <option key={material.id} value={material.id}>{material.materialType ? materialTypeLabels[material.materialType] : 'Material'} · {material.supplier} · {material.variety} · {numberLabel(material.quantityAvailable, 3)} disponibles</option>)}</select></label><label>Responsable<select name="responsibleId" required>{members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}</select></label><label>Área planificada (ha)<input name="plannedAreaHa" type="number" min="0.001" step="0.001" defaultValue={selectedBlock?.areaHa ?? 1} required /></label><label>Sistema de siembra<input name="plantingSystem" required defaultValue="Rectangular configurable" /></label><label>Distancia entre surcos (m)<input name="rowSpacingM" type="number" min="0.001" step="0.001" defaultValue="3" required /></label><label>Distancia entre plantas (m)<input name="plantSpacingM" type="number" min="0.001" step="0.001" defaultValue="0.8" required /></label><label>Densidad objetivo (plantas/ha)<input name="targetDensityHa" type="number" min="0.001" step="0.001" defaultValue="500" required /></label><label>Plantas objetivo<input name="targetPlants" type="number" min="1" step="1" defaultValue={Math.round((selectedBlock?.areaHa ?? 1) * 500)} required /></label><PlanWindowFields cycle={selectedCycle} /><label className="full-span">Fundamento técnico<textarea name="technicalBasis" required maxLength={4000} defaultValue="Densidad definida por protocolo del cultivo, material aceptado y área disponible del bloque." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Crear plan" /></form></Modal>}
 
     {modal === 'planDecision' && activePlan && <Modal title="Aprobar plan de siembra" onClose={() => { if (!busy) setModal(null); }}><form className="form-stack planting-form" onSubmit={decidePlan}><Notice>Al aprobar se reservan {numberLabel(activePlan.targetPlants)} plantas del lote #{activePlan.materialLotId}. Disponible: {numberLabel(activeMaterialLot?.quantityAvailable, 3)}.</Notice><label>Decisión<select name="status" defaultValue="APPROVED"><option value="APPROVED">Aprobar plan</option><option value="CANCELED">Cancelar plan</option></select></label><label>Motivo y observaciones<textarea name="reason" required maxLength={4000} placeholder="Fundamento de aprobación, ajustes o motivo de cancelación." /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar decisión" /></form></Modal>}
 
@@ -1147,7 +1162,7 @@ export default function Planting() {
     {modal === 'establishment' && selectedCycle && <Modal title="Seguimiento de establecimiento" onClose={() => { if (!busy) setModal(null); }} wide><form className="form-grid planting-form" onSubmit={createEstablishment}><Notice>Compara plantas revisadas, supervivencia, muertes y reposición para mantener el estado del ciclo actualizado.</Notice><label>Surco del control<select name="rowId" defaultValue={selectedCycle.rowId ?? ''} disabled={selectedCycle.rowId != null}>
       {selectedCycle.rowId == null && <option value="">Control general del ciclo</option>}
       {cycleRows.map(row => <option key={row.id} value={row.id}>{row.rowCode}</option>)}
-    </select></label><label>Fecha de seguimiento<input name="checkedOn" type="date" max={localDate()} defaultValue={localDate()} required /></label><label>Plantas revisadas<input name="plantsChecked" type="number" min="1" step="1" required /></label><label>Plantas sobrevivientes<input name="survivingPlants" type="number" min="0" step="1" required /></label><label>Plantas muertas<input name="deadPlants" type="number" min="0" step="1" required /></label><label>Plantas de reposición<input name="replacedPlants" type="number" min="0" step="1" defaultValue="0" /></label><label>Uniformidad<select name="uniformity"><option value="Uniforme">Uniforme</option><option value="Aceptable">Aceptable</option><option value="Irregular">Irregular</option></select></label><label className="full-span">Causas de pérdida o variabilidad<textarea name="causes" maxLength={2000} /></label><label className="full-span">Notas y acciones de reposición<textarea name="notes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar seguimiento" /></form></Modal>}
+    </select></label><label>Fecha de seguimiento<input name="checkedOn" type="date" min={selectedCycle.plantedOn ?? undefined} max={localDate()} defaultValue={localDate()} required /></label><label>Plantas revisadas<input name="plantsChecked" type="number" min="1" step="1" required /></label><label>Plantas sobrevivientes<input name="survivingPlants" type="number" min="0" step="1" required /></label><label>Plantas muertas<input name="deadPlants" type="number" min="0" step="1" required /></label><label>Plantas de reposición<input name="replacedPlants" type="number" min="0" step="1" defaultValue="0" /></label><label>Uniformidad<select name="uniformity"><option value="Uniforme">Uniforme</option><option value="Aceptable">Aceptable</option><option value="Irregular">Irregular</option></select></label><label className="full-span">Causas de pérdida o variabilidad<textarea name="causes" maxLength={2000} /></label><label className="full-span">Notas y acciones de reposición<textarea name="notes" maxLength={4000} /></label><FormActions busy={busy} onCancel={() => setModal(null)} label="Guardar seguimiento" /></form></Modal>}
 
     {modal === 'stage' && selectedCycle && maxObservationDate && <Modal title={cycleOpen ? 'Actualizar estado fenológico' : 'Registrar etapa histórica'} onClose={() => { if (!busy) setModal(null); }}>
       <form className="form-stack planting-form" onSubmit={observeStage}>
@@ -1184,6 +1199,17 @@ function Metric({ label, value }: { label: string; value: ReactNode }) {
 
 function FormActions({ busy, onCancel, label }: { busy: boolean; onCancel: () => void; label: string }) {
   return <div className="form-actions full-span"><button className="button secondary" type="button" onClick={onCancel} disabled={busy}>Cancelar</button><button className="button" type="submit" disabled={busy}>{busy ? 'Guardando…' : label}</button></div>;
+}
+
+function PlanWindowFields({ cycle }: { cycle: Cycle }) {
+  const [from, setFrom] = useState(cycle.plannedPlantingFrom ?? '');
+  const [to, setTo] = useState(cycle.plannedPlantingTo ?? '');
+  const isOutsideCycle = !!from && !!to && (from < cycle.plannedPlantingFrom || to > cycle.plannedPlantingTo);
+  return <>
+    <label>Ventana desde<input name="windowFrom" type="date" value={from} onChange={event => setFrom(event.target.value)} required /></label>
+    <label>Ventana hasta<input name="windowTo" type="date" min={from} value={to} onChange={event => setTo(event.target.value)} required /></label>
+    {isOutsideCycle && <p className="full-span" role="status">La ventana del plan se sale de la prevista para el ciclo ({dateLabel(cycle.plannedPlantingFrom)} — {dateLabel(cycle.plannedPlantingTo)}). Revisa las fechas antes de guardar.</p>}
+  </>;
 }
 
 function CycleMaterials({ materials, canManage, onDecide }: { materials: MaterialLot[]; canManage: boolean; onDecide: (material: MaterialLot) => void }) {

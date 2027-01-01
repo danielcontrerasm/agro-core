@@ -26,6 +26,7 @@ async function openIrrigation(page: Page) {
       memberships: [{ farmId: farm.id, farmName: farm.name, role: 'SUPERVISOR' }] },
     '/auth/csrf': { token: 'test-token', headerName: 'X-CSRF-TOKEN' },
     '/farms': [farm], '/fields': [field], '/blocks': [block], '/sensors': [sensor], '/irrigation': initial,
+    '/irrigation/plans': { items: [plan], nextCursor: null, total: 1 },
     '/irrigation/plans/3/task': { ...plan, taskId: 12, taskStatus: 'pending' },
   };
   await page.route('**/api/v1/**', route => {

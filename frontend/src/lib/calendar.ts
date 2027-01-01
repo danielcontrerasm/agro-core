@@ -1,4 +1,6 @@
 import { readDemo, saveDemo } from './demo';
+import { localDate } from './domain';
+import type { Cycle, PreparationOption } from './planting';
 
 export type CalendarRule = {
   id: number; farmId: number; region: string; cropId: number; varietyId?: number;
@@ -39,6 +41,25 @@ export function demoSuggestions(rules: CalendarRule[], cropId: number, varietyId
       const crossesYear = rule.windowToMonth! < rule.windowFromMonth! || (rule.windowToMonth === rule.windowFromMonth && rule.windowToDay! < rule.windowFromDay!);
       const to = recurringDate(crossesYear ? year + 1 : year, rule.windowToMonth!, rule.windowToDay!);
       return { calendarId: rule.id, farmId: rule.farmId, region: rule.region, cropId: rule.cropId, varietyId: rule.varietyId, crop: rule.crop, variety: rule.variety, seasonName: rule.seasonName, windowFrom: from, windowTo: to, perennial: false, preparationLeadDays: rule.preparationLeadDays, notes: rule.notes };
+    });
+}
+
+/** Mirrors the server: active rules of the crop whose window covers the cycle and that define preparation days. */
+export function demoPreparationOptions(rules: CalendarRule[], cycle: Cycle): PreparationOption[] {
+  const year = Number(cycle.plannedPlantingFrom.slice(0, 4));
+  const isCovered = (rule: CalendarRule) => rule.perennial || [year - 1, year].some(startYear => {
+    const from = recurringDate(startYear, rule.windowFromMonth!, rule.windowFromDay!);
+    const crossesYear = rule.windowToMonth! < rule.windowFromMonth! || (rule.windowToMonth === rule.windowFromMonth && rule.windowToDay! < rule.windowFromDay!);
+    const to = recurringDate(crossesYear ? startYear + 1 : startYear, rule.windowToMonth!, rule.windowToDay!);
+    return cycle.plannedPlantingFrom >= from && cycle.plannedPlantingTo <= to;
+  });
+  return rules.filter(rule => rule.active && rule.preparationLeadDays > 0 && rule.cropId === cycle.cropId
+    && (rule.varietyId == null || rule.varietyId === cycle.varietyId) && isCovered(rule))
+    .sort((left, right) => Number(right.varietyId != null) - Number(left.varietyId != null) || left.id - right.id)
+    .map(rule => {
+      const date = new Date(cycle.plannedPlantingFrom + 'T12:00:00');
+      date.setDate(date.getDate() - rule.preparationLeadDays);
+      return { calendarId: rule.id, seasonName: rule.seasonName, preparationLeadDays: rule.preparationLeadDays, scheduledOn: localDate(date) };
     });
 }
 

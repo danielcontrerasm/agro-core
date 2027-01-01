@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,6 +43,9 @@ interface PlantingMaterialLotRepository
     where l.farmId = :farmId order by l.id desc
     """)
   List<LotWithBalance> findFarmLots(@Param("farmId") Long farmId);
+
+  @Query("select l from PlantingMaterialLot l where l.cycleId = :cycleId or l.id in :usedLotIds order by l.id")
+  List<PlantingMaterialLot> findCycleLots(@Param("cycleId") Long cycleId, @Param("usedLotIds") Collection<Long> usedLotIds);
 
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query("""

@@ -18,13 +18,16 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -149,6 +152,52 @@ class PhotoApiTest {
       .andExpect(status().isUnsupportedMediaType());
     mvc.perform(multipart("/api/v1/photos").file(new MockMultipartFile("file", "large.jpg", "image/jpeg", new byte[PhotoService.MAX_BYTES + 1])).param("eventId", "14").with(authentication(login())).with(csrf()))
       .andExpect(status().isPayloadTooLarge());
+  }
+
+  @Test
+  void rejectsTruncatedPhotosWithoutStoringThem() throws Exception {
+    for (String format : List.of("png", "jpeg")) {
+      byte[] complete = detailedPhoto(format);
+      for (int percent : List.of(1, 10, 50, 90, 99)) {
+        var truncated = Arrays.copyOf(complete, Math.max(1, complete.length * percent / 100));
+        uploadBytes(format, truncated).andExpect(status().isUnsupportedMediaType());
+      }
+    }
+    assertThat(queries.value("SELECT COUNT(*) FROM photo_asset", Long.class)).isZero();
+  }
+
+  @Test
+  void corruptPhotosNeverCauseAServerError() throws Exception {
+    var random = new Random(7);
+    for (String format : List.of("png", "jpeg")) {
+      byte[] complete = detailedPhoto(format);
+      for (int attempt = 0; attempt < 300; attempt++) {
+        var corrupt = complete.clone();
+        for (int change = 0; change < 1 + attempt % 8; change++) {
+          int limit = attempt % 2 == 0 ? Math.min(corrupt.length, 700) : corrupt.length;
+          corrupt[random.nextInt(limit)] = (byte) random.nextInt(256);
+        }
+        int status = uploadBytes(format, corrupt).andReturn().getResponse().getStatus();
+        assertThat(status).as("%s attempt %d", format, attempt).isIn(200, 400, 413, 415);
+      }
+    }
+  }
+
+  private ResultActions uploadBytes(String format, byte[] bytes) throws Exception {
+    return mvc.perform(multipart("/api/v1/photos").file(new MockMultipartFile("file", "campo." + format, "image/" + format, bytes))
+      .param("inspectionId", "30").with(authentication(login())).with(csrf()));
+  }
+
+  private static byte[] detailedPhoto(String format) throws IOException {
+    var image = new BufferedImage(160, 120, BufferedImage.TYPE_INT_RGB);
+    for (int x = 0; x < image.getWidth(); x++) {
+      for (int y = 0; y < image.getHeight(); y++) {
+        image.setRGB(x, y, (x * 31 + y * y * 17) & 0xffffff);
+      }
+    }
+    var output = new ByteArrayOutputStream();
+    ImageIO.write(image, format, output);
+    return output.toByteArray();
   }
 
   @Test void samplePhotosPersistAndRespectFarmMembershipAndWritePermissions() throws Exception {

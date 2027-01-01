@@ -240,6 +240,93 @@ class FertilizationOccurrencePostgresTest {
       .isEqualByComparingTo("16");
   }
 
+  @Test
+  void correctingAnApplicationKeepsTheOriginalMovementAndReconcilesStockAndCost() throws Exception {
+    String applications = planPath() + "/applications";
+    var request = application(firstTaskId, "4", UUID.randomUUID());
+    var original = body(send(post(applications), worker, request).andExpect(status().isCreated()));
+    long movementId = original.path("inventoryMovementId").asLong();
+    String corrections = "/api/v1/fertilization/applications/" + original.path("id").asLong() + "/corrections";
+    var correction = Map.of("operationId", UUID.randomUUID(), "version", 0, "quantity", 3, "reason", "La bitácora registra 3 kg");
+    send(post(corrections), worker, correction).andExpect(status().isForbidden());
+    send(post(corrections), outsider, correction).andExpect(status().isForbidden());
+    send(post(corrections), supervisor, correction).andExpect(status().isCreated())
+      .andExpect(jsonPath("$.quantity").value(3))
+      .andExpect(jsonPath("$.version").value(1))
+      .andExpect(jsonPath("$.inventoryMovementId").value(movementId))
+      .andExpect(jsonPath("$.corrections[0].previousQuantity").value(4))
+      .andExpect(jsonPath("$.corrections[0].quantity").value(3))
+      .andExpect(jsonPath("$.corrections[0].reason").value("La bitácora registra 3 kg"))
+      .andExpect(jsonPath("$.corrections[0].correctedBy").value(supervisor.id()))
+      .andExpect(jsonPath("$.corrections[0].costCop").doesNotExist());
+    send(post(corrections), supervisor, correction).andExpect(status().isCreated()).andExpect(jsonPath("$.corrections.length()").value(1));
+    assertStockAndCost("13", "750");
+    assertThat(queries.value("SELECT quantity FROM inventory_movement WHERE id = ? AND direction = 'OUT'", BigDecimal.class, movementId))
+      .isEqualByComparingTo("4");
+    assertThat(queries.value("""
+      SELECT m.quantity FROM fertilization_application_correction c JOIN inventory_movement m ON m.id = c.inventory_movement_id
+      WHERE c.application_id = ? AND m.direction = 'IN'
+      """, BigDecimal.class, original.path("id").asLong())).isEqualByComparingTo("1");
+    assertThat(queries.value("SELECT notes FROM field_event WHERE id = ?", String.class, original.path("eventId").asLong()))
+      .contains("4 kg").endsWith("Corrección: 3 kg");
+    send(post(applications), worker, request).andExpect(status().isCreated())
+      .andExpect(jsonPath("$.id").value(original.path("id").asLong())).andExpect(jsonPath("$.quantity").value(3));
+
+    queries.execute("UPDATE inventory_lot SET unit_cost_cop = 999 WHERE id = ?", lotId);
+    var increase = Map.of("operationId", UUID.randomUUID(), "version", 1, "quantity", "5.5", "reason", "Segunda revisión");
+    send(post(corrections), admin, increase).andExpect(status().isCreated())
+      .andExpect(jsonPath("$.costCop").value(1375)).andExpect(jsonPath("$.corrections[0].previousCostCop").value(750))
+      .andExpect(jsonPath("$.corrections[1].quantity").value(3));
+    assertStockAndCost("10.5", "1375");
+    getAs("/api/v1/fertilization?farmId=" + farmId, admin).andExpect(status().isOk())
+      .andExpect(jsonPath("$.plans[0].appliedQuantity").value(5.5))
+      .andExpect(jsonPath("$.plans[0].tasks[0].pendingQuantity").value(4.5))
+      .andExpect(jsonPath("$.applications[0].corrections.length()").value(2));
+  }
+
+  @Test
+  void rejectsCorrectionsThatAreStaleUnjustifiedOrBeyondThePlanAndTheStock() throws Exception {
+    var original = body(send(post(planPath() + "/applications"), worker, application(firstTaskId, "4", UUID.randomUUID()))
+      .andExpect(status().isCreated()));
+    String corrections = "/api/v1/fertilization/applications/" + original.path("id").asLong() + "/corrections";
+    correct(corrections, 0, "3", " ").andExpect(status().isBadRequest());
+    correct(corrections, 0, "0", "Sin ejecución").andExpect(status().isBadRequest());
+    correct(corrections, 0, "4", "Sin cambio").andExpect(status().isBadRequest());
+    correct(corrections, 0, "10.1", "Supera el plan").andExpect(status().isBadRequest());
+    correct(corrections, 1, "3", "Versión anterior").andExpect(status().isConflict());
+    correct("/api/v1/fertilization/applications/0/corrections", 0, "3", "No existe").andExpect(status().isNotFound());
+    queries.execute("UPDATE inventory_lot SET balance = 1 WHERE id = ?", lotId);
+    correct(corrections, 0, "6", "Supera el lote").andExpect(status().isConflict())
+      .andExpect(jsonPath("$.detail").value("La cantidad supera las existencias del lote."));
+  }
+
+  @Test
+  void cancelingAgainAfterACorrectionKeepsTheBalanceAlreadyCanceled() throws Exception {
+    var original = body(send(post(planPath() + "/applications"), worker, application(firstTaskId, "4", UUID.randomUUID()))
+      .andExpect(status().isCreated()));
+    String corrections = "/api/v1/fertilization/applications/" + original.path("id").asLong() + "/corrections";
+    String cancelPath = occurrencePath(firstTaskId) + "/cancel-balance";
+    long version = body(send(post(cancelPath), supervisor, Map.of("operationId", UUID.randomUUID(),
+      "version", queries.value("SELECT version FROM farm_task WHERE id = ?", Long.class, firstTaskId), "reason", "Fin del ciclo"))
+      .andExpect(status().isOk())).path("version").asLong();
+    correct(corrections, 0, "5", "El saldo ya se canceló").andExpect(status().isBadRequest());
+    correct(corrections, 0, "3", "Bitácora revisada").andExpect(status().isCreated());
+    send(post(cancelPath), supervisor, Map.of("operationId", UUID.randomUUID(), "version", version, "reason", "Ajuste del saldo"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.appliedQuantity").value(3))
+      .andExpect(jsonPath("$.canceledQuantity").value(7)).andExpect(jsonPath("$.pendingQuantity").value(0));
+  }
+
+  private ResultActions correct(String path, long version, String quantity, String reason) throws Exception {
+    return send(post(path), supervisor,
+      Map.of("operationId", UUID.randomUUID(), "version", version, "quantity", quantity, "reason", reason));
+  }
+
+  private void assertStockAndCost(String balance, String cost) {
+    assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id = ?", BigDecimal.class, lotId)).isEqualByComparingTo(balance);
+    assertThat(queries.value("SELECT SUM(amount) FROM farm_financial_entry WHERE farm_id = ?", BigDecimal.class, farmId))
+      .isEqualByComparingTo(cost);
+  }
+
   private Application application(long taskId, String quantity, UUID operationId) {
     return new Application(Instant.now().minusSeconds(60), new BigDecimal(quantity), new BigDecimal("0.4"),
       "Manual", lotId, "Aplicación QA", taskId, operationId);

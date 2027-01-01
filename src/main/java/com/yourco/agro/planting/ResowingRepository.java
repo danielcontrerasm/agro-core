@@ -30,6 +30,12 @@ interface ResowingRepository extends JpaRepository<PlantingResowing, Long> {
   @Query(RESOWING_VIEW + " where r.id = :resowingId")
   Optional<ResowingView> findResowing(@Param("resowingId") Long resowingId);
 
+  @Query("""
+    select r from PlantingResowing r join PlantingEstablishmentCheck s on s.id = r.checkId
+    where s.cycleId = :cycleId order by r.id
+    """)
+  List<PlantingResowing> findCycleResowings(@Param("cycleId") Long cycleId);
+
   @Query("select r.checkId from PlantingResowing r where r.id = :resowingId")
   Optional<Long> findCheckId(@Param("resowingId") Long resowingId);
 

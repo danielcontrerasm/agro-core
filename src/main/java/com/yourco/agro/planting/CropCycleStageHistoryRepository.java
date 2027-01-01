@@ -21,15 +21,18 @@ interface CropCycleStageHistoryRepository extends JpaRepository<CropCycleStageHi
                                    Limit limit);
 
   // A later closure does not count while field work dated after it is still on record.
+  // Creating a cycle records its planned start as PLANNED. While that date is ahead it is a plan, not an observation.
   @Query("""
     select case when count(*) > 0 then true else false end
     from CropCycleStageHistory s
     where s.cycleId = :cycleId and s.observedOn > :observedOn
+      and not (s.stage = 'PLANNED' and s.observedOn > :today)
       and (s.stage <> 'CLOSED' or not exists (
         select 1 from PlantingCycleFieldDate d where d.cycleId = s.cycleId and d.executedOn > s.observedOn
       ))
     """)
-  boolean hasLaterObservation(@Param("cycleId") Long cycleId, @Param("observedOn") LocalDate observedOn);
+  boolean hasLaterObservation(@Param("cycleId") Long cycleId, @Param("observedOn") LocalDate observedOn,
+                              @Param("today") LocalDate today);
 
   @Query("""
     select case when count(*) > 0 then true else false end

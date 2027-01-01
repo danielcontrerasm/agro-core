@@ -4,8 +4,8 @@ import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
 import type { CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
-import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus } from './preventive';
-import type { HarvestForecast, ProductionRecord, ProductionUnit } from './production';
+import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
+import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
 import { reportQuery, type FarmReport, type FinanceReport, type ReportFilters } from './farm-report';
@@ -56,8 +56,21 @@ function requireReport<T extends { farmId: number; from: string; until: string }
   return report;
 }
 
+function irrigationPageQuery(farmId: number, sectorId: string, limit: number, cursor?: string) {
+  return new URLSearchParams({ farmId: String(farmId), limit: String(limit), ...(sectorId && { sectorId }), ...(cursor && { cursor }) });
+}
+
 export const api = {
-  irrigation: (farmId: number) => request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}`),
+  // With summaryDate, plans and executions carry only what the summary of that day needs, not the whole history.
+  irrigation: (farmId: number, summaryDate: string) =>
+    request<import('./irrigation').IrrigationData>(`/irrigation?farmId=${farmId}&summaryDate=${summaryDate}`),
+  irrigationDay: (farmId: number, summaryDate: string) => request<Pick<import('./irrigation').IrrigationData, 'plans' | 'executions'>>(
+    `/irrigation?farmId=${farmId}&include=PLANS,EXECUTIONS&summaryDate=${summaryDate}`),
+  irrigationPlans: (farmId: number, sectorId: string, limit: number, cursor?: string) =>
+    request<import('./irrigation').IrrigationPlanPage>(`/irrigation/plans?${irrigationPageQuery(farmId, sectorId, limit, cursor)}`),
+  irrigationPlan: (planId: number) => request<import('./irrigation').IrrigationPlan>(`/irrigation/plans/${planId}`),
+  irrigationExecutions: (farmId: number, sectorId: string, limit: number, cursor?: string) =>
+    request<import('./irrigation').IrrigationExecutionPage>(`/irrigation/executions?${irrigationPageQuery(farmId, sectorId, limit, cursor)}`),
   // The full listing carries the whole irrigation history. The alerts only need these two collections.
   irrigationAlertSources: (farmId: number) => request<Pick<import('./irrigation').IrrigationData, 'sectors' | 'waterBalances'>>(
     `/irrigation?farmId=${farmId}&include=SECTORS,WATER_BALANCES`),
@@ -66,15 +79,18 @@ export const api = {
   irrigationUpdate: <T,>(path: string, payload: unknown) => request<T>(`/irrigation/${path}`, 'PATCH', payload),
   fertilization: (farmId: number) => request<import('./fertilization').FertilizationData>(`/fertilization?farmId=${farmId}`),
   fertilizerAction: <T,>(path: string, payload?: unknown) => request<T>(`/fertilization/${path}`, 'POST', payload),
-  nutrientProfiles: (farmId: number) => request<import('./fertilization').NutrientReferenceProfile[]>(`/fertilization/profiles?farmId=${farmId}`),
-  fertilizerProducts: (farmId: number) => request<import('./fertilization').FertilizerProduct[]>(`/fertilization/products?farmId=${farmId}`),
+  nutrientProfiles: (farmId: number) => request<import('./fertilization').NutrientReferenceProfile[]>(`/fertilization/profiles?farmId=${farmId}&includeInactive=true`),
+  fertilizerProducts: (farmId: number) => request<import('./fertilization').FertilizerProduct[]>(`/fertilization/products?farmId=${farmId}&includeInactive=true`),
   planting: (farmId: number) => request<import('./planting').PlantingData>(`/planting?farmId=${farmId}`),
+  plantingTimeline: (cycleId: number) => request<import('./planting-timeline').TimelineEntry[]>(`/planting/cycles/${cycleId}/timeline`),
+  plantingPreparation: (cycleId: number) => request<import('./planting').Preparation>(`/planting/cycles/${cycleId}/preparation-task`),
   plantingAssignees: (farmId: number) => request<Pick<Member, 'userId' | 'name'>[]>(`/tasks/assignees?farmId=${farmId}`),
   productionRecords: (farmId: number, params = '') => request<ProductionRecord[]>(`/monitoring-records?farmId=${farmId}&recordType=HARVEST${params}`),
   harvestForecast: (farmId: number, crop: string, yieldUnit: ProductionUnit) =>
     request<HarvestForecast>(`/analytics/harvest-forecasts?${new URLSearchParams({ farmId: String(farmId), crop, yieldUnit })}`),
   createProductionRecord: (payload: unknown) => request<ProductionRecord>('/monitoring-records', 'POST', payload),
   updateProductionRecord: (id: number, payload: unknown) => request<ProductionRecord>(`/monitoring-records/${id}`, 'PATCH', payload),
+  harvestCorrections: (id: number) => request<HarvestCorrection[]>(`/monitoring-records/${id}/corrections`),
   plantingAction: <T,>(path: string, payload?: unknown) => request<T>(`/planting/${path}`, 'POST', payload),
   photos: (target: PhotoTarget) => request<Photo[]>(`/photos?${photoQuery(target)}`),
   uploadPhoto: (target: PhotoTarget, blob: Blob, name: string) => {
@@ -85,6 +101,7 @@ export const api = {
   createSanitaryProblem: (payload: unknown) => request<SanitaryProblem>('/phytosanitary-problems', 'POST', payload),
   updateSanitaryProblem: (code: string, payload: unknown) => request<SanitaryProblem>(`/phytosanitary-problems/${encodeURIComponent(code)}`, 'PATCH', payload),
   inspections: (farmId: number) => request<Inspection[]>(`/inspections?farmId=${farmId}`),
+  inspection: (id: number) => request<Inspection>(`/inspections/${id}`),
   createInspection: (payload: NewInspection) => request<Inspection>('/inspections', 'POST', payload),
   inspectionReviews: (id: number) => request<InspectionReviewEntry[]>(`/inspections/${id}/reviews`),
   reviewInspection: (id: number, payload: InspectionReview) => request<Inspection>(`/inspections/${id}`, 'PATCH', payload),
@@ -95,9 +112,13 @@ export const api = {
   addInspectionEvidence: (id: number, payload: NewEvidence) => request<InspectionEvidence>(`/inspections/${id}/evidence`, 'POST', payload),
   preventiveMeasures: (farmId: number) => request<PreventiveMeasureTemplate[]>(`/preventive-measures?farmId=${farmId}`),
   createPreventiveMeasure: (payload: unknown) => request<PreventiveMeasureTemplate>('/preventive-measures', 'POST', payload),
+  updatePreventiveMeasure: (id: number, payload: unknown) => request<PreventiveMeasureTemplate>(`/preventive-measures/${id}`, 'PUT', payload),
+  deactivatePreventiveMeasure: (id: number) => request<void>(`/preventive-measures/${id}`, 'DELETE'),
   preventiveAssignments: (farmId: number, status?: PreventiveAssignmentStatus) => request<PreventiveAssignment[]>(`/preventive-assignments?farmId=${farmId}${status ? `&status=${status}` : ''}`),
   createPreventiveAssignment: (payload: unknown) => request<PreventiveAssignment>('/preventive-assignments', 'POST', payload),
   updatePreventiveAssignment: (id: number, payload: unknown) => request<PreventiveAssignment>(`/preventive-assignments/${id}`, 'PATCH', payload),
+  changePreventiveAssignee: (id: number, assignedToUserId: number, version: number) => request<PreventiveAssignment>(`/preventive-assignments/${id}/assignee`, 'PUT', { assignedToUserId, version }),
+  preventiveAssigneeChanges: (id: number) => request<PreventiveAssigneeChange[]>(`/preventive-assignments/${id}/assignee-changes`),
   preventiveEvidence: (id: number) => request<PreventiveEvidence[]>(`/preventive-assignments/${id}/evidence`),
   addPreventiveEvidence: (id: number, payload: unknown) => request<PreventiveEvidence>(`/preventive-assignments/${id}/evidence`, 'POST', payload),
   me: () => request<Profile>('/auth/me'),
@@ -118,6 +139,10 @@ export const api = {
     request<EventPage>(`/events/history?${eventHistoryQuery(farmId, filters, limit, cursor)}`),
   tasks: () => request<Task[]>('/tasks'),
   updateTask: (task: Task, status: Task['status'], notes: string) => request<Task>(`/tasks/${task.id}`, 'PATCH', { status, notes, version: task.version }),
+  taskChanges: (id: string) => request<import('./task-changes').TaskChangeHistory>(`/tasks/${id}/changes`),
+  replanTask: (task: Task, { date, time, assigneeId, fieldId, blockId }: import('./task-changes').TaskPlan, reason: string) =>
+    request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
+  cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),

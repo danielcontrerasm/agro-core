@@ -6,6 +6,8 @@ import { AppContext } from './context';
 import { api, ApiError } from './lib/api';
 import { demoData, demoProfile, demoTasks, readDemo, saveDemo } from './lib/demo';
 import { localDate, roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
+import { changeDemoTask } from './lib/task-changes';
+import type { TaskPlan } from './lib/task-changes';
 import type { FarmData, Mode, Page, Profile, Role, Task } from './lib/types';
 import { Empty, Logo, Loading, Panel } from './components/ui';
 import PageLoadBoundary from './components/PageLoadBoundary';
@@ -184,10 +186,13 @@ export default function App() {
     });
   }, [loadLive]);
 
+  // Other pages load their own data when they open, so they still need the full reload.
+  const reloadAfterChange = () => loadLive(undefined, page === 'reports');
+
   async function create(resource: string, payload: Record<string, unknown>) {
     if (mode === 'live') {
       const saved = await api.create<{ id: number }>(resource, payload);
-      try { await loadLive(); }
+      try { await reloadAfterChange(); }
       catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Cierra este formulario y pulsa Actualizar; no repitas la creación.'); }
       return saved.id;
     }
@@ -223,7 +228,7 @@ export default function App() {
     }
     if (mode === 'live') {
       await api.remove(resource, id);
-      try { await loadLive(); }
+      try { await reloadAfterChange(); }
       catch { throw new Error('El registro se eliminó, pero no se pudo actualizar la vista. Pulsa Actualizar para consultar el estado actual.'); }
       return;
     }
@@ -326,8 +331,15 @@ export default function App() {
     return saved;
   }
 
+  async function changeTask(task: Task, reason: string, location: string, plan?: TaskPlan) {
+    const saved = mode === 'demo' ? changeDemoTask(task, reason, profile.user.name, location, plan)
+      : plan ? await api.replanTask(task, plan, reason) : await api.cancelTask(task, reason);
+    (mode === 'live' ? setLiveTasks : setTasks)(previous => previous.map(item => item.id === saved.id ? saved : item));
+  }
+
   const visitTasks = useMemo(() => mode === 'demo' ? demoVisitTasks(farmId) : [], [mode, farmId, visitWorkRevision]);
-  const visibleTasks = mode === 'live' ? liveTasks.filter(task => task.farmId === farmId) : [...tasks, ...visitTasks];
+  const allTasks = mode === 'live' ? liveTasks.filter(task => task.farmId === farmId) : [...tasks, ...visitTasks];
+  const visibleTasks = allTasks.filter(task => !task.canceled);
   const farmTasks = mode === 'live' ? visibleTasks : visibleTasks.filter(task => task.farmId === farmId || (!task.farmId && data.blocks.some(block => block.id === task.blockId)));
   const workdayTasks = todayTasks(farmTasks, date, mode === 'demo' && role === 'WORKER' ? profile.user.name : undefined);
   const pendingTaskCount = workdayTasks.filter(task => task.status !== 'completed' && task.status !== 'review').length;
@@ -340,7 +352,7 @@ export default function App() {
   const replaceEvent = (event: FarmData['events'][number]) => setAllData(previous => ({
     ...previous, events: previous.events.map(current => current.id === event.id ? event : current),
   }));
-  const context = { mode, profile, data, allData, farmId, role, tasks: visibleTasks, date, search, loading, fieldContextId, mapFieldId, mapBlockId, setMapBlockId: selectMapBlock, setDate, setFarmId, setFieldContextId, navigate, notify, openInspection, inspectionTarget, clearInspectionTarget, visitWorkRevision, refreshVisitWork, setTasks, createTask, updateTask, create, replaceEvent, remove, refresh: async (quiet = false) => { if (mode === 'live') await loadLive(undefined, quiet); }, connect: () => setAuthOpen(true), setDemoRole, resetDemo };
+  const context = { mode, profile, data, allData, farmId, role, tasks: visibleTasks, date, search, loading, fieldContextId, mapFieldId, mapBlockId, setMapBlockId: selectMapBlock, setDate, setFarmId, setFieldContextId, navigate, notify, openInspection, inspectionTarget, clearInspectionTarget, visitWorkRevision, refreshVisitWork, setTasks, createTask, updateTask, canceledTasks: allTasks.filter(task => task.canceled), replanTask: (task: Task, plan: TaskPlan, reason: string, location: string) => changeTask(task, reason, location, plan), cancelTask: (task: Task, reason: string, location: string) => changeTask(task, reason, location), create, replaceEvent, remove, refresh: async (quiet = false) => { if (mode === 'live') await loadLive(undefined, quiet); }, connect: () => setAuthOpen(true), setDemoRole, resetDemo };
   const currentFarm = allData.farms.find(farm => farm.id === farmId);
   const isFarmAdministration = page === 'workers' || page === 'inventory' || page === 'costs';
   const pageLabel = navigation.find(item => item.id === page)?.label;

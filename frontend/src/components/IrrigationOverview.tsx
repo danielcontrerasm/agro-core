@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { CalendarDays, Clock3, Droplet, Droplets, Gauge, Layers2, Leaf, Maximize2, Plus, Search } from 'lucide-react';
-import { localDate, number } from '../lib/domain';
-import { farmInputInstant } from '../lib/farm-business-date';
+import { number } from '../lib/domain';
+import { farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
 import { moistureUnits } from '../lib/irrigation';
 import type { IrrigationExecution, IrrigationPlan, IrrigationSector, IrrigationInfrastructure, IrrigationMaintenance, MoistureCondition } from '../lib/irrigation';
 import type { FarmData } from '../lib/types';
@@ -28,6 +28,8 @@ type Props = {
   data: FarmData;
   demo: boolean;
   date: string;
+  /** False while the plans and executions of the date are still loading. */
+  dayReady: boolean;
   sectors: IrrigationSector[];
   plans: IrrigationPlan[];
   executions: IrrigationExecution[];
@@ -39,7 +41,7 @@ type Props = {
   canCreate: boolean;
 };
 
-export default function IrrigationOverview({ data, demo, date, sectors, plans, executions, infrastructure, maintenance, alerts, onView, onCreate, canCreate }: Props) {
+export default function IrrigationOverview({ data, demo, date, dayReady, sectors, plans, executions, infrastructure, maintenance, alerts, onView, onCreate, canCreate }: Props) {
   const [fieldId, setFieldId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [query, setQuery] = useState('');
@@ -57,27 +59,27 @@ export default function IrrigationOverview({ data, demo, date, sectors, plans, e
   for (const plan of upcoming) {
     if (!nextBySector.has(plan.sectorId)) nextBySector.set(plan.sectorId, plan);
   }
-  const planSectors = new Map(plans.map(plan => [plan.id, plan.sectorId]));
   const latestBySector = new Map<number, IrrigationExecution>();
   for (const execution of executions) {
-    const sectorId = planSectors.get(execution.planId);
+    const { sectorId } = execution;
     if (sectorId == null) continue;
     const previous = latestBySector.get(sectorId);
     if (!previous || Date.parse(previous.endedAt) < Date.parse(execution.endedAt)) latestBySector.set(sectorId, execution);
   }
 
-  const dayExecutions = executions.filter(execution => localDate(new Date(execution.endedAt)) === date);
+  const dayExecutions = executions.filter(execution => farmDateTimeInput(new Date(execution.endedAt)).slice(0, 10) === date);
   const dayPlans = scheduled.filter(plan => plan.scheduledOn === date);
   const daySectorIds = [...new Set(dayPlans.map(plan => plan.sectorId))];
   const pressure = maintenance.filter(item => item.completedOn === date && item.pressureKpa != null);
   const next = upcoming[0];
+  const dayValue = (value: string) => dayReady ? value : '—';
   const kpis = [
-    { icon: Droplet, tone: 'blue', label: 'Consumo registrado', value: `${number(dayExecutions.reduce((total, item) => total + item.volumeM3, 0), 1)} m³`, note: `${dayExecutions.length} ${dayExecutions.length === 1 ? 'ejecución' : 'ejecuciones'} en la fecha` },
-    { icon: CalendarDays, tone: 'green', label: 'Sectores programados', value: `${daySectorIds.length} / ${sectors.length}`, note: 'En la fecha seleccionada' },
-    { icon: Droplets, tone: 'teal', label: 'Volumen pendiente', value: `${number(dayPlans.reduce((total, item) => total + item.volumeM3 - item.actualVolumeM3, 0), 1)} m³`, note: 'Según la programación' },
+    { icon: Droplet, tone: 'blue', label: 'Consumo registrado', value: dayValue(`${number(dayExecutions.reduce((total, item) => total + item.volumeM3, 0), 1)} m³`), note: dayReady ? `${dayExecutions.length} ${dayExecutions.length === 1 ? 'ejecución' : 'ejecuciones'} en la fecha` : 'Sin datos de la fecha' },
+    { icon: CalendarDays, tone: 'green', label: 'Sectores programados', value: dayValue(`${daySectorIds.length} / ${sectors.length}`), note: 'En la fecha seleccionada' },
+    { icon: Droplets, tone: 'teal', label: 'Volumen pendiente', value: dayValue(`${number(dayPlans.reduce((total, item) => total + item.volumeM3 - item.actualVolumeM3, 0), 1)} m³`), note: 'Según la programación' },
     { icon: Gauge, tone: 'blue', label: 'Presión registrada', value: pressure.length ? `${number(pressure.reduce((total, item) => total + (item.pressureKpa ?? 0), 0) / pressure.length, 1)} kPa` : '—', note: pressure.length ? 'Promedio de mantenimiento' : 'Sin mediciones en la fecha' },
     { icon: Clock3, tone: 'gold', label: 'Próximo riego', value: next?.scheduledTime.slice(0, 5) ?? '—', note: next ? `${sectorsById.get(next.sectorId)?.name ?? ''} · ${next.scheduledOn}` : 'Sin programación futura' },
-    { icon: Leaf, tone: 'green', label: 'Área programada', value: `${number(daySectorIds.reduce((total, id) => total + (sectorsById.get(id)?.areaHa ?? 0), 0), 1)} ha`, note: 'En la fecha seleccionada' },
+    { icon: Leaf, tone: 'green', label: 'Área programada', value: dayValue(`${number(daySectorIds.reduce((total, id) => total + (sectorsById.get(id)?.areaHa ?? 0), 0), 1)} ha`), note: 'En la fecha seleccionada' },
   ];
   const statusFor = (sector: IrrigationSector) => {
     if (sector.condition === 'BELOW_RANGE' || sector.condition === 'ABOVE_RANGE') return sector.condition;

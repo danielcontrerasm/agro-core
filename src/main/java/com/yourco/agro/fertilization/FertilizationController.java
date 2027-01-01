@@ -22,12 +22,38 @@ public class FertilizationController {
     this.occurrences = occurrences;
   }
   @GetMapping public Map<String,Object> list(@RequestParam long farmId) { return service.list(farmId); }
-  @GetMapping("/profiles") public java.util.List<Map<String,Object>> profiles(@RequestParam long farmId) { return service.profiles(farmId); }
+  @GetMapping("/profiles") public java.util.List<Map<String,Object>> profiles(@RequestParam long farmId,
+      @RequestParam(defaultValue = "false") boolean includeInactive) { return service.profiles(farmId, includeInactive); }
   @PostMapping("/profiles") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> profile(@Valid @RequestBody Profile request) { return service.createProfile(request); }
-  @GetMapping("/products") public java.util.List<Map<String,Object>> products(@RequestParam long farmId) { return service.products(farmId); }
+  @PutMapping("/profiles/{id}")
+  public Map<String,Object> updateProfile(@PathVariable long id, @Valid @RequestBody ProfileUpdate request) {
+    return service.updateProfile(id, request);
+  }
+  @PostMapping("/profiles/{id}/deactivate")
+  public Map<String,Object> deactivateProfile(@PathVariable long id, @Valid @RequestBody CatalogRevision request) {
+    return service.setProfileActive(id, request.revision(), false);
+  }
+  @PostMapping("/profiles/{id}/activate")
+  public Map<String,Object> activateProfile(@PathVariable long id, @Valid @RequestBody CatalogRevision request) {
+    return service.setProfileActive(id, request.revision(), true);
+  }
+  @GetMapping("/products") public java.util.List<Map<String,Object>> products(@RequestParam long farmId,
+      @RequestParam(defaultValue = "false") boolean includeInactive) { return service.products(farmId, includeInactive); }
   @PostMapping("/products") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> product(@Valid @RequestBody Product request) { return service.createProduct(request); }
+  @PutMapping("/products/{id}")
+  public Map<String,Object> updateProduct(@PathVariable long id, @Valid @RequestBody ProductUpdate request) {
+    return service.updateProduct(id, request);
+  }
+  @PostMapping("/products/{id}/deactivate")
+  public Map<String,Object> deactivateProduct(@PathVariable long id, @Valid @RequestBody CatalogRevision request) {
+    return service.setProductActive(id, request.revision(), false);
+  }
+  @PostMapping("/products/{id}/activate")
+  public Map<String,Object> activateProduct(@PathVariable long id, @Valid @RequestBody CatalogRevision request) {
+    return service.setProductActive(id, request.revision(), true);
+  }
   @PostMapping("/analyses") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> analysis(@Valid @RequestBody Analysis request) { return service.createAnalysis(request); }
   @PostMapping("/analyses/{id}/review") public Map<String,Object> review(@PathVariable long id,@Valid @RequestBody Review request) { return service.review(id,request); }
@@ -52,6 +78,10 @@ public class FertilizationController {
   }
   @PostMapping("/plans/{id}/applications") @ResponseStatus(HttpStatus.CREATED)
   public Map<String,Object> apply(@PathVariable long id,@Valid @RequestBody Application request) { return service.apply(id,request); }
+  @PostMapping("/applications/{id}/corrections") @ResponseStatus(HttpStatus.CREATED)
+  public Map<String,Object> correctApplication(@PathVariable long id, @Valid @RequestBody ApplicationCorrectionRequest request) {
+    return service.correctApplication(id, request);
+  }
   @GetMapping("/plans/{id}/coverage")
   public PlanCoverage getPlanCoverage(@PathVariable long id, @RequestParam(required = false) Long taskId) {
     return coverage.getPlanCoverage(id, taskId);

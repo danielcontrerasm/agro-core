@@ -12,12 +12,12 @@ export interface SoilResult { nutrient: Nutrient; value: number; unit: keyof typ
 export interface NutrientReview { decision: 'CONFIRMED' | 'REQUIRES_FOLLOWUP' | 'REJECTED'; notes: string; reviewedBy: number; reviewedAt: string }
 export interface Analysis { id: number; blockId: number; sampleType: 'SOIL' | 'FOLIAR'; sampledOn: string; laboratory: string; reference: string; depthCm: number; latitude?: number; longitude?: number; results: SoilResult[]; notes?: string; createdBy: number; hasReport?: boolean; reportData?: string; interpretations?: NutrientInterpretation[]; review?: NutrientReview }
 export type NutrientStatus = 'LOW' | 'ADEQUATE' | 'HIGH' | 'UNKNOWN';
-export interface NutrientRange { nutrient: Nutrient; unit: keyof typeof units; method?: string | null; lower: number; upper: number }
-export interface NutrientReferenceProfile { id: number | string; farmId?: number; name: string; crop?: string; variety?: string; cropAliases?: readonly string[]; version: string; sampleType: Analysis['sampleType']; source: string; ranges: readonly NutrientRange[]; active?: boolean }
+export interface NutrientRange { nutrient: Nutrient; unit: keyof typeof units; method?: string | null; lower: number; upper: number; lowerBound?: number; upperBound?: number }
+export interface NutrientReferenceProfile { id: number | string; farmId?: number; name: string; crop?: string; variety?: string; cropAliases?: readonly string[]; version: string; sampleType: Analysis['sampleType']; source: string; ranges: readonly NutrientRange[]; active?: boolean; revision?: number }
 export interface NutrientInterpretation { nutrient: Nutrient; value: number; unit: keyof typeof units; status: NutrientStatus; label: string; reason: string; profileId?: string | number; profileName?: string; profileVersion?: string; source?: string; requiresTechnicalReview: true }
 export interface InterpretationSummary { interpretations: NutrientInterpretation[]; low: number; adequate: number; high: number; unknown: number; attention: number }
 export interface Followup { id: number; analysisId?: number; observations: string; reviewedBy: number; reviewedAt: string }
-export interface FertilizerProduct { id: number; farmId: number; code: string; name: string; composition: string; defaultDoseUnit: keyof typeof doseUnits; notes?: string; active: boolean; createdBy: number; createdAt: string }
+export interface FertilizerProduct { id: number; farmId: number; code: string; name: string; composition: string; defaultDoseUnit: keyof typeof doseUnits; notes?: string; active: boolean; createdBy: number; createdAt: string; revision?: number }
 export interface FertilizationOccurrenceChange {
   operationId: string;
   action: 'RESCHEDULE' | 'CANCEL_BALANCE';
@@ -46,7 +46,18 @@ export interface FertilizationTask {
   history?: FertilizationOccurrenceChange[];
 }
 export interface FertilizationPlan { id: number; blockId: number; analysisId: number; inspectionId?: number; growthStage: string; diagnosis: string; objective: string; product: string; composition: string; dose: number; doseUnit: keyof typeof doseUnits; coverage: number; method: string; scheduledOn: string; scheduledTime: string; assigneeId: number; followUpOn: string; totalQuantity: number; appliedQuantity: number; canceledQuantity?: number; pendingQuantity?: number; status: 'DRAFT' | 'APPROVED' | 'CANCELED'; version: number; taskId?: number; productId?: number; inventoryProductId?: number | null; recurrence?: FertilizerRecurrence; recurrenceUntil?: string; tasks?: FertilizationTask[]; createdBy: number; approvedBy?: number; approvedAt?: string; decisionReason?: string; followups: Followup[] }
-export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; coverageGeometry?: PolygonGeometry | null; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number }
+export interface FertilizationApplication { id: number; planId: number; eventId: number; taskId?: number; occurredAt: string; quantity: number; coverage: number; coverageGeometry?: PolygonGeometry | null; method: string; lot: string; notes?: string; createdBy: number; operationId?: string; inventoryLotId?: number; inventoryMovementId?: number; financialEntryId?: number; costCop?: number; version?: number; corrections?: FertilizationCorrection[] }
+export interface FertilizationCorrection {
+  id: number;
+  previousQuantity: number;
+  quantity: number;
+  reason: string;
+  correctedBy: number;
+  correctedAt: string;
+  inventoryMovementId: number;
+  previousCostCop?: number;
+  costCop?: number;
+}
 export interface FertilizationData { analyses: Analysis[]; plans: FertilizationPlan[]; applications: FertilizationApplication[] }
 export const quantityUnit = (unit: keyof typeof doseUnits) => unit === 'L_HA' || unit === 'ML_PLANT' ? 'L' : 'kg';
 export const coverageUnit = (unit: keyof typeof doseUnits) => unit === 'G_PLANT' || unit === 'ML_PLANT' ? 'plantas' : 'ha';

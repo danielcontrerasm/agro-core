@@ -123,13 +123,22 @@ public class PhotoService {
   private Image decode(MultipartFile file) {
     if (file.isEmpty()) throw error(HttpStatus.BAD_REQUEST, "Selecciona una foto");
     if (file.getSize() > MAX_BYTES) throw error(HttpStatus.PAYLOAD_TOO_LARGE, "Cada foto debe pesar como máximo 10 MB");
-    try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(file.getBytes()))) {
+    try {
+      return decode(file.getBytes());
+    } catch (IOException | IllegalArgumentException exception) {
+      throw unreadable();
+    }
+  }
+
+  private Image decode(byte[] bytes) throws IOException {
+    try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
       var readers = ImageIO.getImageReaders(input);
       if (!readers.hasNext()) throw error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "La foto debe ser JPEG o PNG válido");
       var reader = readers.next();
       try {
         String format = reader.getFormatName().toLowerCase(java.util.Locale.ROOT);
         if (!List.of("jpeg", "jpg", "png").contains(format)) throw error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Solo se admiten fotos JPEG y PNG");
+        if (!format.equals("png") && !hasJpegEnd(bytes)) throw unreadable();
         reader.setInput(input, true, true);
         long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
         if (pixels < 1 || pixels > MAX_PIXELS) throw error(HttpStatus.BAD_REQUEST, "La foto debe tener como máximo 24 megapíxeles");
@@ -140,9 +149,31 @@ public class PhotoService {
         if (output.size() > MAX_BYTES) throw error(HttpStatus.PAYLOAD_TOO_LARGE, "La foto procesada supera los 10 MB");
         return new Image(output.toByteArray(), "image/" + outputFormat);
       } finally { reader.dispose(); }
-    } catch (IOException | IllegalArgumentException exception) {
-      throw error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "No se pudo leer la imagen; selecciona un JPEG o PNG válido");
     }
+  }
+
+  // The decoder fills the missing part of a cut JPEG with gray instead of failing.
+  // Metadata can hold a complete thumbnail, so the end marker is searched after the main image data begins.
+  private static boolean hasJpegEnd(byte[] bytes) {
+    int position = 2;
+    while (position + 3 < bytes.length) {
+      int marker = bytes[position + 1] & 0xff;
+      if ((bytes[position] & 0xff) != 0xff || marker == 0xff) {
+        position++;
+      } else if (marker == 0xda) {
+        break;
+      } else {
+        position += 2 + ((bytes[position + 2] & 0xff) << 8 | bytes[position + 3] & 0xff);
+      }
+    }
+    for (int index = position; index + 1 < bytes.length; index++) {
+      if ((bytes[index] & 0xff) == 0xff && (bytes[index + 1] & 0xff) == 0xd9) return true;
+    }
+    return false;
+  }
+
+  private ResponseStatusException unreadable() {
+    return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "No se pudo leer la imagen; selecciona un JPEG o PNG válido");
   }
 
   private ResponseStatusException error(HttpStatus status, String message) { return new ResponseStatusException(status, message); }

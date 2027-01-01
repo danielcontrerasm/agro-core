@@ -1,7 +1,7 @@
 # Lista de tareas por flujo
 
 Cada flujo se trabaja en este orden, de arriba abajo, y termina con el QA.
-Se desarrolla un flujo a la vez. El detalle de cada código está en
+Los flujos pueden avanzar a la vez en ramas separadas y se integran juntos. El detalle de cada código está en
 [tareas pendientes](tareas-pendientes.md) y el estado de las revisiones en el
 [tablero](flujos-qa.md).
 
@@ -21,12 +21,12 @@ necesita aprobación antes de empezar.
 
 | Orden | Flujo | Tareas | Por comprobar | Avance |
 | ---: | --- | ---: | ---: | --- |
-| 1 | [Riego y sensores](#1-riego-y-sensores) | 13 | 0 | Fallos corregidos, sin fusionar |
-| 2 | [Sanidad vegetal](#2-sanidad-vegetal) | 4 | 3 | Sin empezar |
-| 3 | [Siembra y ciclos](#3-siembra-y-ciclos) | 8 | 3 | Sin empezar |
-| 4 | [Fertilización](#4-fertilización) | 7 | 3 | Sin empezar |
-| 5 | [Cosecha](#5-cosecha) | 8 | 3 | Sin empezar |
-| 6 | [Tareas y prevención](#6-tareas-y-prevención) | 10 | 3 | Sin empezar |
+| 1 | [Riego y sensores](#1-riego-y-sensores) | 8 | 0 | Fallos corregidos; quedan división y funciones nuevas |
+| 2 | [Sanidad vegetal](#2-sanidad-vegetal) | 4 | 0 | Primera tanda hecha |
+| 3 | [Siembra y ciclos](#3-siembra-y-ciclos) | 7 | 0 | Primera tanda hecha |
+| 4 | [Fertilización](#4-fertilización) | 6 | 0 | Primera tanda hecha |
+| 5 | [Cosecha](#5-cosecha) | 7 | 0 | Primera tanda hecha |
+| 6 | [Tareas y prevención](#6-tareas-y-prevención) | 6 | 0 | Primera tanda hecha |
 | 7 | [Inventario, costos y trabajadores](#7-inventario-costos-y-trabajadores) | 5 | 3 | Sin empezar |
 | 8 | [Dashboard, mapas y reportes](#8-dashboard-mapas-y-reportes) | 6 | 3 | Sin empezar |
 | 9 | [Campos, bloques y catálogos](#9-campos-bloques-y-catálogos) | 4 | 3 | Sin empezar |
@@ -51,14 +51,14 @@ necesita aprobación antes de empezar.
 
 **3. Lo pendiente**
 
-- [ ] `RIE-05` · P2 · Filtrar el consumo por fecha en la base
+- [x] `RIE-05` · P2 · Filtrar el consumo por fecha en la base
 
 **4. Lo que puede fallar**
 
-- [ ] `MON-05` · P1 · Rechazar lecturas con fecha futura
-- [ ] `RIE-11` · P2 · Permitir programar mantenimientos futuros
-- [ ] `RIE-12` · P2 · Responder `409` o `400` en lugar de `500`
-- [ ] `MON-06` · P2 · Responder `404` si el sensor no existe
+- [x] `MON-05` · P1 · Rechazar lecturas con fecha futura
+- [x] `RIE-11` · P2 · Permitir programar mantenimientos futuros
+- [x] `RIE-12` · P2 · Responder `409` o `400` en lugar de `500`
+- [x] `MON-06` · P2 · Responder `404` si el sensor no existe
 
 **5. Lo que se optimiza**
 
@@ -98,9 +98,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: visitas y resultados con fechas incoherentes
-- [ ] Comprobar: cierre o anulación simultánea de una inspección
-- [ ] Comprobar: archivos dañados o demasiado grandes
+- [x] Comprobar: visitas y resultados con fechas incoherentes. Resultado: corregido: usaba el día UTC después de las 19:00
+- [x] Comprobar: cierre o anulación simultánea de una inspección. Resultado: el servidor era correcto; se corrigió la pantalla tras un conflicto
+- [x] Comprobar: archivos dañados o demasiado grandes. Resultado: corregido: se rechazan JPEG truncados
 
 **5. Lo que se optimiza**
 
@@ -133,7 +133,7 @@ necesita aprobación antes de empezar.
 - [ ] `SIE-06` · P3 · Generar tareas desde el calendario
 - [ ] `SIE-07` · P3 · Modelar la sucesión
 - [ ] `SIE-08` · P3 · Avisar por mortalidad alta
-- [ ] `SIE-09` · P3 · Reunir el historial del ciclo
+- [x] `SIE-09` · P3 · Reunir el historial del ciclo
 
 **3. Lo pendiente**
 
@@ -141,9 +141,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: saldo de material con dos registros simultáneos
-- [ ] Comprobar: cierre del ciclo con tareas abiertas
-- [ ] Comprobar: fechas fuera de la ventana del ciclo
+- [x] Comprobar: saldo de material con dos registros simultáneos. Resultado: descartado, con pruebas de concurrencia
+- [x] Comprobar: cierre del ciclo con tareas abiertas. Resultado: corregido para ciclos planeados a futuro
+- [x] Comprobar: fechas fuera de la ventana del ciclo. Resultado: corregido: controles y cosechas imposibles responden `400`
 
 **5. Lo que se optimiza**
 
@@ -176,7 +176,7 @@ necesita aprobación antes de empezar.
 - [ ] `FER-07` · P3 · Registrar condiciones de campo y prerrequisitos
 - [ ] `FER-08` · P3 · Seguir la muestra y comparar suelo y foliar
 - [ ] `FER-09` · P3 · Completar la vigencia de los perfiles
-- [ ] `FER-10` · P3 · Editar y desactivar productos y perfiles
+- [x] `FER-10` · P3 · Editar y desactivar productos y perfiles
 
 **3. Lo pendiente**
 
@@ -184,9 +184,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: aplicación repetida por un reintento
-- [ ] Comprobar: existencias insuficientes al aplicar
-- [ ] Comprobar: conversión de unidades de la dosis
+- [x] Comprobar: aplicación repetida por un reintento. Resultado: corregido: la pantalla conserva el identificador del envío
+- [x] Comprobar: existencias insuficientes al aplicar. Resultado: descartado, el servidor lo impide
+- [x] Comprobar: conversión de unidades de la dosis. Resultado: descartado
 
 **5. Lo que se optimiza**
 
@@ -227,14 +227,14 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: fechas de cosecha futuras
-- [ ] Comprobar: sumas con unidades distintas
-- [ ] Comprobar: pronóstico con semanas incompletas
+- [x] Comprobar: fechas de cosecha futuras. Resultado: corregido
+- [x] Comprobar: sumas con unidades distintas. Resultado: corregido: los registros sin unidad no suman
+- [x] Comprobar: pronóstico con semanas incompletas. Resultado: descartado, con prueba
 
 **5. Lo que se optimiza**
 
 - [ ] Medir consultas, tiempo y tamaño de respuesta
-- [ ] `COS-T5` · P2 · Extraer Cosecha de `Operations.tsx`
+- [x] `COS-T5` · P2 · Extraer Cosecha de `Operations.tsx`
 
 **6. Revisar y analizar**
 
@@ -257,15 +257,15 @@ necesita aprobación antes de empezar.
 
 **2. Lo que falta**
 
-- [ ] `TAR-01` · P3 · Reprogramar, reasignar, reubicar y cancelar tareas
+- [x] `TAR-01` · P3 · Reprogramar, reasignar, reubicar y cancelar tareas
 - [ ] `TAR-02` · P3 · Asignar tareas a cuadrillas y surcos
 - [ ] `TAR-03` · P3 · Adjuntar evidencia y consultar el historial
 - [ ] `TAR-04` · P3 · Registrar cantidades y tiempos de ejecución
-- [ ] `PRE-T2` · P3 · Elegir y cambiar responsables
+- [x] `PRE-T2` · P3 · Elegir y cambiar responsables
 - [ ] `PRE-T3` · P3 · Programar medidas recurrentes
 - [ ] `PRE-T4` · P3 · Subir archivos de evidencia
-- [ ] `PRE-T5` · P3 · Conservar la versión de las instrucciones
-- [ ] `PRE-T6` · P3 · Editar y desactivar plantillas desde la pantalla
+- [x] `PRE-T5` · P3 · Conservar la versión de las instrucciones
+- [x] `PRE-T6` · P3 · Editar y desactivar plantillas desde la pantalla
 - [ ] `PRE-T7` · P3 · Relacionar la medida con su resultado sanitario
 
 **3. Lo pendiente**
@@ -274,9 +274,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: cambios de estado no permitidos o simultáneos
-- [ ] Comprobar: tareas de alguien que ya no está en la finca
-- [ ] Comprobar: tareas ajenas visibles para un trabajador
+- [x] Comprobar: cambios de estado no permitidos o simultáneos. Resultado: descartado, con pruebas
+- [x] Comprobar: tareas de alguien que ya no está en la finca. Resultado: descartado
+- [x] Comprobar: tareas ajenas visibles para un trabajador. Resultado: descartado, con pruebas
 
 **5. Lo que se optimiza**
 

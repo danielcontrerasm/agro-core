@@ -154,6 +154,32 @@ class InspectionApiTest {
     mvc.perform(post("/api/v1/inspections").with(authentication(login(1))).contentType("application/json").content(json.writeValueAsString(payload()))).andExpect(status().isForbidden());
   }
 
+  @Test
+  void rejectsVisitDatesOutsideTheCalendarRange() throws Exception {
+    for (var invalid : List.of(Map.of("inspectedAt", "-9999-01-10T12:00:00Z"), Map.of("inspectedAt", "0000-12-31T12:00:00Z"),
+      Map.of("inspectedAt", "0001-01-01T04:00:00Z"), Map.of("nextVisit", "+10000-01-01"), Map.of("nextVisit", "+999999999-12-31"))) {
+      var request = payload();
+      request.putAll(invalid);
+      mvc.perform(post("/api/v1/inspections").with(authentication(login(1))).with(csrf()).contentType("application/json")
+          .content(json.writeValueAsString(request)))
+        .andExpect(status().isBadRequest());
+    }
+    assertThat(queries.value("SELECT COUNT(*) FROM phytosanitary_inspection", Long.class)).isZero();
+  }
+
+  @Test
+  void nextVisitIsComparedWithTheInspectionDayInColombia() throws Exception {
+    var request = payload();
+    // 20:00 on 10 January in Colombia is already 11 January in UTC.
+    request.put("inspectedAt", "2026-01-11T01:00:00Z");
+    request.put("nextVisit", "2026-01-10");
+    create(request);
+    request.put("nextVisit", "2026-01-09");
+    mvc.perform(post("/api/v1/inspections").with(authentication(login(1))).with(csrf()).contentType("application/json")
+        .content(json.writeValueAsString(request)))
+      .andExpect(status().isBadRequest());
+  }
+
   @Test void sanitaryCatalogCanBeManagedWithoutDeletingHistory() throws Exception {
     mvc.perform(post("/api/v1/phytosanitary-problems").with(authentication(login(2))).with(csrf())
         .contentType("application/json").content("{\"farmId\":10,\"code\":\"trips\",\"name\":\"Trips\",\"category\":\"PEST\"}"))

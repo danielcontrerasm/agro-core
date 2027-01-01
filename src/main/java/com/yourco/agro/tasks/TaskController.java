@@ -33,4 +33,23 @@ public class TaskController {
   public TaskDtos.Task update(@PathVariable Long id, @Valid @RequestBody TaskDtos.UpdateRequest request) {
     return tasks.update(id, request);
   }
+
+  @GetMapping("/{id}/changes")
+  @Operation(summary = "Consultar las reprogramaciones y la cancelación de una tarea")
+  public TaskDtos.ChangeHistory listChanges(@PathVariable Long id) { return tasks.listChanges(id); }
+
+  @PostMapping("/{id}/changes")
+  @Operation(summary = "Cambiar fecha, hora, responsable o ubicación de una tarea", description = "Requiere un rol "
+    + "agronómico, un motivo y una tarea pendiente, en curso o bloqueada. Una versión vencida, una tarea cancelada o "
+    + "una que pertenece a un plan, una resiembra o una visita devuelve 409.")
+  public TaskDtos.Task replan(@PathVariable Long id, @Valid @RequestBody TaskDtos.ReplanRequest request) {
+    return tasks.replan(id, request);
+  }
+
+  @PostMapping("/{id}/cancel")
+  @Operation(summary = "Cancelar una tarea con motivo", description = "Aplica las mismas condiciones que la "
+    + "reprogramación. La cancelación es definitiva.")
+  public TaskDtos.Task cancel(@PathVariable Long id, @Valid @RequestBody TaskDtos.CancelRequest request) {
+    return tasks.cancel(id, request);
+  }
 }

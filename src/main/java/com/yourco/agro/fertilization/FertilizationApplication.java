@@ -54,6 +54,9 @@ public class FertilizationApplication {
   @Column(name = "financial_entry_id")
   private Long financialEntryId;
 
+  @Column(name = "version", nullable = false)
+  private Long version = 0L;
+
   @Column(name = "coverage_geom", columnDefinition = "geometry(Polygon,4326)", insertable = false, updatable = false)
   private Polygon coverageGeom;
 
@@ -92,6 +95,9 @@ public class FertilizationApplication {
 
   public Long getFinancialEntryId() { return financialEntryId; }
   public void setFinancialEntryId(Long financialEntryId) { this.financialEntryId = financialEntryId; }
+
+  public Long getVersion() { return version; }
+  public void setVersion(Long version) { this.version = version; }
 
   public Polygon getCoverageGeom() { return coverageGeom; }
   public void setCoverageGeom(Polygon coverageGeom) { this.coverageGeom = coverageGeom; }

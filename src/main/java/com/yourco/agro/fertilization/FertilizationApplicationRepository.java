@@ -15,7 +15,7 @@ interface FertilizationApplicationRepository extends JpaRepository<Fertilization
   String APPLICATION_VIEW = """
     select new com.yourco.agro.fertilization.FertilizationApplicationRepository$ApplicationView(
       a.id, a.planId, a.eventId, a.taskId, a.details, a.createdBy, a.operationId, a.inventoryLotId,
-      a.inventoryMovementId, a.financialEntryId, expense.amount)
+      a.inventoryMovementId, a.financialEntryId, expense.amount, a.version)
     from FertilizationApplication a
     left join FarmFinancialEntry expense on expense.id = a.financialEntryId
     """;
@@ -58,6 +58,7 @@ interface FertilizationApplicationRepository extends JpaRepository<Fertilization
   int linkFinancialEntry(@Param("applicationId") long applicationId, @Param("entryId") long entryId);
 
   record ApplicationView(Long id, Long planId, Long eventId, Long taskId, String details, Long createdBy,
-    UUID operationId, Long inventoryLotId, Long inventoryMovementId, Long financialEntryId, BigDecimal costCop) {
+    UUID operationId, Long inventoryLotId, Long inventoryMovementId, Long financialEntryId, BigDecimal costCop,
+    Long version) {
   }
 }

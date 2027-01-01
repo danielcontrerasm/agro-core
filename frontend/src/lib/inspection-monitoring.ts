@@ -1,5 +1,6 @@
 import { request } from './api';
 import { readDemo, saveDemo } from './demo';
+import { farmDay } from './farm-business-date';
 import type { Inspection } from './inspections';
 
 export interface MonitoringSchedule {
@@ -60,7 +61,7 @@ export const monitoringApi = {
 
 const dayMs = 86_400_000;
 
-export function monitoringDate(date = new Date()) {
+export function monitoringDate(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
@@ -87,13 +88,13 @@ export function saveDemoMonitoringPlans(farmId: number, plans: MonitoringPlanSet
 
 function matches(plan: MonitoringPlanSettings, inspection: Inspection) {
   return plan.farmId === inspection.farmId && plan.blockId === inspection.blockId
-    && plan.problemCode === inspection.problemCode && monitoringDate(new Date(inspection.inspectedAt)) >= plan.startDate;
+    && plan.problemCode === inspection.problemCode && farmDay(new Date(inspection.inspectedAt)) >= plan.startDate;
 }
 
-export function summarizeDemoPlan(plan: MonitoringPlanSettings, records: Inspection[], problemActive: boolean, today = monitoringDate()): MonitoringPlan {
+export function summarizeDemoPlan(plan: MonitoringPlanSettings, records: Inspection[], problemActive: boolean, today = farmDay()): MonitoringPlan {
   const latest = records.filter(record => !record.canceledAt && matches(plan, record))
     .sort((first, second) => Date.parse(second.inspectedAt) - Date.parse(first.inspectedAt) || second.id - first.id)[0];
-  const lastInspectionDate = latest ? monitoringDate(new Date(latest.inspectedAt)) : null;
+  const lastInspectionDate = latest ? farmDay(new Date(latest.inspectedAt)) : null;
   const nextDueDate = !plan.active || !problemActive ? null
     : lastInspectionDate ? followingMonitoringWindow(plan, lastInspectionDate) : plan.startDate;
   return { ...plan, lastInspectionId: latest?.id ?? null, lastInspectionDate, nextDueDate, overdue: nextDueDate != null && nextDueDate < today };

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ArrowRight, CalendarDays, ClipboardCheck, ClipboardList, Download, FilePlus2, FlaskConical, History, Layers3, LayoutDashboard, PackageCheck, Plus, Sprout } from 'lucide-react';
 import { useApp } from '../context';
-import { api, request } from '../lib/api';
+import { api, ApiError, request } from '../lib/api';
 import { saveDemo } from '../lib/demo';
 import { localDate, csvCell, number, statusLabels } from '../lib/domain';
 import { farmBusinessTimeZone, farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
@@ -18,11 +18,12 @@ import FertilizationOverview from '../components/FertilizationOverview';
 import ApplicationLotSelect, { ApplicationProductSelect, useApplicationLots } from '../components/ApplicationLotSelect';
 import FertilizationPlanCoverage, { FertilizationFarmCoverage } from '../components/FertilizationPlanCoverage';
 import FertilizationOccurrenceForm, { type OccurrenceAction } from '../components/FertilizationOccurrenceForm';
+import FertilizationCorrectionForm from '../components/FertilizationCorrectionForm';
 import FertilizationApplicationCoverage, { FertilizationApplicationCoverageMap } from '../components/FertilizationApplicationCoverage';
 import SampleLocationFields, { SampleLocationMap } from '../components/SampleLocationFields';
 import '../fertilization.css';
 
-type Editor = { kind: 'analysis' } | { kind: 'profile' } | { kind: 'product' } | { kind: 'review'; analysis: Analysis } | { kind: 'plan'; sample?: Analysis } | { kind: 'application' | 'approve' | 'cancel' | 'followup'; plan: FertilizationPlan };
+type Editor = { kind: 'analysis' } | { kind: 'profile'; profile?: NutrientReferenceProfile } | { kind: 'product'; product?: FertilizerProduct } | { kind: 'review'; analysis: Analysis } | { kind: 'plan'; sample?: Analysis } | { kind: 'application' | 'approve' | 'cancel' | 'followup'; plan: FertilizationPlan };
 type OccurrenceEditor = { planId: number; taskId: number; action: OccurrenceAction; version: number; operationId: string };
 const empty: FertilizationData = { analyses: [], plans: [], applications: [] };
 const fertilizationTabs = [
@@ -42,6 +43,14 @@ const editorTitles: Record<Editor['kind'], string> = {
   approve: 'Aprobar plan',
   cancel: 'Anular plan',
 };
+function isRejected(failure: unknown): failure is ApiError {
+  return failure instanceof ApiError && failure.status >= 400 && failure.status < 500;
+}
+function editorTitle(editor: Editor) {
+  if (editor.kind === 'profile' && editor.profile) return 'Editar perfil nutricional';
+  if (editor.kind === 'product' && editor.product) return 'Editar producto fertilizante';
+  return editorTitles[editor.kind];
+}
 const shortDate = (date: string, timeZone?: string) => new Date(date.length === 10 ? `${date}T00:00:00` : date).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone });
 const timeLabel = (date: string, timeZone?: string) => new Date(date).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', timeZone });
 const formatCop = (amount: number) => `${number(amount, 2)} COP`;
@@ -121,6 +130,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [choosingApplication, setChoosingApplication] = useState(false);
   const [editor, setEditor] = useState<Editor>();
   const [occurrenceEditor, setOccurrenceEditor] = useState<OccurrenceEditor>();
+  const [correctingId, setCorrectingId] = useState<number>();
   const [detail, setDetail] = useState<Analysis | FertilizationPlan | FertilizationApplication>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -131,6 +141,8 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const [applicationInput, setApplicationInput] = useState<{
     occurredAt: string; lotId?: number; taskId?: number; operationId: string; coverageGeometry?: PolygonGeometry | null;
   }>({ occurredAt: '', operationId: '' });
+  // Operations sent without a confirmed result. Sending one again recovers the record if it was saved.
+  const unconfirmedOperations = useRef(new Map<number, string>());
   const planToApply = editor?.kind === 'application' ? editor.plan : undefined;
   const applicationLots = useApplicationLots(!demo && (planToApply || editor?.kind === 'plan') ? farmId : undefined, {
     productId: planToApply?.inventoryProductId,
@@ -159,6 +171,55 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); }
     finally { setBusy(false); }
   }
+  async function toggleProduct(product: FertilizerProduct) {
+    await action(async () => {
+      const saved = await api.fertilizerAction<FertilizerProduct>(`products/${product.id}/${product.active ? 'deactivate' : 'activate'}`, { revision: product.revision });
+      setProducts(previous => previous.map(item => item.id === saved.id ? saved : item));
+    });
+  }
+  async function toggleProfile(item: NutrientReferenceProfile) {
+    await action(async () => {
+      const saved = await api.fertilizerAction<NutrientReferenceProfile>(`profiles/${item.id}/${item.active ? 'deactivate' : 'activate'}`, { revision: item.revision });
+      setReferenceProfiles(previous => previous.map(profile => profile.id === saved.id ? saved : profile));
+    });
+  }
+  async function saveCorrection(id: number, correction: Record<string, unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      setDetail(await api.fertilizerAction<FertilizationApplication>(`applications/${id}/corrections`, correction).catch(failure => {
+        throw isRejected(failure) ? failure
+          : new Error('No se pudo confirmar si la corrección quedó guardada. Vuelve a guardarla con los mismos datos: si ya se registró, se recupera el mismo registro.');
+      }));
+      setCorrectingId(undefined);
+      notify('Corrección registrada.');
+      const updates = await Promise.allSettled([reload(), app.refresh(true)]);
+      if (updates.some(update => update.status === 'rejected')) setError('La corrección se guardó. Recarga la página para actualizar el plan y los saldos.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveApplication(planId: number, payload: { operationId: string } & Record<string, unknown>) {
+    unconfirmedOperations.current.set(planId, payload.operationId);
+    try {
+      const saved = await api.fertilizerAction<FertilizationApplication>(`plans/${planId}/applications`, payload);
+      unconfirmedOperations.current.delete(planId);
+      return saved;
+    } catch (failure) {
+      if (isRejected(failure)) {
+        // Other rejections, such as an expired session, do not tell whether an earlier attempt was saved.
+        if (failure.status === 409) unconfirmedOperations.current.delete(planId);
+        throw failure;
+      }
+      const current = await api.fertilization(farmId).catch(() => undefined);
+      const saved = current?.applications.find(item => item.planId === planId && item.operationId === payload.operationId);
+      if (saved) {
+        unconfirmedOperations.current.delete(planId);
+        return saved;
+      }
+      throw new Error('No se pudo confirmar si la aplicación quedó guardada. Vuelve a guardarla con los mismos datos: si ya se registró, se recupera el mismo registro.');
+    }
+  }
   const blockLabel = (id: number) => data.blocks.find(block => block.id === id)?.code ?? `Bloque #${id}`;
   const memberName = (id: number) => id === profile.user.id ? profile.user.name : members.find(member => member.userId === id)?.name ?? `Usuario #${id}`;
   const activeBlockFilter = data.blocks.some(block => String(block.id) === blockFilter) ? blockFilter : '';
@@ -182,7 +243,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
       && (manager || task.assigneeId === profile.user.id) && ['pending', 'progress'].includes(task.status));
   }
   function availableOccurrences(plan: FertilizationPlan) {
-    return (plan.tasks ?? []).filter(task => taskCanApply(task.taskId) && remainingForTask(plan, task.taskId) > 0);
+    return (plan.tasks ?? []).filter(task => !task.canceledQuantity && taskCanApply(task.taskId) && remainingForTask(plan, task.taskId) > 0);
   }
   const remaining = planToApply ? remainingForTask(planToApply, applicationInput.taskId) : 0;
   function exportCsv() {
@@ -295,12 +356,21 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
         if (!ranges.length || ranges.some(range => range.lowerBound < 0 || range.upperBound <= range.lowerBound)) throw new Error('Agrega al menos un rango válido; el límite superior debe ser mayor.');
         if (ranges.some(range => !range.method)) throw new Error('Indica el método de laboratorio de cada rango. Solo se interpretan los resultados obtenidos con el mismo método.');
         if (demo) throw new Error('Los perfiles configurables requieren una finca conectada.');
-        const created = await api.fertilizerAction<NutrientReferenceProfile>('profiles', { farmId, name: text('name'), crop: text('crop'), variety: text('variety') || null, sampleType: text('sampleType'), version: text('version'), source: text('source'), ranges });
-        setReferenceProfiles(previous => [created, ...previous]);
+        const payload = { name: text('name'), crop: text('crop'), variety: text('variety') || null, sampleType: text('sampleType'), version: text('version'), source: text('source'), ranges };
+        if (editor.profile) {
+          const saved = await request<NutrientReferenceProfile>(`/fertilization/profiles/${editor.profile.id}`, 'PUT', { ...payload, revision: editor.profile.revision });
+          setReferenceProfiles(previous => previous.map(item => item.id === saved.id ? saved : item));
+        } else {
+          const created = await api.fertilizerAction<NutrientReferenceProfile>('profiles', { farmId, ...payload });
+          setReferenceProfiles(previous => [created, ...previous]);
+        }
       } else if (editor.kind === 'product') {
         if (demo) throw new Error('El catálogo de fertilizantes requiere una finca conectada.');
-        const created = await api.fertilizerAction<FertilizerProduct>('products', { farmId, code: text('code'), name: text('name'), composition: text('composition'), defaultDoseUnit: text('defaultDoseUnit'), notes: text('notes') || null });
-        setProducts(previous => [...previous, created].sort((first, second) => first.name.localeCompare(second.name)));
+        const payload = { code: text('code'), name: text('name'), composition: text('composition'), defaultDoseUnit: text('defaultDoseUnit'), notes: text('notes') || null };
+        const saved = editor.product
+          ? await request<FertilizerProduct>(`/fertilization/products/${editor.product.id}`, 'PUT', { ...payload, revision: editor.product.revision })
+          : await api.fertilizerAction<FertilizerProduct>('products', { farmId, ...payload });
+        setProducts(previous => [...previous.filter(item => item.id !== saved.id), saved].sort((first, second) => first.name.localeCompare(second.name)));
       } else if (editor.kind === 'analysis') {
         const results: SoilResult[] = (Object.keys(nutrientNames) as Nutrient[]).filter(code => text(`value-${code}`) !== '').map(code => ({ nutrient: code, value: numeric(`value-${code}`), unit: text(`unit-${code}`) as SoilResult['unit'], method: text(`method-${code}`) }));
         if (!results.length || results.some(result => !result.method || result.value < 0 || (result.unit === 'PERCENT' && result.value > 100) || (result.nutrient === 'PH' && result.value > 14))) throw new Error('Indica resultados válidos y el método de cada medición.');
@@ -382,7 +452,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
             if (!selectedLot || selectedLot.id !== numeric('inventoryLotId')) throw new Error('Selecciona un lote compatible del inventario.');
             if (payload.quantity > selectedLot.balance + 1e-7) throw new Error('La cantidad supera las existencias del lote.');
             if (applicationInput.coverageGeometry === null) throw new Error('Cierra el perímetro o cancela el dibujo antes de guardar.');
-            application = await api.fertilizerAction<FertilizationApplication>(`plans/${plan.id}/applications`, {
+            application = await saveApplication(plan.id, {
               ...payload, inventoryLotId: selectedLot.id, operationId: applicationInput.operationId, coverageGeometry: applicationInput.coverageGeometry,
             });
             await app.refresh(true).catch(() => setError('La aplicación se guardó. Actualiza la finca para consultar la tarea y el evento.'));
@@ -401,7 +471,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     if (next.kind === 'analysis') setSampleBlockId(Number(activeBlockFilter) || data.blocks[0]?.id);
     if (next.kind === 'application') {
       const today = demo ? localDate() : farmDateTimeInput().slice(0, 10);
-      setApplicationInput({ occurredAt: `${today}T08:00`, operationId: demo ? '' : crypto.randomUUID() });
+      setApplicationInput({ occurredAt: `${today}T08:00`, operationId: demo ? '' : unconfirmedOperations.current.get(next.plan.id) ?? crypto.randomUUID() });
     }
     setDetail(undefined); setError(''); setEditor(next);
   };
@@ -410,10 +480,14 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
   const planSample = editor?.kind === 'plan' ? editor.sample : undefined;
   const blockSelect = <label>Bloque<select name="blockId" required defaultValue={planSample?.blockId ?? (activeBlockFilter || data.blocks[0]?.id)} onChange={editor?.kind === 'analysis' ? event => setSampleBlockId(Number(event.target.value)) : undefined}>{data.blocks.map(block => <option value={block.id} key={block.id}>{block.code} · {block.field.name}{block.areaHa != null && ` · ${number(block.areaHa, 2)} ha`}</option>)}</select></label>;
   const analysisSelect = (required = true) => <label>{required ? 'Análisis de referencia' : 'Nuevo análisis de seguimiento (opcional)'}<select name="analysisId" required={required} defaultValue={planSample?.id ?? ''}><option value="">Seleccionar</option>{analyses.map(sample => <option key={sample.id} value={sample.id}>#{sample.id} · {blockLabel(sample.blockId)} · {sample.sampledOn} · {sample.reference}</option>)}</select></label>;
-  const productSelect = <><label>Producto del catálogo (opcional)<select name="productId" defaultValue=""><option value="">Usar producto escrito en el plan</option>{products.map(product => <option key={product.id} value={product.id}>{product.code} · {product.name} · {doseUnits[product.defaultDoseUnit]}</option>)}</select></label>{products.length > 0 && <Notice>Al seleccionar un producto, el sistema valida la unidad estándar y conserva su composición registrada.</Notice>}</>;
+  const activeProducts = products.filter(product => product.active);
+  const productSelect = <><label>Producto del catálogo (opcional)<select name="productId" defaultValue=""><option value="">Usar producto escrito en el plan</option>{activeProducts.map(product => <option key={product.id} value={product.id}>{product.code} · {product.name} · {doseUnits[product.defaultDoseUnit]}</option>)}</select></label>{activeProducts.length > 0 && <Notice>Al seleccionar un producto, el sistema valida la unidad estándar y conserva su composición registrada.</Notice>}</>;
   const recurrenceFields = <><label>Frecuencia de aplicación<select name="recurrence" defaultValue="NONE">{Object.entries(recurrenceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>{input('Fecha final de recurrencia (opcional)', 'recurrenceUntil', { type: 'date', required: false })}</>;
-  const productFields = <><Notice>Registra la composición y la unidad estándar para reutilizar el producto en planes y evitar variaciones de captura.</Notice>{input('Código interno', 'code')}{input('Nombre comercial', 'name')}{input('Composición declarada (N-P-K y otros)', 'composition') }<label>Unidad estándar de dosis<select name="defaultDoseUnit">{Object.entries(doseUnits).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><label>Notas (opcional)<textarea name="notes" maxLength={4000} /></label></>;
-  const profileFields = <><Notice>Configura rangos validados por el laboratorio o agrónomo responsable. No conviertas estos rangos en una recomendación automática.</Notice>{input('Nombre del perfil', 'name')}{input('Cultivo', 'crop')}{input('Variedad (opcional)', 'variety', { required: false })}<label>Tipo de muestra<select name="sampleType"><option value="SOIL">Suelo</option><option value="FOLIAR">Foliar</option></select></label>{input('Versión', 'version', { value: 'v1' })}{input('Fuente técnica', 'source')}<p>Completa los límites de los nutrientes que este perfil soporte.</p><div className="soil-result-grid">{(Object.entries(nutrientNames) as [Nutrient, string][]).map(([code, label]) => <fieldset key={code}><legend>{label}</legend><label>Unidad<select name={`unit-${code}`} defaultValue={code === 'PH' ? 'PH' : code === 'N' || code === 'OM' ? 'PERCENT' : 'MG_KG'}>{Object.entries(units).filter(([key]) => code === 'PH' ? key === 'PH' : key !== 'PH').map(([key, unit]) => <option key={key} value={key}>{unit}</option>)}</select></label>{input('Método de laboratorio', `method-${code}`, { required: false, maxLength: 150 })}{input('Límite inferior', `lower-${code}`, { type: 'number', min: 0, step: 'any', required: false })}{input('Límite superior', `upper-${code}`, { type: 'number', min: 0, step: 'any', required: false })}</fieldset>)}</div></>;
+  const editedProduct = editor?.kind === 'product' ? editor.product : undefined;
+  const editedProfile = editor?.kind === 'profile' ? editor.profile : undefined;
+  const profileRange = (code: Nutrient) => editedProfile?.ranges.find(range => range.nutrient === code);
+  const productFields = <><Notice>Registra la composición y la unidad estándar para reutilizar el producto en planes y evitar variaciones de captura.</Notice>{editedProduct && <Notice>Los planes ya creados conservan el nombre, la composición y la unidad con los que se registraron.</Notice>}{input('Código interno', 'code', { value: editedProduct?.code, maxLength: 80 })}{input('Nombre comercial', 'name', { value: editedProduct?.name, maxLength: 200 })}{input('Composición declarada (N-P-K y otros)', 'composition', { value: editedProduct?.composition })}<label>Unidad estándar de dosis<select name="defaultDoseUnit" defaultValue={editedProduct?.defaultDoseUnit}>{Object.entries(doseUnits).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><label>Notas (opcional)<textarea name="notes" maxLength={4000} defaultValue={editedProduct?.notes ?? ''} /></label></>;
+  const profileFields = <><Notice>Configura rangos validados por el laboratorio o agrónomo responsable. No conviertas estos rangos en una recomendación automática.</Notice>{editedProfile && <Notice>Los análisis ya interpretados conservan su lectura. Para cambiar el cultivo, la variedad, el tipo de muestra, la fuente o los rangos, indica una versión nueva.</Notice>}{input('Nombre del perfil', 'name', { value: editedProfile?.name })}{input('Cultivo', 'crop', { value: editedProfile?.crop, maxLength: 100 })}{input('Variedad (opcional)', 'variety', { value: editedProfile?.variety, required: false, maxLength: 100 })}<label>Tipo de muestra<select name="sampleType" defaultValue={editedProfile?.sampleType}><option value="SOIL">Suelo</option><option value="FOLIAR">Foliar</option></select></label>{input('Versión', 'version', { value: editedProfile?.version ?? 'v1', maxLength: 50 })}{input('Fuente técnica', 'source', { value: editedProfile?.source, maxLength: 1000 })}<p>Completa los límites de los nutrientes que este perfil soporte.</p><div className="soil-result-grid">{(Object.entries(nutrientNames) as [Nutrient, string][]).map(([code, label]) => <fieldset key={code}><legend>{label}</legend><label>Unidad<select name={`unit-${code}`} defaultValue={profileRange(code)?.unit ?? (code === 'PH' ? 'PH' : code === 'N' || code === 'OM' ? 'PERCENT' : 'MG_KG')}>{Object.entries(units).filter(([key]) => code === 'PH' ? key === 'PH' : key !== 'PH').map(([key, unit]) => <option key={key} value={key}>{unit}</option>)}</select></label>{input('Método de laboratorio', `method-${code}`, { value: profileRange(code)?.method ?? undefined, required: false, maxLength: 150 })}{input('Límite inferior', `lower-${code}`, { value: profileRange(code)?.lowerBound, type: 'number', min: 0, step: 'any', required: false })}{input('Límite superior', `upper-${code}`, { value: profileRange(code)?.upperBound, type: 'number', min: 0, step: 'any', required: false })}</fieldset>)}</div></>;
   const reviewFields = editor?.kind === 'review' ? <><Notice>La revisión queda registrada a nombre de {profile.user.name} y puede actualizarse con nueva evidencia.</Notice><label>Decisión<select name="decision" defaultValue={editor.analysis.review?.decision ?? 'CONFIRMED'}><option value="CONFIRMED">Confirmar interpretación</option><option value="REQUIRES_FOLLOWUP">Requiere seguimiento</option><option value="REJECTED">Rechazar interpretación</option></select></label><label>Notas técnicas<textarea name="reason" required maxLength={4000} defaultValue={editor.analysis.review?.notes ?? ''} /></label></> : null;
   const visibleAnalyses = analyses.filter(sample => selectedBlock(sample.blockId));
   const visiblePlans = plans.filter(plan => selectedBlock(plan.blockId));
@@ -492,7 +566,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
     if (readyToApply.length === 1) open({ kind: 'application', plan: readyToApply[0] });
     else setChoosingApplication(true);
   };
-  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setOccurrenceEditor(undefined); setDetail(record); };
+  const viewRecord = (record: Analysis | FertilizationPlan | FertilizationApplication) => { setError(''); setOccurrenceEditor(undefined); setCorrectingId(undefined); setDetail(record); };
   const currentOccurrence = occurrenceEditor && detail && 'product' in detail && detail.id === occurrenceEditor.planId
     ? detail.tasks?.find(task => task.taskId === occurrenceEditor.taskId) : undefined;
   const hasRescheduledOccurrences = detail && 'product' in detail && detail.tasks?.some(task =>
@@ -633,7 +707,13 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
           </Panel>}
         </aside>
       </div>}
-      {agronomic && !loading && !demo && <aside className="fertilization-catalogs"><Panel title="Perfiles de referencia activos" action={<button className="button small secondary" onClick={() => open({ kind: 'profile' })}>Nuevo perfil</button>}><p className="muted">Los perfiles se aplican por finca, cultivo, variedad y tipo de muestra. La variedad vacía funciona como perfil general del cultivo.</p>{referenceProfiles.length ? <div className="stack-list">{referenceProfiles.map(item => <div className="list-card" key={item.id}><strong>{item.name}</strong><small>{item.crop}{item.variety ? ` · ${item.variety}` : ''} · {item.sampleType} · {item.version} · {item.ranges.length} rangos</small><small>{item.source}</small></div>)}</div> : <p className="muted">No hay perfiles configurados; los análisis aparecerán sin interpretar.</p>}</Panel><Panel title="Catálogo de fertilizantes" action={<button className="button small secondary" onClick={() => open({ kind: 'product' })}>Nuevo producto</button>}><p className="muted">Productos activos con composición y unidad estándar para planes repetibles.</p>{products.length ? <div className="stack-list">{products.map(product => <div className="list-card" key={product.id}><strong>{product.code} · {product.name}</strong><small>{product.composition} · {doseUnits[product.defaultDoseUnit]}</small>{product.notes && <small>{product.notes}</small>}</div>)}</div> : <p className="muted">No hay productos configurados; los planes pueden usar captura libre.</p>}</Panel></aside>}
+      {agronomic && !loading && !demo && <aside className="fertilization-catalogs"><Panel title="Perfiles de referencia" action={<button className="button small secondary" onClick={() => open({ kind: 'profile' })}>Nuevo perfil</button>}><p className="muted">Los perfiles se aplican por finca, cultivo, variedad y tipo de muestra. La variedad vacía funciona como perfil general del cultivo.</p>{referenceProfiles.length ? <div className="stack-list">{referenceProfiles.map(item => <div className="list-card" key={item.id}><strong>{item.name}</strong><small>{item.crop}{item.variety ? ` · ${item.variety}` : ''} · {item.sampleType} · {item.version} · {item.ranges.length} rangos</small><small>{item.source}</small>{item.active === false && <Badge tone="neutral">Inactivo</Badge>}<div className="farm-record-actions">
+        <button type="button" className="text-button" disabled={busy} aria-label={`Editar perfil ${item.name}`} onClick={() => open({ kind: 'profile', profile: item })}>Editar</button>
+        <button type="button" className="text-button" disabled={busy} aria-label={`${item.active ? 'Desactivar' : 'Activar'} perfil ${item.name}`} onClick={() => void toggleProfile(item)}>{item.active ? 'Desactivar' : 'Activar'}</button>
+      </div></div>)}</div> : <p className="muted">No hay perfiles configurados; los análisis aparecerán sin interpretar.</p>}</Panel><Panel title="Catálogo de fertilizantes" action={<button className="button small secondary" onClick={() => open({ kind: 'product' })}>Nuevo producto</button>}><p className="muted">Productos con composición y unidad estándar para planes repetibles. Los inactivos no se ofrecen en planes nuevos.</p>{products.length ? <div className="stack-list">{products.map(product => <div className="list-card" key={product.id}><strong>{product.code} · {product.name}</strong><small>{product.composition} · {doseUnits[product.defaultDoseUnit]}</small>{product.notes && <small>{product.notes}</small>}{!product.active && <Badge tone="neutral">Inactivo</Badge>}<div className="farm-record-actions">
+        <button type="button" className="text-button" disabled={busy} aria-label={`Editar producto ${product.code}`} onClick={() => open({ kind: 'product', product })}>Editar</button>
+        <button type="button" className="text-button" disabled={busy} aria-label={`${product.active ? 'Desactivar' : 'Activar'} producto ${product.code}`} onClick={() => void toggleProduct(product)}>{product.active ? 'Desactivar' : 'Activar'}</button>
+      </div></div>)}</div> : <p className="muted">No hay productos configurados; los planes pueden usar captura libre.</p>}</Panel></aside>}
       {tab !== 'applications' && <Notice>{demo ? 'Los datos iniciales y el perfil de referencia son de demostración.' : 'La interpretación requiere un perfil de referencia activo para el cultivo y el tipo de muestra.'}</Notice>}
       </>}
     </section>
@@ -647,7 +727,7 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
         <button className="button" type="button" onClick={() => { setChoosingApplication(false); setTab('plans'); }}>Ver planes <ArrowRight size={15} /></button>
       </div>}
     </Modal>}
-    {editor && <Modal className="farm-work-modal fertilization-modal" title={editorTitles[editor.kind]}
+    {editor && <Modal className="farm-work-modal fertilization-modal" title={editorTitle(editor)}
       onClose={() => { if (!busy) setEditor(undefined); }} wide={['analysis', 'profile', 'plan', 'application'].includes(editor.kind)}>
       <form onSubmit={submit} className="fertilization-form">
         <fieldset disabled={busy} className="fertilization-editor">
@@ -920,7 +1000,24 @@ export default function Fertilization({ onHistory }: { onHistory: () => void }) 
               ...(detail.taskId ? [['Tarea vinculada', `#${detail.taskId}`] as [string, string]] : []),
             ]} />
             {detail.notes && <RecordNotes title="Observaciones de campo">{detail.notes}</RecordNotes>}
+            {manager && !demo && applicationPlan && detail.inventoryMovementId != null && (correctingId === detail.id
+              ? <FertilizationCorrectionForm key={detail.version} application={detail} unit={quantityUnit(applicationPlan.doseUnit)} busy={busy}
+                onClose={() => setCorrectingId(undefined)} onSave={correction => saveCorrection(detail.id, correction)} />
+              : <button type="button" className="button secondary" disabled={busy} onClick={() => setCorrectingId(detail.id)}>Corregir cantidad</button>)}
           </Panel>
+          {Boolean(detail.corrections?.length) && <Panel title="Historial de correcciones">
+            <ul aria-label="Historial de correcciones" className="fertilization-occurrence-history">{detail.corrections?.map(correction => {
+              const unit = applicationPlan ? quantityUnit(applicationPlan.doseUnit) : '';
+              return <li key={correction.id}>
+                <RecordNotes title={`${number(correction.previousQuantity, 6)} → ${number(correction.quantity, 6)} ${unit}`}>
+                  {correction.reason}
+                  <small>{memberName(correction.correctedBy)} · <time dateTime={correction.correctedAt}>{shortDate(correction.correctedAt, farmBusinessTimeZone)} · {timeLabel(correction.correctedAt, farmBusinessTimeZone)}</time></small>
+                  <small>Ajuste de inventario #{correction.inventoryMovementId}</small>
+                  {role === 'ADMIN' && correction.costCop != null && correction.previousCostCop != null && <small>Costo {formatCop(correction.previousCostCop)} → {formatCop(correction.costCop)}</small>}
+                </RecordNotes>
+              </li>;
+            })}</ul>
+          </Panel>}
           {detail.coverageGeometry && <Panel title="Zona registrada en esta aplicación">
             <FertilizationApplicationCoverageMap block={data.blocks.find(block => block.id === applicationPlan?.blockId)}
               geometry={detail.coverageGeometry} />

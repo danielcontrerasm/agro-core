@@ -1,6 +1,7 @@
 package com.yourco.agro.irrigation;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -27,6 +28,49 @@ interface IrrigationPlanRepository extends JpaRepository<IrrigationPlan, Long>, 
     where f.farm.id = :farmId order by p.id desc
     """)
   List<IrrigationPlan> findFarmPlans(@Param("farmId") Long farmId);
+
+  @Query("select p from IrrigationPlan p where p.sectorId in :sectorIds and p.id < :beforeId order by p.id desc")
+  List<IrrigationPlan> findPage(@Param("sectorIds") Collection<Long> sectorIds, @Param("beforeId") long beforeId,
+                                Limit limit);
+
+  long countBySectorIdIn(Collection<Long> sectorIds);
+
+  /** The scheduled plans of the given days, and the earlier ones that are still waiting for their first execution. */
+  @Query("""
+    select p from IrrigationPlan p left join FarmTask t on t.id = p.taskId
+    where p.sectorId in :sectorIds and p.status = 'SCHEDULED' and (p.scheduledOn in :days
+      or (p.scheduledOn < :today and (t.id is null or t.status in ('pending', 'progress', 'blocked'))
+        and not exists (select e.id from IrrigationExecution e where e.planId = p.id)))
+    """)
+  List<IrrigationPlan> findDueAndOnDays(@Param("sectorIds") Collection<Long> sectorIds,
+                                        @Param("days") Collection<LocalDate> days, @Param("today") LocalDate today);
+
+  /** The plans of the first day after today on which each sector still has water to apply. */
+  @Query("""
+    select p from IrrigationPlan p join (
+      select n.sectorId as sectorId, min(n.scheduledOn) as scheduledOn
+      from IrrigationPlan n left join FarmTask t on t.id = n.taskId
+      where n.sectorId in :sectorIds and n.scheduledOn > :today and n.status = 'SCHEDULED'
+        and (t.id is null or t.status in ('pending', 'progress', 'blocked'))
+        and n.plannedVolumeM3 > (
+          select coalesce(sum(e.volumeM3), 0) from IrrigationExecution e where e.planId = n.id)
+        and n.plannedDurationMinutes > (
+          select coalesce(sum(e.durationMinutes), 0) from IrrigationExecution e where e.planId = n.id)
+      group by n.sectorId
+    ) next on p.sectorId = next.sectorId and p.scheduledOn = next.scheduledOn
+    where p.status = 'SCHEDULED'
+    """)
+  List<IrrigationPlan> findNextBySector(@Param("sectorIds") Collection<Long> sectorIds, @Param("today") LocalDate today);
+
+  /** The plans whose executions exceed the planned volume or duration, whatever their date. */
+  @Query("""
+    select p from IrrigationPlan p where p.id in (
+      select x.id from IrrigationExecution e join IrrigationPlan x on x.id = e.planId
+      where x.sectorId in :sectorIds
+      group by x.id, x.plannedVolumeM3, x.plannedDurationMinutes
+      having sum(e.volumeM3) > x.plannedVolumeM3 or sum(e.durationMinutes) > x.plannedDurationMinutes)
+    """)
+  List<IrrigationPlan> findExceeded(@Param("sectorIds") Collection<Long> sectorIds);
 
   // A plan without executions has no row.
   @Query("""

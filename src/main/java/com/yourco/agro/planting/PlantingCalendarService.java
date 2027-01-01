@@ -105,6 +105,20 @@ public class PlantingCalendarService {
     }
   }
 
+  /** Active rules whose window covers the planned planting dates of the cycle, the most specific first. */
+  List<CalendarRule> findCycleRules(long farmId, CropCycle cycle) {
+    LocalDate from = cycle.getPlannedPlantingFrom();
+    LocalDate to = cycle.getPlannedPlantingTo();
+    String region = findFarmRegion(farmId);
+    if (cycle.getCropCatalogId() == null || from == null || to == null || region == null || region.isBlank()) {
+      return List.of();
+    }
+    return matchingRules(farmId, region, cycle.getCropCatalogId(), cycle.getVarietyId()).stream()
+      .filter(CalendarRule::active)
+      .filter(rule -> rule.perennial() || coveredByRule(rule, from, to))
+      .toList();
+  }
+
   private boolean coveredByRule(CalendarRule rule, LocalDate from, LocalDate to) {
     for (int year = from.getYear() - 1; year <= to.getYear() + 1; year++) {
       LocalDate windowFrom = recurringDate(year, rule.windowFromMonth(), rule.windowFromDay());

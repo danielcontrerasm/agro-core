@@ -2,6 +2,7 @@ package com.yourco.agro;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.config.SecurityConfig;
@@ -26,9 +27,11 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.web.servlet.*;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -118,6 +121,106 @@ class IrrigationApiTest {
   @Test void listingWithIncludeRejectsUnknownSectionsAndOtherFarms() throws Exception {
     mvc.perform(get("/api/v1/irrigation?farmId=10&include=UNKNOWN").with(authentication(login(1)))).andExpect(status().isBadRequest());
     mvc.perform(get("/api/v1/irrigation?farmId=20&include=WATER_BALANCES").with(authentication(login(1)))).andExpect(status().isForbidden());
+  }
+
+  private JsonNode read(String path) throws Exception {
+    var response = mvc.perform(get("/api/v1/irrigation" + path).with(authentication(login(1))))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    return json.readTree(response.getContentAsString());
+  }
+
+  @Test void planPagesCoverTheListingInOrderWithoutTheSectorSnapshot() throws Exception {
+    long sectorId = created("sectors", sector(), 2).get("id").asLong();
+    var otherSector = sector();
+    otherSector.put("name", "Sector B");
+    long otherSectorId = created("sectors", otherSector, 2).get("id").asLong();
+    for (int index = 0; index < 3; index++) created("plans", plan(sectorId), 2);
+    long otherPlanId = created("plans", plan(otherSectorId), 2).get("id").asLong();
+    var expected = listing("&include=PLANS").required("plans");
+    expected.forEach(item -> ((ObjectNode) item).remove("sectorSnapshot"));
+
+    var first = read("/plans?farmId=10&limit=3");
+    assertThat(first.required("total").asLong()).isEqualTo(4);
+    var second = read("/plans?farmId=10&limit=3&cursor=" + first.required("nextCursor").asText());
+    assertThat(second.required("nextCursor").isNull()).isTrue();
+    assertThat(second.required("total").isNull()).isTrue();
+    var paged = json.createArrayNode();
+    first.required("items").forEach(paged::add);
+    second.required("items").forEach(paged::add);
+    assertThat(paged).isEqualTo(expected);
+
+    var filtered = read("/plans?farmId=10&sectorId=" + otherSectorId);
+    assertThat(filtered.required("total").asLong()).isEqualTo(1);
+    assertThat(filtered.required("items").get(0).required("id").asLong()).isEqualTo(otherPlanId);
+    assertThat(read("/plans/" + otherPlanId).required("sectorSnapshot").required("name").asText()).isEqualTo("Sector B");
+  }
+
+  @Test void executionPagesCoverTheHistoryAndTotalEveryExecution() throws Exception {
+    long planId = scheduled(true);
+    long sectorId = queries.value("SELECT sector_id FROM irrigation_plan WHERE id=?", Long.class, planId);
+    created("plans/" + planId + "/executions", execution("2026-01-10T13:00:00Z", "2026-01-10T13:10:00.123456Z"), 1);
+    var estimated = new HashMap<String,Object>(Map.of("startedAt", "2026-01-10T14:00:00Z", "endedAt", "2026-01-10T14:10:00Z",
+      "interruptionMinutes", 0, "volumeMode", "FLOW", "flowM3h", 12));
+    created("plans/" + planId + "/executions", estimated, 1);
+    // Executions that end together are told apart by their ID.
+    queries.execute("""
+      UPDATE irrigation_execution SET started_at=(SELECT MIN(started_at) FROM irrigation_execution),
+        ended_at=(SELECT MIN(ended_at) FROM irrigation_execution)
+      """);
+
+    var expected = listing("&include=EXECUTIONS").required("executions");
+    var first = read("/executions?farmId=10&limit=1");
+    var second = read("/executions?farmId=10&limit=1&cursor=" + first.required("nextCursor").asText());
+    assertThat(first.at("/items/0/id").asLong()).isGreaterThan(second.at("/items/0/id").asLong());
+    assertThat(second.required("nextCursor").isNull()).isTrue();
+    assertThat(second.required("totals").isNull()).isTrue();
+    assertThat(first.at("/items/0/sectorId").asLong()).isEqualTo(sectorId);
+    for (var item : List.of(first.at("/items/0"), second.at("/items/0"))) {
+      ((ObjectNode) item).remove("sectorId");
+      assertThat(expected).contains(item);
+    }
+    var totals = read("/executions?farmId=10&limit=1&sectorId=" + sectorId).required("totals");
+    assertThat(totals.required("count").asLong()).isEqualTo(2);
+    assertThat(totals.required("volumeM3").asDouble()).isEqualTo(8);
+    assertThat(totals.required("durationMinutes").asDouble()).isCloseTo(20.002058, within(1e-5));
+    assertThat(totals.required("sectorCount").asLong()).isEqualTo(1);
+    assertThat(totals.required("meteredCount").asLong()).isEqualTo(1);
+  }
+
+  @Test void aFarmWithoutSectorsHasEmptyPagesAndSummary() throws Exception {
+    var executions = read("/executions?farmId=10");
+    assertThat(executions.required("items")).isEmpty();
+    assertThat(executions.at("/totals/count").asLong()).isZero();
+    assertThat(executions.at("/totals/volumeM3").asDouble()).isZero();
+    assertThat(read("/plans?farmId=10").required("total").asLong()).isZero();
+    var summary = listing("&include=PLANS,EXECUTIONS&summaryDate=2026-01-10");
+    assertThat(summary.size()).isEqualTo(2);
+    assertThat(summary.required("plans")).isEmpty();
+  }
+
+  @Test void historyPagesRejectInvalidRequestsAndOtherFarms() throws Exception {
+    long foreignSectorId = queries.insert("INSERT INTO irrigation_sector(block_id,details,created_by) VALUES (22,'{}',3)");
+    long foreignPlanId = queries.insert("""
+      INSERT INTO irrigation_plan(sector_id,details,scheduled_on,created_by) VALUES (?,'{}',DATE '2026-01-10',3)
+      """, foreignSectorId);
+    for (var resource : List.of("plans", "executions")) {
+      for (var query : List.of("&limit=0", "&limit=201", "&cursor=%25%25", "&cursor=bm8")) {
+        mvc.perform(get("/api/v1/irrigation/" + resource + "?farmId=10" + query).with(authentication(login(1))))
+          .andExpect(status().isBadRequest());
+      }
+      mvc.perform(get("/api/v1/irrigation/" + resource + "?farmId=20").with(authentication(login(1)))).andExpect(status().isForbidden());
+      mvc.perform(get("/api/v1/irrigation/" + resource + "?farmId=10&sectorId=" + foreignSectorId)
+        .with(authentication(login(1)))).andExpect(status().isNotFound());
+    }
+    for (var endedAt : List.of("+999999999-12-31T23:59:59Z", "-999999999-01-01T00:00:00Z")) {
+      var cursor = Base64.getUrlEncoder().withoutPadding().encodeToString((endedAt + "|1").getBytes(StandardCharsets.UTF_8));
+      mvc.perform(get("/api/v1/irrigation/executions?farmId=10&cursor=" + cursor).with(authentication(login(1))))
+        .andExpect(status().isBadRequest());
+    }
+    mvc.perform(get("/api/v1/irrigation/plans/" + foreignPlanId).with(authentication(login(1)))).andExpect(status().isForbidden());
+    for (var date : List.of("ayer", "%2B10000-01-01")) {
+      mvc.perform(get("/api/v1/irrigation?farmId=10&summaryDate=" + date).with(authentication(login(1)))).andExpect(status().isBadRequest());
+    }
   }
 
   @Test void scheduleRejectsAYearAfter9999() throws Exception {

@@ -19,6 +19,7 @@ import com.yourco.agro.fertilization.FertilizerProductRepository.ProductView;
 import com.yourco.agro.fertilization.NutrientAnalysisReviewRepository.ReviewView;
 import com.yourco.agro.fertilization.NutrientReferenceProfileRepository.ProfileRangeView;
 import com.yourco.agro.fertilization.SoilAnalysisRepository.AnalysisView;
+import com.yourco.agro.inventory.InventoryDtos;
 import com.yourco.agro.inventory.InventoryService;
 import com.yourco.agro.tasks.TaskDtos;
 import com.yourco.agro.tasks.TaskService;
@@ -45,12 +46,16 @@ public class FertilizationService {
     private record ApplicationDetails(Instant occurredAt, BigDecimal quantity, BigDecimal coverage,
                                       String method, String lot, String notes,
                                       @JsonInclude(JsonInclude.Include.NON_NULL) CoveragePolygon coverageGeometry) {
+        private ApplicationDetails withQuantity(BigDecimal correctedQuantity) {
+            return new ApplicationDetails(occurredAt, correctedQuantity, coverage, method, lot, notes, coverageGeometry);
+        }
     }
 
     private final SoilAnalysisRepository analyses;
     private final FertilizationPlanRepository plans;
     private final FertilizationPlanTaskRepository planTasks;
     private final FertilizationApplicationRepository applications;
+    private final FertilizationApplicationCorrectionRepository corrections;
     private final FertilizationFollowupRepository followups;
     private final FertilizerProductRepository products;
     private final NutrientReferenceProfileRepository profiles;
@@ -70,6 +75,7 @@ public class FertilizationService {
 
     public FertilizationService(SoilAnalysisRepository analyses, FertilizationPlanRepository plans,
                                 FertilizationPlanTaskRepository planTasks, FertilizationApplicationRepository applications,
+                                FertilizationApplicationCorrectionRepository corrections,
                                 FertilizationFollowupRepository followups, FertilizerProductRepository products,
                                 NutrientReferenceProfileRepository profiles, NutrientReferenceRangeRepository ranges,
                                 NutrientAnalysisReviewRepository reviews, FertilizationTaskRepository farmTasks,
@@ -81,6 +87,7 @@ public class FertilizationService {
         this.plans = plans;
         this.planTasks = planTasks;
         this.applications = applications;
+        this.corrections = corrections;
         this.followups = followups;
         this.products = products;
         this.profiles = profiles;
@@ -225,8 +232,7 @@ public class FertilizationService {
         var farmAnalyses = presentAnalyses(analyses.findFarmAnalyses(farmId), farmId);
         var farmPlans = presentPlans(plans.findFarmPlans(farmId));
         boolean includeFinance = canReadFinance(farmId);
-        var farmApplications = applications.findFarmApplications(farmId).stream()
-                .map(row -> presentApplication(row, includeFinance)).toList();
+        var farmApplications = presentApplications(applications.findFarmApplications(farmId), includeFinance);
         return Map.of("analyses", farmAnalyses, "plans", farmPlans, "applications", farmApplications);
     }
 
@@ -235,6 +241,28 @@ public class FertilizationService {
     }
 
     private Map<String, Object> presentApplication(ApplicationView row, boolean includeFinance) {
+        return presentApplications(List.of(row), includeFinance).get(0);
+    }
+
+    private List<Map<String, Object>> presentApplications(List<ApplicationView> rows, boolean includeFinance) {
+        var correctionsByApplication = corrections.findByApplicationIdInOrderByIdDesc(rows.stream().map(ApplicationView::id).toList())
+                .stream().collect(Collectors.groupingBy(FertilizationApplicationCorrection::getApplicationId));
+        return rows.stream().map(row -> {
+            var result = presentApplicationRecord(row, includeFinance);
+            result.put("version", row.version());
+            result.put("corrections", correctionsByApplication.getOrDefault(row.id(), List.of()).stream()
+                    .map(correction -> presentCorrection(correction, includeFinance)).toList());
+            return result;
+        }).toList();
+    }
+
+    private static ApplicationCorrection presentCorrection(FertilizationApplicationCorrection correction, boolean includeFinance) {
+        return new ApplicationCorrection(correction.getId(), correction.getPreviousQuantity(), correction.getQuantity(),
+                correction.getReason(), correction.getCorrectedBy(), correction.getCorrectedAt(), correction.getInventoryMovementId(),
+                includeFinance ? correction.getPreviousCostCop() : null, includeFinance ? correction.getCostCop() : null);
+    }
+
+    private Map<String, Object> presentApplicationRecord(ApplicationView row, boolean includeFinance) {
         var result = decode(row.details());
         result.put("id", row.id());
         result.put("planId", row.planId());
@@ -253,16 +281,18 @@ public class FertilizationService {
         return result;
     }
 
-    public List<Map<String, Object>> profiles(long farmId) {
+    public List<Map<String, Object>> profiles(long farmId, boolean includeInactive) {
         access.require(farmId, false);
-        return profiles.findActiveRanges(farmId).stream()
+        var farmRanges = includeInactive ? profiles.findRanges(farmId) : profiles.findActiveRanges(farmId);
+        return farmRanges.stream()
                 .collect(Collectors.groupingBy(ProfileRangeView::id, LinkedHashMap::new, Collectors.toList()))
                 .values().stream().map(this::presentProfile).toList();
     }
 
-    public List<Map<String, Object>> products(long farmId) {
+    public List<Map<String, Object>> products(long farmId, boolean includeInactive) {
         access.require(farmId, false);
-        return products.findActiveProducts(farmId).stream().map(this::presentProduct).toList();
+        var farmProducts = includeInactive ? products.findProducts(farmId) : products.findActiveProducts(farmId);
+        return farmProducts.stream().map(this::presentProduct).toList();
     }
 
     @Transactional
@@ -281,11 +311,46 @@ public class FertilizationService {
         try {
             return product(products.saveAndFlush(product).getId());
         } catch (DataIntegrityViolationException exception) {
-            if (isUniqueViolation(exception)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "El código del producto ya existe en la finca");
-            }
-            throw exception;
+            throw productCodeFailure(exception);
         }
+    }
+
+    /** Plans keep the name, composition and unit they were created with. */
+    @Transactional
+    public Map<String, Object> updateProduct(long id, ProductUpdate request) {
+        requireCatalogProduct(id);
+        int updated;
+        try {
+            updated = products.updateProduct(id, request.revision(), request.code().trim(), request.name().trim(),
+                    request.composition().trim(), request.defaultDoseUnit().name(), request.notes(), access.userId());
+        } catch (DataIntegrityViolationException exception) {
+            throw productCodeFailure(exception);
+        }
+        if (updated == 0) throw staleCatalog();
+        return product(id);
+    }
+
+    @Transactional
+    public Map<String, Object> setProductActive(long id, long revision, boolean active) {
+        requireCatalogProduct(id);
+        if (products.updateActive(id, revision, active, access.userId()) == 0) throw staleCatalog();
+        return product(id);
+    }
+
+    private void requireCatalogProduct(long id) {
+        var product = products.findProduct(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto fertilizante no encontrado"));
+        access.requireAgronomic(product.farmId());
+    }
+
+    private static RuntimeException productCodeFailure(DataIntegrityViolationException exception) {
+        return isUniqueViolation(exception)
+                ? new ResponseStatusException(HttpStatus.CONFLICT, "El código del producto ya existe en la finca")
+                : exception;
+    }
+
+    private static ResponseStatusException staleCatalog() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "El registro cambió. Actualiza la página antes de guardarlo de nuevo.");
     }
 
     private static boolean isUniqueViolation(DataIntegrityViolationException exception) {
@@ -311,6 +376,9 @@ public class FertilizationService {
         result.put("active", row.active());
         result.put("createdBy", row.createdBy());
         result.put("createdAt", row.createdAt());
+        result.put("revision", row.revision());
+        result.put("updatedBy", row.updatedBy());
+        result.put("updatedAt", row.updatedAt());
         return result;
     }
 
@@ -327,11 +395,7 @@ public class FertilizationService {
     @Transactional
     public Map<String, Object> createProfile(Profile request) {
         access.requireAgronomic(request.farmId());
-        var nutrients = new HashSet<Nutrient>();
-        for (var range : request.ranges()) {
-            if (!nutrients.add(range.nutrient())) throw bad("No repitas un nutriente en el perfil");
-            validateRange(range);
-        }
+        validateRanges(request.ranges());
         // Readings already obtained with earlier profiles stay as they are.
         saveInterpretations(request.farmId());
         var profile = new NutrientReferenceProfile();
@@ -344,7 +408,66 @@ public class FertilizationService {
         profile.setSource(request.source());
         profile.setCreatedBy(access.userId());
         long id = profiles.saveAndFlush(profile).getId();
-        for (var range : request.ranges()) {
+        saveRanges(id, request.ranges());
+        saveInterpretations(request.farmId());
+        return profile(id);
+    }
+
+    /**
+     * Saved readings keep the range they used. A change that affects how samples are read needs its own version
+     * label, so a reading and the current profile never show different content under the same version.
+     */
+    @Transactional
+    public Map<String, Object> updateProfile(long id, ProfileUpdate request) {
+        var current = requireReferenceProfile(id);
+        long farmId = current.get(0).farmId();
+        validateRanges(request.ranges());
+        if (current.get(0).version().equals(request.version()) && changesReading(current, request)) {
+            throw bad("Indica una versión nueva del perfil para cambiar su cultivo, variedad, tipo de muestra, fuente o rangos");
+        }
+        saveInterpretations(farmId);
+        int updated = profiles.updateProfile(id, request.revision(), request.name(), request.crop(), request.variety(),
+                request.sampleType().name(), request.version(), request.source(), access.userId());
+        if (updated == 0) throw staleCatalog();
+        ranges.deleteProfileRanges(id);
+        saveRanges(id, request.ranges());
+        saveInterpretations(farmId);
+        return profile(id);
+    }
+
+    @Transactional
+    public Map<String, Object> setProfileActive(long id, long revision, boolean active) {
+        long farmId = requireReferenceProfile(id).get(0).farmId();
+        saveInterpretations(farmId);
+        if (profiles.updateActive(id, revision, active, access.userId()) == 0) throw staleCatalog();
+        saveInterpretations(farmId);
+        return profile(id);
+    }
+
+    private List<ProfileRangeView> requireReferenceProfile(long id) {
+        var rows = profiles.findProfileRanges(id);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil nutricional no encontrado");
+        access.requireAgronomic(rows.get(0).farmId());
+        return rows;
+    }
+
+    private static boolean changesReading(List<ProfileRangeView> current, ProfileUpdate request) {
+        var saved = current.get(0);
+        boolean sameSample = saved.crop().equals(request.crop()) && Objects.equals(saved.variety(), request.variety())
+                && saved.sampleType().equals(request.sampleType().name()) && saved.source().equals(request.source());
+        return !sameSample || current.size() != request.ranges().size()
+                || !request.ranges().stream().allMatch(range -> current.stream().anyMatch(row -> isSameRange(row, range)));
+    }
+
+    private static boolean isSameRange(ProfileRangeView saved, Range range) {
+        return saved.nutrient().equals(range.nutrient().name()) && saved.unit().equals(range.unit().name())
+                && isSameMethod(saved.method(), range.method())
+                && saved.lowerBound().compareTo(range.lowerBound()) == 0
+                && saved.upperBound().compareTo(range.upperBound()) == 0;
+    }
+
+    private void saveRanges(long id, List<Range> profileRanges) {
+        for (var range : profileRanges) {
             var referenceRange = new NutrientReferenceRange();
             referenceRange.setProfileId(id);
             referenceRange.setNutrient(range.nutrient().name());
@@ -355,8 +478,14 @@ public class FertilizationService {
             ranges.save(referenceRange);
         }
         ranges.flush();
-        saveInterpretations(request.farmId());
-        return profile(id);
+    }
+
+    private void validateRanges(List<Range> profileRanges) {
+        var nutrients = new HashSet<Nutrient>();
+        for (var range : profileRanges) {
+            if (!nutrients.add(range.nutrient())) throw bad("No repitas un nutriente en el perfil");
+            validateRange(range);
+        }
     }
 
     private void validateRange(Range range) {
@@ -388,6 +517,7 @@ public class FertilizationService {
         result.put("version", first.version());
         result.put("source", first.source());
         result.put("active", first.active());
+        result.put("revision", first.revision());
         result.put("ranges", rows.stream().map(row -> {
             var range = new LinkedHashMap<String, Object>();
             range.put("nutrient", row.nutrient());
@@ -760,17 +890,83 @@ public class FertilizationService {
     private boolean sameApplication(ApplicationView row, Long taskId, Application request, CoveragePolygon coverageGeometry) {
         if (!Objects.equals(taskId, row.taskId()) || !Objects.equals(request.inventoryLotId(), row.inventoryLotId()))
             return false;
-        ApplicationDetails saved;
-        try {
-            saved = json.readValue(row.details(), ApplicationDetails.class);
-        } catch (Exception exception) {
-            throw new IllegalStateException(exception);
-        }
+        var saved = applicationDetails(row.details());
+        // A retry carries the quantity first registered, which the oldest correction keeps.
+        var recorded = corrections.findByApplicationIdInOrderByIdDesc(List.of(row.id()));
+        var originalQuantity = recorded.isEmpty() ? saved.quantity() : recorded.get(recorded.size() - 1).getPreviousQuantity();
         return saved.occurredAt().equals(request.occurredAt())
-                && saved.quantity().compareTo(request.quantity()) == 0
+                && originalQuantity.compareTo(request.quantity()) == 0
                 && saved.coverage().compareTo(request.coverage()) == 0
                 && saved.method().equals(request.method()) && Objects.equals(saved.notes(), request.notes())
                 && Objects.equals(saved.coverageGeometry(), coverageGeometry);
+    }
+
+    private ApplicationDetails applicationDetails(String details) {
+        try {
+            return json.readValue(details, ApplicationDetails.class);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    /**
+     * Replaces the applied quantity. The original stock movement stays as it was and the difference is a new movement
+     * of the same lot, linked to the correction. The expense is recalculated with the unit cost first charged.
+     */
+    @Transactional
+    public Map<String, Object> correctApplication(long id, ApplicationCorrectionRequest request) {
+        var application = applications.findApplication(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Aplicación no encontrada"));
+        var row = planRow(application.planId(), true, true);
+        long farmId = access.blockFarm(row.blockId());
+        long userId = access.userId();
+        String reason = request.reason().strip();
+        var previous = corrections.findByApplicationIdAndOperationId(id, request.operationId());
+        if (previous.isPresent()) {
+            var saved = previous.get();
+            if (saved.getCorrectedBy() != userId || saved.getQuantity().compareTo(request.quantity()) != 0 || !saved.getReason().equals(reason)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Este identificador ya corresponde a otra corrección.");
+            }
+            return presentApplication(applications.findApplication(id).orElseThrow(), canReadFinance(farmId));
+        }
+
+        // Read again under the plan lock, which also serializes new applications of the plan.
+        var current = corrections.findRecordedApplication(id).orElseThrow();
+        if (!current.version().equals(request.version())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La aplicación cambió. Actualiza la página antes de corregirla.");
+        }
+        if (current.unitCostCop() == null || current.financialEntryId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La aplicación no tiene una salida de inventario que se pueda ajustar.");
+        }
+        var difference = request.quantity().subtract(current.quantity());
+        if (difference.signum() == 0) throw bad("Indica una cantidad distinta a la registrada");
+        boolean recurring = !"NONE".equals(row.recurrence());
+        var applied = recurring ? applications.sumTaskQuantity(row.id(), application.taskId()) : applications.sumPlanQuantity(row.id());
+        var canceled = occurrences.findCanceledQuantity(row.id(), application.taskId());
+        if (difference.signum() > 0 && applied.add(difference).add(canceled).compareTo(row.totalQuantity()) > 0) {
+            throw bad("La cantidad acumulada supera el plan aprobado; requiere un nuevo plan");
+        }
+
+        var adjustment = inventory.createMovement(new InventoryDtos.CreateMovement(farmId, current.inventoryLotId(), request.operationId(),
+                difference.signum() > 0 ? InventoryDtos.Direction.OUT : InventoryDtos.Direction.IN, difference.abs(),
+                "Corrección de fertilización · aplicación #" + id + " · salida #" + current.inventoryMovementId(), null));
+        var cost = current.unitCostCop().multiply(request.quantity()).setScale(2, RoundingMode.HALF_UP);
+        finance.correctApplicationExpense(farmId, current.financialEntryId(), "FERTILIZATION_APPLICATION", id, cost);
+        var correction = new FertilizationApplicationCorrection();
+        correction.setApplicationId(id);
+        correction.setOperationId(request.operationId());
+        correction.setPreviousQuantity(current.quantity());
+        correction.setQuantity(request.quantity());
+        correction.setPreviousCostCop(current.costCop());
+        correction.setCostCop(cost);
+        correction.setInventoryMovementId(adjustment.id());
+        correction.setReason(reason);
+        correction.setCorrectedBy(userId);
+        corrections.saveAndFlush(correction);
+        corrections.updateApplication(id, request.quantity(), encode(applicationDetails(current.details()).withQuantity(request.quantity())));
+        var plan = json.convertValue(decode(row.details()), Plan.class);
+        corrections.appendEventNote(current.eventId(), " · Corrección: " + request.quantity().toPlainString() + " " + quantityUnit(plan.doseUnit()));
+        return presentApplication(applications.findApplication(id).orElseThrow(), canReadFinance(farmId));
     }
 
     @Transactional
