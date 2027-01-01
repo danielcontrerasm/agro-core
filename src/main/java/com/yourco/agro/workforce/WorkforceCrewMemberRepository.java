@@ -27,9 +27,13 @@ interface WorkforceCrewMemberRepository extends JpaRepository<WorkforceCrewMembe
   @Query("select m.userId from FarmMembership m where m.farmId = :farmId and m.status = 'ACTIVE'")
   List<Long> findFarmMemberIds(@Param("farmId") Long farmId);
 
+  // Members without active access are not shown, so an edit of the crew must not remove them.
   @Modifying(flushAutomatically = true)
-  @Query("delete from WorkforceCrewMember m where m.farmId = :farmId and m.crewId = :crewId")
-  int deleteCrewMembers(@Param("farmId") Long farmId, @Param("crewId") Long crewId);
+  @Query("""
+    delete from WorkforceCrewMember m where m.farmId = :farmId and m.crewId = :crewId
+      and m.userId in (select f.userId from FarmMembership f where f.farmId = :farmId and f.status = 'ACTIVE')
+    """)
+  int deleteActiveCrewMembers(@Param("farmId") Long farmId, @Param("crewId") Long crewId);
 
   // Inserts immediately, so a member assigned meanwhile to another crew fails inside the use case.
   @Modifying(flushAutomatically = true)

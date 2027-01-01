@@ -32,6 +32,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -203,6 +205,53 @@ class MembershipPostgresTest {
   }
 
   @Test
+  void editingACrewKeepsTheMembersWithoutActiveAccess() throws Exception {
+    for (String action : List.of("suspend", "revoke")) {
+      long crew = queries.insert("INSERT INTO workforce_crew(farm_id, name, name_key) VALUES (?, ?, ?)", farmId, action, action);
+      var member = registerUser();
+      var removed = registerUser();
+      assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+      assertThat(assign(owner, removed.email(), "WORKER")).isEqualTo(200);
+      assertThat(saveCrew(crew, 0, List.of(member.id(), removed.id()))).isEqualTo(200);
+
+      assertThat(changeAccess(owner, member, action)).isEqualTo(200);
+      assertThat(crewMemberIds(crew)).containsExactly(removed.id());
+      assertThat(saveCrew(crew, 1, List.of())).isEqualTo(200);
+      assertThat(crewMemberIds(crew)).isEmpty();
+
+      if (action.equals("suspend")) assertThat(changeAccess(owner, member, "restore")).isEqualTo(200);
+      else assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+      assertThat(crewMemberIds(crew)).as(action).containsExactly(member.id());
+
+      // With active access again, the form shows the person and can take them out.
+      assertThat(saveCrew(crew, 2, List.of())).isEqualTo(200);
+      assertThat(crewMemberIds(crew)).isEmpty();
+    }
+  }
+
+  @Test
+  void simultaneousChangesToOneMemberLeaveTheStatusOfTheLastRecordedChange() throws Exception {
+    var member = registerUser();
+    assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+    assertThat(changeAccess(owner, member, "suspend")).isEqualTo(200);
+
+    var responses = assignTogether(
+      () -> changeAccess(owner, member, "restore"),
+      () -> changeAccess(partner, member, "revoke"));
+
+    // Revoking always applies. Restoring comes before it or finds the access already revoked.
+    assertThat(responses.get(1)).isEqualTo(200);
+    assertThat(readFarm(member)).isEqualTo(403);
+    assertThat(queries.value("SELECT status FROM farm_membership WHERE farm_id=? AND user_id=?", String.class, farmId, member.id()))
+      .isEqualTo("REVOKED");
+    var expected = responses.get(0) == 200
+      ? List.of("ASSIGN null WORKER", "SUSPEND WORKER WORKER", "RESTORE WORKER WORKER", "REVOKE WORKER WORKER")
+      : List.of("ASSIGN null WORKER", "SUSPEND WORKER WORKER", "REVOKE WORKER WORKER");
+    assertThat(responses.get(0)).isIn(200, 409);
+    assertThat(recordedChanges()).isEqualTo(expected);
+  }
+
+  @Test
   void accessChangesRejectSomeoneOutsideTheFarm() throws Exception {
     var stranger = registerUser();
     for (String action : List.of("suspend", "restore", "revoke")) {
@@ -351,6 +400,22 @@ class MembershipPostgresTest {
     var body = mvc.perform(get("/api/v1/farms/{farmId}/members", farmId).param("includeSuspended", String.valueOf(includeSuspended))
       .with(authentication(principal(owner)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
     return json.readTree(body).findValues("userId").stream().map(JsonNode::asLong).toList();
+  }
+
+  private int saveCrew(long crew, long version, List<Long> members) throws Exception {
+    return mvc.perform(patch("/api/v1/workforce/crews/{crew}", crew).with(authentication(principal(owner))).with(csrf())
+        .contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("version", version, "name", "Crew " + crew, "memberIds", members))))
+      .andReturn().getResponse().getStatus();
+  }
+
+  private List<Long> crewMemberIds(long crew) throws Exception {
+    var body = mvc.perform(get("/api/v1/workforce").param("farmId", String.valueOf(farmId)).param("date", "2026-01-05")
+      .with(authentication(principal(owner)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+    for (var saved : json.readTree(body).get("crews")) {
+      if (saved.get("id").asLong() == crew) return StreamSupport.stream(saved.get("memberIds").spliterator(), false).map(JsonNode::asLong).toList();
+    }
+    throw new AssertionError("The crew is missing");
   }
 
   private List<Long> activeAdmins() {

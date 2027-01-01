@@ -38,7 +38,7 @@ export default function MemberAccessActions({ farmId, member, onChanged, notify 
     {action && <Modal title={actions[action].title} onClose={() => !busy && setAction(null)}><div className="form-stack">
       <p><strong>{member.name}</strong> · {member.email}</p>
       <p>{actions[action].effect}</p>
-      {action !== 'restore' && <Notice>Sus registros se conservan y sus tareas pendientes siguen a su nombre. Reasígnalas, junto con los planes y turnos de riego en los que figure como responsable.</Notice>}
+      {action !== 'restore' && <Notice>Sus registros se conservan y sus tareas pendientes siguen a su nombre. Cambia el responsable donde se pueda y en los turnos recurrentes de riego. Las tareas de riego y siembra ya generadas no admiten otro responsable: un administrador o supervisor debe registrar su ejecución.</Notice>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setAction(null)}>Cancelar</button><button type="button" className="button" disabled={busy} onClick={() => void confirm(action)}>{busy ? 'Guardando…' : actions[action].title}</button></div>
     </div></Modal>}

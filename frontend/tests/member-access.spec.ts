@@ -37,6 +37,7 @@ test('an administrator suspends, restores and revokes a member after confirming'
 
   await elena.getByRole('button', { name: 'Suspender acceso de Elena' }).click();
   await expect(dialog).toContainText('sus tareas pendientes siguen a su nombre');
+  await expect(dialog).toContainText('Las tareas de riego y siembra ya generadas no admiten otro responsable');
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
   expect(actions).toEqual([]);
 

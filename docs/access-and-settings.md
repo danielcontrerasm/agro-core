@@ -32,7 +32,7 @@ Esta ficha describe las funciones de cuenta, sesión, membresías y configuraci�
 | Suspender, restaurar y revocar el acceso de un miembro. | Disponible para el administrador con conexión, en Equipo y permisos y en `POST /api/v1/farms/{farmId}/members/{userId}/suspend`, `restore` y `revoke`. Se aplica desde la siguiente solicitud de la persona, sin cerrar su sesión en otras fincas. La persona suspendida conserva su rol, y la revocada vuelve solo cuando se le asigna un rol de nuevo. Repetir la operación no cambia nada. Nadie cambia su propio acceso y los cambios de una finca se aplican de uno en uno, así que siempre queda un administrador activo. `GET /members` entrega a las personas activas y `includeSuspended=true` agrega a las suspendidas. |
 | Invitar a una persona sin cuenta. | Pendiente. La asignación actual requiere una cuenta ya registrada. |
 
-Suspender o revocar no cambia el trabajo ya asignado. Las tareas conservan a su responsable y la persona deja de aparecer en las cuadrillas y en las listas de responsables. Los planes y los turnos recurrentes de riego a su nombre rechazan generar tareas nuevas hasta que se cambie el responsable.
+Suspender o revocar no cambia el trabajo ya asignado. Las tareas conservan a su responsable y la persona deja de aparecer en las cuadrillas y en las listas de responsables. Editar una cuadrilla no la saca de ella: vuelve a aparecer cuando recupera el acceso. Los planes y los turnos recurrentes de riego a su nombre rechazan generar tareas nuevas. En un turno recurrente se cambia el responsable, y un plan de riego sin tarea se cancela y se crea de nuevo. Las tareas ya generadas de riego y siembra no admiten otro responsable, así que un administrador o supervisor registra su ejecución.
 
 **Funciones probadas**
 
