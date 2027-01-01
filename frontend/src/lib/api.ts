@@ -124,6 +124,10 @@ export const api = {
   me: () => request<Profile>('/auth/me'),
   login: async (email: string, password: string) => { const profile = await request<Profile>('/auth/login', 'POST', { email, password }); csrf = undefined; return profile; },
   register: (name: string, email: string, password: string) => request('/auth/register', 'POST', { name, email, password }),
+  // The server renews the session and its CSRF token.
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    await request<void>('/auth/password', 'PUT', { currentPassword, newPassword }); csrf = undefined;
+  },
   logout: async () => { await request('/auth/logout', 'POST'); csrf = undefined; },
   farms: () => request<Farm[]>('/farms'), fields: () => request<Field[]>('/fields'),
   blocks: () => request<Block[]>('/blocks'), rows: () => request<Row[]>('/rows'),

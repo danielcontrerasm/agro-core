@@ -27,7 +27,7 @@ validity. Detailed module inventories are kept in the [crop-management audit](cr
 | ID | Requirement | Current state |
 | --- | --- | --- |
 | FR-01 | Register with a name, unique normalized email, and valid password. A new account must not inherit access to existing farms. | **Implemented.** `AppUserRepository` persists the account and looks it up by normalized email. Farm access comes from a separate membership. |
-| FR-02 | Sign in, read the current profile and farm memberships, and sign out. Reject invalid credentials and invalidate the session on logout. | **Implemented.** Uses an HTTP session and CSRF-protected writes. |
+| FR-02 | Sign in, read the current profile and farm memberships, and sign out. Reject invalid credentials and invalidate the session on logout. | **Implemented.** Uses an HTTP session and CSRF-protected writes. A signed-in user can change the password, which closes the user's other sessions. |
 | FR-03 | Let an authenticated user create a farm and grant the creator administrator access to it. | **Implemented.** The farm and creator membership are created in a single JPA transaction. |
 | FR-04 | Let a farm administrator add an existing user and assign or change that user's per-farm role. | **Implemented.** Roles are `ADMIN`, `SUPERVISOR`, `AGRONOMIST`, and `WORKER`; self-demotion is rejected. An administrator can also suspend, restore, and revoke a membership, and read who changed each one. |
 | FR-05 | Restrict farm data and actions by membership and role. | **Partial.** Farm scoping is enforced across current domain APIs, but administrative permissions are not yet a complete, uniform policy across every module. See the module-specific permission gaps. |

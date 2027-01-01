@@ -20,6 +20,11 @@ public class AuthDtos {
     @NotBlank @Size(max = 64) String password
   ) {}
 
+  public record PasswordChange(
+    @NotBlank @Size(max = 64) String currentPassword,
+    @NotBlank @Size(min = 12, max = 64) String newPassword
+  ) {}
+
   public enum Role { ADMIN, SUPERVISOR, AGRONOMIST, WORKER }
 
   public record MemberRequest(@NotBlank @Email String email, @NotNull Role role) {}
