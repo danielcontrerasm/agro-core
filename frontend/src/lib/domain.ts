@@ -48,6 +48,8 @@ export function todayTasks(tasks: Task[], date: string, assignee?: string) {
 }
 
 export function csvCell(value: unknown) {
+  // Only text can carry a formula. A negative amount has to stay a number that the spreadsheet can add.
+  if (typeof value === 'number' && Number.isFinite(value)) return `"${value}"`;
   const content = String(value ?? '');
   return `"${(/^[\s]*[=+@-]|^[\t\r]/.test(content) ? "'" : '') + content.replaceAll('"', '""')}"`;
 }

@@ -5,4 +5,42 @@
 @media (min-width: 681px) {
   .reports-page .admin-metrics { grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); }
 }
+/* With six cards in a row, a margin in millions breaks in the middle of the number. */
+@media (min-width: 681px) and (max-width: 1700px) {
+  .reports-page .admin-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .crop-app-shell .reports-page .admin-table :is(th, td) { white-space: normal; }
+
+.crop-app-shell .reports-page .button:disabled { cursor: not-allowed; opacity: .55; }
+.block-sheet-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; margin: 12px 0 0; }
+.block-sheet-facts dt { color: #4e647b; font-size: 13px; }
+.block-sheet-facts dd { margin: 3px 0 0; color: #172b42; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.block-sheet-visits { margin: 12px 0 0; padding-left: 18px; color: #a1282c; font-size: 14px; line-height: 1.5; }
+.report-print-heading { display: none; }
+.reports-page .badge-neutral { color: #4e5f55; }
+
+@media print {
+  @page { margin: 14mm; }
+  body:has(.reports-page) { background: #fff; }
+  body:has(.reports-page) :is(.sidebar, .sidebar-scrim, .topbar, .environment-bar, .mobile-context, .breadcrumbs, .footer, .toast),
+  .reports-page :is(.page-heading, .admin-toolbar, .record-filters:not(.water-report-filters), .notice, button),
+  .reports-page .report-overdue :is(th, td):last-child { display: none !important; }
+  body:has(.reports-page) .workspace { margin: 0; }
+  body:has(.reports-page) .app-shell { min-height: 0; }
+  body:has(.reports-page) .workspace main { min-height: 0; max-width: none; margin: 0; padding: 0; background: #fff; }
+  .farm-administration.reports-page { display: block; }
+  .crop-app-shell .farm-administration.reports-page > * + *,
+  .reports-page .admin-lower-grid > * + * { margin-top: 12px; }
+  .reports-page .admin-lower-grid { display: block; }
+  .reports-page .report-print-heading { display: block; padding-bottom: 8px; border-bottom: 2px solid #087e43; }
+  .report-print-heading h1 { margin: 0; color: #142039; font-size: 22px; }
+  .report-print-heading p { margin: 4px 0 0; color: #354d66; font-size: 13px; }
+  .crop-app-shell .farm-administration.reports-page .panel { overflow: visible; box-shadow: none; }
+  .reports-page .table-wrap { overflow: visible; }
+  .reports-page :is(tr, .module-kpi, .report-bars, .admin-chart) { break-inside: avoid; }
+  .reports-page :is(.panel-heading, .admin-panel-note, thead) { break-after: avoid; }
+  /* The water table is wider than the sheet of paper on screen. */
+  .crop-app-shell .reports-page .water-report-table { overflow: visible; }
+  .crop-app-shell .reports-page .water-report-table table { zoom: .69; }
+  .reports-page * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

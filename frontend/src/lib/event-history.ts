@@ -34,13 +34,15 @@ export function eventHistoryQuery(farmId: number, filters: EventFilters, limit: 
 /** Applies in the demo the filters that the server applies with a connected farm. */
 export function filterEvents(events: FieldEvent[], filters: EventFilters) {
   const search = lower(filters.search?.trim() ?? '');
+  const from = filters.from ? Date.parse(filters.from) : -Infinity;
+  const to = filters.to ? Date.parse(filters.to) : Infinity;
   return events.filter(event => {
     const block = event.block ?? event.row?.block;
     return (!filters.eventTypes?.length || filters.eventTypes.includes(event.eventType))
       && (!filters.fieldId || block?.field.id === filters.fieldId)
       && (!filters.blockId || block?.id === filters.blockId)
       && (!filters.rowId || event.row?.id === filters.rowId)
-      && (!filters.from || event.occurredAt >= filters.from) && (!filters.to || event.occurredAt <= filters.to)
+      && Date.parse(event.occurredAt) >= from && Date.parse(event.occurredAt) <= to
       && (!search || lower(eventLabels[event.eventType]).includes(search) || lower(`${event.notes ?? ''} ${block?.code ?? ''}`).includes(search));
   }).sort((first, second) => second.occurredAt.localeCompare(first.occurredAt) || second.id - first.id);
 }

@@ -4,6 +4,7 @@ import { ArrowRight, Eye, Pencil, Plus, Wheat } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { localDate, number } from '../lib/domain';
+import { farmDay } from '../lib/farm-business-date';
 import { readPlantingDemo, type Cycle } from '../lib/planting';
 import { productionUnits, qualityGrades, readProductionDemo, saveProductionDemo, withDemoCorrection, type HarvestSnapshot, type ProductionRecord } from '../lib/production';
 import { Badge, Donut, Empty, Loading, Modal, Panel } from '../components/ui';
@@ -309,7 +310,7 @@ function HarvestForm({ record, data, cycles, busy, onClose, onSave }: { record?:
         <label className="full-span">Ciclo de cultivo<select value={cycleId} onChange={event => setCycleId(Number(event.target.value))} required>
           <option value="">Seleccionar ciclo</option>{availableCycles.map(cycle => <option key={cycle.id} value={cycle.id}>{cycle.code} · {cycle.crop}{cycle.variety ? ` · ${cycle.variety}` : ''}</option>)}
         </select>{!availableCycles.length && <small>Crea un ciclo en Siembra y ciclos para registrar la cosecha en esta ubicación.</small>}</label>
-        <label>Fecha de cosecha<input name="actualHarvestDate" type="date" max={localDate()} defaultValue={record?.actualHarvestDate ?? localDate()} required /></label>
+        <label>Fecha de cosecha<input name="actualHarvestDate" type="date" max={farmDay()} defaultValue={record?.actualHarvestDate ?? farmDay()} required /></label>
         <label>Fecha y hora del registro<input name="recordedAt" type="datetime-local" defaultValue={record ? dateTimeLocalValue(record.recordedAt) : defaultDateTime} required /></label>
       </fieldset>
       <fieldset className="record-form-section form-grid">

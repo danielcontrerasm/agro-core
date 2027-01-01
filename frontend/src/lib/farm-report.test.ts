@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { change, demoFarmReport, demoFinanceReport, periodError, previousPeriod, type DemoRecords } from './farm-report.ts';
+import { demoWaterUsageReport } from './analytics.ts';
+import { farmDayRange } from './farm-business-date.ts';
+import { formatQuantities, harvestDay, harvestQuantities } from './harvest-totals.ts';
 import type { Inspection } from './inspections.ts';
 import type { ProductionRecord } from './production.ts';
 import type { Block } from './types.ts';
+import { demoNutritionReport } from './input-reports.ts';
+import type { FertilizationData } from './fertilization.ts';
 
 const farm = { id: 1, name: 'Finca QA' };
 const field = { id: 1, name: 'Campo QA', farm };
@@ -66,4 +71,60 @@ test('a block filter leaves out farm expenses and the budget', () => {
   assert.equal(blockReport.unassignedTotals.expenses, 0);
   assert.equal(blockReport.months[0].budget, null);
   assert.deepEqual(blockReport.blockMargins.map(row => row.blockCode), ['N']);
+});
+
+test('the demo water report adds the same executions as the summary', () => {
+  const irrigation = {
+    sectors: [{ id: 1, blockId: 1, name: 'Sector' }], measurements: [],
+    plans: [{ id: 1, sectorId: 1, status: 'SCHEDULED', scheduledOn: '2026-10-31', volumeM3: 10 },
+      { id: 2, sectorId: 1, status: 'SCHEDULED', scheduledOn: '2026-09-30', volumeM3: 5 }],
+    executions: [
+      // 20:00 on October 31 in Colombia.
+      { id: 1, planId: 1, startedAt: '2026-11-01T01:00:00Z', volumeM3: 9, volumeMode: 'METER' },
+      // 20:00 on September 30 in Colombia.
+      { id: 2, planId: 2, startedAt: '2026-10-01T01:00:00Z', volumeM3: 100, volumeMode: 'METER' },
+      // A September plan applied late, in October.
+      { id: 3, planId: 2, startedAt: '2026-10-02T12:00:00Z', volumeM3: 4, volumeMode: 'FLOW' },
+    ],
+  } as unknown as DemoRecords['irrigation'];
+  const water = demoWaterUsageReport(irrigation, blocks, filters.from, filters.until);
+  assert.equal(demoFarmReport(records({ irrigation }), filters).water.appliedVolumeM3, 13);
+  assert.equal(water.summary.actualVolumeM3, 13);
+  assert.equal(water.summary.plannedVolumeM3, 10);
+  assert.equal(water.summary.executedPlanCount, 2);
+});
+
+test('harvest totals use the Colombian day and convert weights like the server', () => {
+  assert.equal(harvestDay({ recordedAt: '2026-10-01T04:59:59Z' }), '2026-09-30');
+  assert.equal(harvestDay({ actualHarvestDate: '2026-10-02', recordedAt: '2026-10-01T04:59:59Z' }), '2026-10-02');
+  const day = { recordedAt: '2026-10-01T12:00:00Z' };
+  const quantities = harvestQuantities([{ ...day, yieldUnit: 't', harvestedQuantity: 1 }, { ...day, yieldUnit: ' KG ', harvestedQuantity: 500 },
+    { ...day, yieldUnit: 'cajas', harvestedQuantity: 20 }, { ...day, yieldUnit: null, harvestedQuantity: 3 }, { ...day, yieldUnit: 'kg' }]);
+  assert.equal(formatQuantities(quantities), '1.500 kg · 20 cajas · 3 sin unidad');
+});
+
+test('a day range covers the whole Colombian day and an empty day leaves its side open', () => {
+  assert.deepEqual(farmDayRange('2026-10-01', '2026-10-01'), { from: '2026-10-01T05:00:00.000Z', to: '2026-10-02T04:59:59.999Z' });
+  assert.deepEqual(farmDayRange('', '2026-10-01'), { from: '', to: '2026-10-02T04:59:59.999Z' });
+});
+
+test('the demo nutrition report adds applications by product and unit on Colombian days', () => {
+  const field = { id: 1, name: 'Campo QA', farm: { id: 1, name: 'Finca QA' } };
+  const blocks = [{ id: 1, code: 'N', crop: 'Banano', field }, { id: 2, code: 'S', crop: 'Banano', field }];
+  const fertilization = {
+    analyses: [],
+    plans: [{ id: 1, blockId: 1, product: 'Urea', doseUnit: 'KG_HA' }, { id: 2, blockId: 2, product: ' UREA ', doseUnit: 'G_PLANT' }, { id: 3, blockId: 2, product: 'Urea', doseUnit: 'L_HA' }],
+    applications: [
+      { planId: 1, occurredAt: '2026-03-01T05:00:00Z', quantity: 10.5 }, { planId: 2, occurredAt: '2026-04-01T04:59:59Z', quantity: 4 },
+      { planId: 3, occurredAt: '2026-03-10T15:00:00Z', quantity: 7 }, { planId: 1, occurredAt: '2026-03-01T04:59:59Z', quantity: 30 },
+      { planId: 1, occurredAt: '2026-04-01T05:00:00Z', quantity: 100 },
+    ],
+  } as unknown as FertilizationData;
+  const period = { from: '2026-03-01', until: '2026-03-31', fieldId: 0, blockId: 0 };
+
+  const report = demoNutritionReport(1, blocks, fertilization, period);
+  assert.equal(report.previousFrom, '2026-01-29');
+  assert.deepEqual(report.products.map(row => [row.unit, row.current.quantity, row.previous.quantity]), [['kg', 14.5, 30], ['L', 7, 0]]);
+  assert.deepEqual(report.blocks.map(row => [row.blockCode, row.unit, row.use.quantity]), [['N', 'kg', 10.5], ['S', 'kg', 4], ['S', 'L', 7]]);
+  assert.equal(demoNutritionReport(1, blocks, fertilization, { ...period, blockId: 1 }).products[0].current.quantity, 10.5);
 });

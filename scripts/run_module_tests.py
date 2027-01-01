@@ -68,7 +68,7 @@ MODULES = {
     },
     "reportes": {
         "code": ["analytics", "events"],
-        "tests": ["Analytics*", "Event*", "FarmReport*", "AgriculturalApiTest"],
+        "tests": ["Analytics*", "BlockSheet*", "Event*", "FarmReport*", "AgriculturalApiTest"],
         "walkthroughs": ["dashboard", "mapas", "reportes"],
         "guides": ["docs/operations-and-reporting.md"],
         "tasks": ["REP", "MON", "TRA"],
