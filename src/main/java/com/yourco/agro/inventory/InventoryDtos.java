@@ -1,6 +1,7 @@
 package com.yourco.agro.inventory;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -47,6 +48,14 @@ public final class InventoryDtos {
     @Size(max = 180) String reference,
     @Size(max = 1000) String notes) {}
 
+  public record CreateAdjustment(
+    @NotNull @Positive Long farmId,
+    @NotNull @Positive Long lotId,
+    @NotNull UUID requestId,
+    @NotNull Direction direction,
+    @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 13, fraction = 6) BigDecimal quantity,
+    @NotBlank @Size(max = 1000) String reason) {}
+
   public record Product(long id, String code, String name, String category, String unit,
                         BigDecimal minimum, BigDecimal available, BigDecimal balance, boolean lowStock) {}
 
@@ -59,7 +68,9 @@ public final class InventoryDtos {
   public record Movement(long id, long lotId, Direction direction, BigDecimal quantity, BigDecimal balanceAfter,
                          String reference, String notes, Instant createdAt, long createdByUserId, String createdBy,
                          LocalDate appliedOn, @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal unitCostCop,
-                         @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal costCop) {}
+                         @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal costCop,
+                         @Schema(description = "Motivo del ajuste. Nulo si el movimiento no es un ajuste", nullable = true)
+                         String adjustmentReason) {}
 
   public record ApplicationConsumption(long movementId, String productName, String unit, String lotCode,
                                        BigDecimal unitCostCop, BigDecimal costCop) {}

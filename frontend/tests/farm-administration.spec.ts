@@ -120,6 +120,66 @@ test('correcting an expense asks for a reason and its history shows the previous
   await expect(history.getByRole('listitem')).toHaveCount(1);
 });
 
+const stock = (balance: number, entries: unknown[]) => ({
+  products: [{ id: 21, code: 'UREA', name: 'Urea', category: 'Fertilizantes', unit: 'kg', minimum: 0, available: balance, balance, lowStock: false }],
+  lots: [{ id: 31, productId: 21, code: 'LOTE-1', expiresOn: null, balance, status: 'AVAILABLE', hasUnitCost: false }],
+  movements: { entries, nextBeforeId: null },
+});
+
+test('a stock adjustment asks for a reason and the history keeps it after a lost response', async ({ page }, testInfo) => {
+  const received: Record<string, unknown>[] = [];
+  await openLive(page, 'SUPERVISOR', 'inventory', async (route, path) => {
+    if (path === '/inventory/adjustments') {
+      received.push(route.request().postDataJSON());
+      if (received.length === 1) await route.abort('connectionreset');
+      else await json(route, {}, 201);
+    } else if (path === '/inventory') {
+      await json(route, received.length < 2 ? stock(10, []) : stock(7.5, [{
+        id: 1, lotId: 31, direction: 'OUT', quantity: 2.5, balanceAfter: 7.5, reference: null, notes: null, createdAt: '2026-11-07T12:00:00Z',
+        createdByUserId: 42, createdBy: 'Ana Prueba', appliedOn: null, adjustmentReason: 'Conteo físico',
+      }]));
+    } else return false;
+    return true;
+  });
+
+  await page.getByRole('button', { name: 'Lotes', exact: true }).click();
+  await page.getByRole('button', { name: 'Ajustar existencias del lote LOTE-1' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ajustar existencias' });
+  await expect(dialog).toContainText('Saldo actual 10 kg');
+  await dialog.getByLabel('Tipo de ajuste').selectOption('OUT');
+  await dialog.getByLabel('Cantidad').fill('2.5');
+  await dialog.getByLabel('Motivo del ajuste').fill('   ');
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Indica el motivo del ajuste.');
+  await dialog.getByLabel('Motivo del ajuste').fill('Conteo físico');
+  await page.screenshot({ path: testInfo.outputPath('stock-adjustment.png') });
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Se perdió la conexión');
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  expect(received).toHaveLength(2);
+  expect(received[1]).toEqual(received[0]);
+  expect(received[0]).toMatchObject({ farmId: farm.id, lotId: 31, direction: 'OUT', quantity: '2.5', reason: 'Conteo físico' });
+  const row = page.getByRole('row').filter({ hasText: 'Ajuste · Salida' });
+  await expect(row).toContainText('Conteo físico');
+  await expect(row).toContainText('Ana Prueba');
+  await page.getByRole('button', { name: 'Lotes', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('stock-lots.png'), fullPage: true });
+});
+
+test('a worker reads the stock history without costs or adjustments', async ({ page }) => {
+  await openLive(page, 'WORKER', 'inventory', async (route, path) => {
+    if (path !== '/inventory') return false;
+    await json(route, stock(10, []));
+    return true;
+  });
+  await page.getByRole('button', { name: 'Lotes', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'LOTE-1' })).toContainText('10 kg');
+  await expect(page.getByRole('button', { name: /Ajustar existencias/ })).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: 'Costo unitario' })).toHaveCount(0);
+});
+
 for (const role of ['SUPERVISOR', 'AGRONOMIST', 'WORKER']) {
   test(`the costs page neither shows nor requests finances as ${role}`, async ({ page }) => {
     const requested: string[] = [];

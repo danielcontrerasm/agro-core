@@ -24,8 +24,8 @@ const lotStatuses: Record<InventoryLotStatus, { label: string; tone: string }> =
   EMPTY: { label: 'Sin saldo', tone: 'neutral' },
 };
 
-const formTitles = { product: 'Nuevo producto', lot: 'Nuevo lote', cost: 'Editar costo del lote', movement: 'Registrar movimiento' };
-type InventoryEditor = { kind: 'product' } | { kind: 'lot'; productId?: number } | { kind: 'cost'; lot: InventoryLot } | { kind: 'movement'; lotId?: number; requestId: string };
+const formTitles = { product: 'Nuevo producto', lot: 'Nuevo lote', cost: 'Editar costo del lote', movement: 'Registrar movimiento', adjustment: 'Ajustar existencias' };
+type InventoryEditor = { kind: 'product' } | { kind: 'lot'; productId?: number } | { kind: 'cost'; lot: InventoryLot } | { kind: 'movement'; lotId?: number; requestId: string } | { kind: 'adjustment'; lot: InventoryLot; requestId: string };
 
 const dateOnly = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('es-CO');
 const quantityLabel = (value: number, unit: string) => `${number(value, 6)} ${unit}`;
@@ -112,6 +112,13 @@ export default function ConnectedInventory() {
       } else if (editor.kind === 'cost') {
         await inventoryApi.updateLotCost(editor.lot.id, { farmId, unitCostCop: value('unitCostCop') || null });
         notify('Costo unitario actualizado.');
+      } else if (editor.kind === 'adjustment') {
+        const reason = value('reason');
+        if (!reason) { setFormError('Indica el motivo del ajuste.'); return; }
+        await inventoryApi.createAdjustment({ farmId, lotId: editor.lot.id, requestId: editor.requestId,
+          direction: value('direction') as InventoryDirection, quantity: value('quantity'), reason });
+        setTab('Movimientos');
+        notify('Ajuste registrado.');
       } else {
         await inventoryApi.createMovement({ farmId, lotId: Number(value('lotId')), requestId: editor.requestId,
           direction: value('direction') as InventoryDirection, quantity: value('quantity'), reference: value('reference') || null, notes: value('notes') || null });
@@ -124,7 +131,7 @@ export default function ConnectedInventory() {
       setVersion(previous => previous + 1);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 0) {
-        setFormError(editor.kind === 'movement'
+        setFormError(editor.kind === 'movement' || editor.kind === 'adjustment'
           ? 'Se perdió la conexión. Reintenta el mismo movimiento para confirmar si quedó registrado.'
           : 'Se perdió la conexión. Verifica el inventario antes de volver a registrar la operación.');
       } else setFormError(failure instanceof Error ? failure.message : 'No se pudo guardar el registro.');
@@ -185,6 +192,7 @@ export default function ConnectedInventory() {
               ...(manage ? [lot.unitCostCop == null ? 'Sin costo registrado' : formatCop(lot.unitCostCop), lot.stockValueCop == null ? '—' : formatCop(lot.stockValueCop),
                 <div className="admin-filters">
                   <button className="text-button" aria-label={`Registrar movimiento del lote ${lot.code}`} disabled={actionUnavailable} onClick={() => openMovement(lot.id)}>Registrar en lote</button>
+                  <button className="text-button" aria-label={`Ajustar existencias del lote ${lot.code}`} disabled={actionUnavailable} onClick={() => open({ kind: 'adjustment', lot, requestId: crypto.randomUUID() })}>Ajustar existencias</button>
                   <button className="text-button" aria-label={`Editar costo del lote ${lot.code}`} disabled={actionUnavailable} onClick={() => open({ kind: 'cost', lot })}>Editar costo</button>
                 </div>] : []),
             ] };
@@ -197,10 +205,10 @@ export default function ConnectedInventory() {
             const lot = lotById.get(move.lotId);
             const product = lot && productById.get(lot.productId);
             return { key: move.id, cells: [
-              <>{product?.name}<small>{lot?.code}</small></>, <Badge tone={move.direction === 'IN' ? 'green' : 'gold'}>{move.direction === 'IN' ? 'Entrada' : 'Salida'}</Badge>,
+              <>{product?.name}<small>{lot?.code}</small></>, <Badge tone={move.direction === 'IN' ? 'green' : 'gold'}>{move.adjustmentReason ? 'Ajuste · ' : ''}{move.direction === 'IN' ? 'Entrada' : 'Salida'}</Badge>,
               quantityLabel(move.quantity, product?.unit ?? ''), quantityLabel(move.balanceAfter, product?.unit ?? ''),
               <>{new Date(move.createdAt).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })}<small>{move.createdBy}</small></>,
-              <>{move.reference || '—'}{move.appliedOn && <small>Aplicado el {dateOnly(move.appliedOn)}</small>}{move.notes && <small>{move.notes}</small>}</>,
+              <>{move.reference || move.adjustmentReason || '—'}{move.appliedOn && <small>Aplicado el {dateOnly(move.appliedOn)}</small>}{move.notes && <small>{move.notes}</small>}</>,
               ...(manage ? [move.costCop == null ? '—' : <>{formatCop(move.costCop)}{move.unitCostCop != null && <small>{formatCop(move.unitCostCop)} por {product?.unit}</small>}</>] : []),
             ] };
           })} /> : <p className="admin-empty-copy">{inventory.movements.nextBeforeId ? 'Sin movimientos para la selección en las páginas cargadas.' : 'Sin movimientos en la selección.'}</p>}
@@ -251,6 +259,15 @@ function InventoryFields({ editor, products, lots }: { editor: InventoryEditor; 
     <UnitCostField initial={editor.lot.unitCostCop} />
     <p className="muted">El costo actualizado se usa en las próximas aplicaciones del lote.</p>
   </>;
+  if (editor.kind === 'adjustment') {
+    const product = products.find(item => item.id === editor.lot.productId);
+    return <>
+      <p className="muted">{product?.name} · {editor.lot.code} · Saldo actual {quantityLabel(editor.lot.balance, product?.unit ?? '')}</p>
+      <label>Tipo de ajuste<select name="direction"><option value="IN">Sumar existencias</option><option value="OUT">Restar existencias</option></select></label>
+      <label>Cantidad<input name="quantity" required type="number" min="0.000001" step="0.000001" /></label>
+      <label>Motivo del ajuste<textarea name="reason" required maxLength={1000} rows={3} placeholder="Conteo físico, derrame o daño. Queda en el historial con tu nombre." /></label>
+    </>;
+  }
   return <>
     <label>Lote<select name="lotId" required defaultValue={editor.lotId ?? ''}>
       <option value="" disabled>Selecciona un lote</option>{lots.map(lot => {

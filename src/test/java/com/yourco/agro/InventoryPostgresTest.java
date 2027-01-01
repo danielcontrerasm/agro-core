@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -100,6 +101,63 @@ class InventoryPostgresTest {
           .doesNotContain("costCop", "unitCostCop", "stockValueCop");
       }
     }
+  }
+
+  @Test
+  void adjustmentChangesTheBalanceAndKeepsItsReasonAndAuthor() throws Exception {
+    var saved = send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "2.5", "  Conteo físico  "));
+
+    assertThat(saved.status()).isEqualTo(201);
+    assertThat(saved.body().get("balanceAfter").decimalValue()).isEqualByComparingTo("7.5");
+    assertLedger(2, "7.5");
+    for (var user : List.of(supervisor, member("WORKER"))) {
+      var history = send(get("/api/v1/inventory/movements").param("farmId", String.valueOf(farmId)), user).body().get("entries");
+      assertThat(history.get(0).get("adjustmentReason").asText()).isEqualTo("Conteo físico");
+      assertThat(history.get(0).get("createdBy").asText()).isEqualTo("Supervisor");
+      assertThat(history.get(1).get("adjustmentReason").isNull()).isTrue();
+    }
+  }
+
+  @Test
+  void simultaneousRetriesOfOneAdjustmentAreRecordedOnce() throws Exception {
+    var request = adjustment(UUID.randomUUID(), "IN", "3", "Saco sin registrar");
+
+    var responses = together(() -> send("/adjustments", request));
+
+    assertThat(responses).extracting(Response::status).containsOnly(201);
+    assertLedger(2, "13");
+  }
+
+  @Test
+  void adjustmentRequiresAReasonAManagerAndEnoughStock() throws Exception {
+    for (String reason : List.of("", "   ", "x".repeat(1001))) {
+      assertThat(send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "1", reason)).status()).isEqualTo(400);
+    }
+    assertThat(send("/adjustments", movement(UUID.randomUUID(), "OUT", "1")).status()).isEqualTo(400);
+    assertThat(send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "0", "Conteo")).status()).isEqualTo(400);
+    assertThat(send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "10.000001", "Conteo")).status()).isEqualTo(409);
+    for (String role : List.of("AGRONOMIST", "WORKER")) {
+      var request = post("/api/v1/inventory/adjustments").contentType("application/json")
+        .content(json.writeValueAsString(adjustment(UUID.randomUUID(), "OUT", "1", "Conteo")));
+      assertThat(send(request, member(role)).status()).isEqualTo(403);
+    }
+    assertLedger(1, "10");
+  }
+
+  @Test
+  void anIdentifierCannotBeReusedWithAnotherReasonOrAsAMovement() throws Exception {
+    var requestId = UUID.randomUUID();
+    assertThat(send("/adjustments", adjustment(requestId, "OUT", "1", "Conteo")).status()).isEqualTo(201);
+
+    assertThat(send("/adjustments", adjustment(requestId, "OUT", "1", "Derrame")).status()).isEqualTo(409);
+    assertThat(send("/movements", movement(requestId, "OUT", "1")).status()).isEqualTo(409);
+    assertLedger(2, "9");
+  }
+
+  private Map<String, Object> adjustment(UUID requestId, String direction, String quantity, String reason) {
+    var request = new HashMap<>(movement(requestId, direction, quantity));
+    request.put("reason", reason);
+    return request;
   }
 
   private AuthDtos.User member(String role) {

@@ -41,6 +41,7 @@ export interface InventoryMovement {
   appliedOn?: string | null;
   unitCostCop?: number | null;
   costCop?: number | null;
+  adjustmentReason?: string | null;
 }
 
 export interface InventoryMovementPage {
@@ -61,6 +62,7 @@ type NewMovement = Pick<InventoryMovement, 'direction' | 'lotId' | 'reference' |
   quantity: string;
   requestId: string;
 };
+type NewAdjustment = Pick<NewMovement, 'farmId' | 'lotId' | 'requestId' | 'direction' | 'quantity'> & { reason: string };
 
 export const inventoryApi = {
   overview: (farmId: number) => request<InventoryOverview>(`/inventory?farmId=${farmId}`),
@@ -69,6 +71,7 @@ export const inventoryApi = {
   createLot: (payload: NewLot) => request<InventoryLot>('/inventory/lots', 'POST', payload),
   updateLotCost: (lotId: number, payload: { farmId: number; unitCostCop: string | null }) => request<InventoryLot>(`/inventory/lots/${lotId}/cost`, 'PATCH', payload),
   createMovement: (payload: NewMovement) => request<InventoryMovement>('/inventory/movements', 'POST', payload),
+  createAdjustment: (payload: NewAdjustment) => request<InventoryMovement>('/inventory/adjustments', 'POST', payload),
 };
 
 export const inventoryProductKey = (value: string) => value.trim().replace(/\s+/gu, ' ').toLowerCase();
