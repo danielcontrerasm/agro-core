@@ -5,7 +5,7 @@ import type { Inspection, SanitaryProblem } from './inspections';
 import type { IrrigationSector, IrrigationWaterBalance } from './irrigation';
 import type { Page } from './types';
 
-export type FarmAlertKind = 'DISEASE' | 'PEST' | 'NUTRIENT' | 'IRRIGATION';
+export type FarmAlertKind = 'DISEASE' | 'PEST' | 'NUTRIENT' | 'IRRIGATION' | 'HARVEST';
 export type FarmAlertLevel = 'HIGH' | 'MEDIUM';
 
 export interface FarmAlert {
@@ -19,6 +19,8 @@ export interface FarmAlert {
   recommendation: string;
   target: Page;
   occurredAt: string;
+  /** Comes from a model estimate instead of a measured condition. */
+  prediction?: boolean;
 }
 
 export interface FarmAlertSources {
@@ -34,7 +36,7 @@ export interface FarmAlertSources {
 }
 
 export const farmAlertKindLabels: Record<FarmAlertKind, string> = {
-  DISEASE: 'Enfermedades', PEST: 'Plagas', NUTRIENT: 'Nutrientes', IRRIGATION: 'Riego',
+  DISEASE: 'Enfermedades', PEST: 'Plagas', NUTRIENT: 'Nutrientes', IRRIGATION: 'Riego', HARVEST: 'Cosecha',
 };
 
 // Findings older than this no longer describe the current state of the block.
@@ -147,7 +149,11 @@ export function buildFarmAlerts(sources: FarmAlertSources): FarmAlert[] {
     });
   }
 
-  return alerts.sort((first, second) => first.level === second.level
+  return sortFarmAlerts(alerts);
+}
+
+export function sortFarmAlerts(alerts: FarmAlert[]): FarmAlert[] {
+  return [...alerts].sort((first, second) => first.level === second.level
     ? second.occurredAt.localeCompare(first.occurredAt)
     : first.level === 'HIGH' ? -1 : 1);
 }

@@ -89,6 +89,8 @@ export const api = {
   plantingPreparation: (cycleId: number) => request<import('./planting').Preparation>(`/planting/cycles/${cycleId}/preparation-task`),
   plantingAssignees: (farmId: number) => request<Pick<Member, 'userId' | 'name'>[]>(`/tasks/assignees?farmId=${farmId}`),
   productionRecords: (farmId: number, params = '') => request<ProductionRecord[]>(`/monitoring-records?farmId=${farmId}&recordType=HARVEST${params}`),
+  sensorReadings: (deviceId: number, from: string) =>
+    request<{ recordedAt: string; soilTemperature: number | null }[]>(`/sensors/${deviceId}/readings?${new URLSearchParams({ from })}`),
   harvestForecast: (farmId: number, crop: string, yieldUnit: ProductionUnit) =>
     request<HarvestForecast>(`/analytics/harvest-forecasts?${new URLSearchParams({ farmId: String(farmId), crop, yieldUnit })}`),
   createProductionRecord: (payload: unknown) => request<ProductionRecord>('/monitoring-records', 'POST', payload),
