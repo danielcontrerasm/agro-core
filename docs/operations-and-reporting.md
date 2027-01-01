@@ -92,30 +92,30 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 - Rechazo: `rechazado / (cosechado + rechazado)`.
 - Rendimiento: cosechado en el periodo dividido entre el área de los bloques cosechados. Excluye las cosechas de campo completo y los bloques sin área.
 - Los conteos de cosechas e inspecciones suman los registros estructurados y los eventos de campo de la misma actividad. El tablero cuenta solo los registros estructurados de cosecha, así que su conteo puede ser menor. Las cantidades sí coinciden.
-- El tablero, el reporte y la demostración suman los pesos en kg y dejan aparte cajas, racimos y unidades. La API del mapa conserva cada unidad registrada y omite las cosechas de campo completo, que no pertenecen a un bloque.
+- El tablero, el reporte y la demostración suman los pesos en kg y dejan aparte cajas, racimos y unidades. Las API del mapa y del tablero conservan cada unidad registrada en `harvestByUnit`, sin convertir t, lb ni g. La del mapa omite las cosechas de campo completo, que no pertenecen a un bloque.
 - El agua aplicada suma las ejecuciones por su fecha de inicio, aunque su plan sea de otro periodo.
-- Los días empiezan y terminan a medianoche en Colombia en el tablero, los reportes y el historial, sea cual sea la zona horaria del dispositivo.
+- Los días empiezan y terminan a medianoche en Colombia en el tablero, las tareas, la fecha de cosecha, los reportes y el historial, sea cual sea la zona horaria del dispositivo.
 - La ficha de bloque toma estado sanitario, humedad, ciclos y suelo del día de la consulta, con las mismas reglas del mapa. El periodo solo cambia producción, agua, sanidad, labores y margen.
 - Nutrición suma la cantidad vigente de cada aplicación registrada en Fertilización, con sus correcciones, en la fecha en que se aplicó. No incluye los eventos de fertilización del historial, que no guardan producto ni cantidad; por eso el conteo del Resumen puede ser mayor.
-- En Inventario, una salida por aplicación cuenta el día de la aplicación; los demás movimientos, el día del registro. Corregir una aplicación crea un movimiento nuevo, así que lo devuelto aparece como entrada. Lo disponible excluye los lotes vencidos.
-- El CSV contiene lo que muestran los filtros. En Producción, también el filtro de unidad.
+- En Inventario, una salida por aplicación cuenta el día de la aplicación; los demás movimientos, el día del registro. Corregir una aplicación crea un movimiento por la diferencia el día de la corrección: una entrada si baja la cantidad y una salida si sube. Nutrición muestra la cantidad corregida el día de la aplicación, así que ambos reportes pueden diferir en un mismo periodo. Lo disponible excluye los lotes vencidos.
+- El CSV contiene lo que muestran los filtros. En Producción, también el filtro de unidad. Los valores negativos, como un margen, se exportan como números.
 
 Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días. La ficha añade `GET /api/v1/analytics/block-sheet`, con `farmId` y `blockId`, y responde 404 si el bloque es de otra finca. Nutrición usa `GET /api/v1/analytics/nutrition-report`, con los mismos parámetros del reporte de finca, e Inventario `GET /api/v1/analytics/inventory-report`, sin campo ni bloque.
 
 **Carga con varios años de historial**
 
-Medición del 31 de diciembre de 2026 con una finca sintética de 40 bloques. Cada bloque suma por año 24 cosechas, 24 inspecciones, 52 lecturas de humedad, un ciclo con tres jornadas de siembra, dos análisis de suelo, seis planes de fertilización y 12 aplicaciones.
+Medición del 31 de diciembre de 2026 con una finca sintética de 40 bloques. Cada bloque suma por año 24 cosechas, 24 inspecciones, 52 lecturas de humedad, un ciclo con tres jornadas de siembra, dos análisis de suelo, seis planes de fertilización con su tarea y un seguimiento, y 12 aplicaciones con su salida de inventario y su gasto. No incluye planes recurrentes ni correcciones, y los textos libres son cortos, así que `/fertilization` puede pesar más en una finca real.
 
 | Consulta | Consultas SQL | Mediana con 1 año | Mediana con 5 años | Respuesta con 1 año | Respuesta con 5 años |
 | --- | --- | --- | --- | --- | --- |
-| `/planting` | 11 | 60 ms | 69 ms | 77 kB | 381 kB |
-| `/fertilization` | 12 | 70 ms | 223 ms | 325 kB | 1.633 kB |
-| `/inspections` | 2 | 39 ms | 120 ms | 657 kB | 3.290 kB |
-| `/monitoring-records` | 47 | 153 ms | 247 ms | 1.842 kB | 9.218 kB |
-| `/analytics/map` | 11 | 72 ms | 208 ms | 87 kB | 87 kB |
+| `/planting` | 11 | 37 ms | 47 ms | 77 kB | 381 kB |
+| `/fertilization` | 12 | 69 ms | 165 ms | 619 kB | 3.108 kB |
+| `/inspections` | 2 | 34 ms | 85 ms | 657 kB | 3.290 kB |
+| `/monitoring-records` | 47 | 63 ms | 178 ms | 1.842 kB | 9.218 kB |
+| `/analytics/map` | 11 | 40 ms | 172 ms | 87 kB | 87 kB |
 
 - El número de consultas no crece con los años. En `/monitoring-records` depende de los bloques y campos que aparecen en los registros, porque se cargan uno por uno.
-- Los tamaños son del JSON sin comprimir. Con gzip, `/monitoring-records` baja a unos 259 kB, aunque el servidor y el navegador procesan el JSON completo.
+- Los tamaños son del JSON sin comprimir. Con gzip, `/monitoring-records` baja a unos 263 kB, aunque el servidor y el navegador procesan el JSON completo.
 - Los tiempos son la mediana de cinco solicitudes con MockMvc y PostGIS 16 en un portátil Apple M3 que ejecutaba otras pruebas a la vez. Incluyen SQL y JSON, no la red. Sirven para comparar, no como tiempos de producción.
 - [La prueba](../src/test/java/com/yourco/agro/AnalyticsLoadPostgresTest.java) repite la medición, escribe los valores en su salida y falla si una consulta supera su límite.
 
@@ -125,7 +125,7 @@ Medición del 31 de diciembre de 2026 con una finca sintética de 40 bloques. Ca
 
 - Consultar cada pestaña, filtrar por bloque, exportar producción, rechazar un periodo inválido y ocultar costos a un trabajador. Las pruebas de servidor cubren conversión de pesos, fechas de Colombia, visitas vencidas, presupuesto y permisos. [Reportes en Playwright](../frontend/tests/reports.spec.ts) · [Totales, fechas y CSV con API simulada](../frontend/tests/report-consistency.spec.ts) · [Reporte de finca en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportPostgresTest.java) · [API de costos](../src/test/java/com/yourco/agro/FinanceApiTest.java)
 - Abrir la ficha de un bloque, reintentar tras un fallo, ocultar el margen a un trabajador e imprimir sin navegación ni controles. [Ficha e impresión con API simulada](../frontend/tests/block-sheet.spec.ts) · [Ficha de bloque en PostgreSQL](../src/test/java/com/yourco/agro/BlockSheetPostgresTest.java)
-- Sumar fertilizante por producto y unidad, comparar movimientos de inventario, exportar y reintentar tras un fallo. [Nutrición e inventario con API simulada](../frontend/tests/input-reports.spec.ts) · [Insumos en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportInputsPostgresTest.java)
+- Sumar fertilizante por producto y unidad, comparar movimientos de inventario, exportar y reintentar tras un fallo. [Nutrición e inventario con API simulada](../frontend/tests/input-reports.spec.ts) · [Insumos en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportInputsPostgresTest.java) · [Aplicaciones corregidas](../src/test/java/com/yourco/agro/FarmReportCorrectionsPostgresTest.java)
 - Elegir el evento de riego, comprobar que queda una fila, descargar el CSV y validar únicamente la fila filtrada y el encabezado. La suite general aprobó el filtrado y la exportación en escritorio y móvil el 25 de noviembre. En el recorrido independiente de las 15:58, el encabezado cambió y la prueba se detuvo antes del filtro. La prueba actual busca **Reportes y analítica**. [Prueba por módulo](../frontend/qa/modules/reportes.spec.ts) · [Suite general](../frontend/tests/app.spec.ts) · [Resultados, capturas y video](qa-evidence/README.md#reportes)
 - Reconocer el panel de consumo, aplicar filtro por sector y descargar el CSV. La prueba PostgreSQL verifica la comparación planificado/aplicado, el origen del volumen y los datos del balance. La unitaria comprueba el escape de comillas y de prefijos de fórmula. [Consumo en Playwright](../frontend/tests/irrigation.spec.ts) · [Analítica de riego en PostgreSQL](../src/test/java/com/yourco/agro/IrrigationPostgresTest.java) · [Formato CSV](../frontend/src/lib/domain.test.ts)
 

@@ -23,7 +23,8 @@ interface InputReportRepository extends Repository<Block, Long> {
   List<ApplicationRow> findApplications(@Param("farmId") Long farmId, @Param("fieldId") Long fieldId, @Param("blockId") Long blockId,
                                         @Param("start") Instant start, @Param("end") Instant end);
 
-  // An application leaves the stock on the day it happened. Other movements only have the instant of the record.
+  // An application leaves the stock on the day it happened. Other movements, including the
+  // adjustment of a corrected application, only have the instant of the record.
   @Query("""
     select new com.yourco.agro.analytics.InputReportRepository$MovementTotal(l.productId, m.direction, sum(m.quantity))
     from InventoryMovement m join InventoryLot l on l.id = m.lotId

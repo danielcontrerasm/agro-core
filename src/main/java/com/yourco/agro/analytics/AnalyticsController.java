@@ -69,6 +69,7 @@ public class AnalyticsController {
   @Operation(summary = "Sumar entradas y salidas del inventario", description = """
     Suma los movimientos del periodo por producto, en la unidad del producto, junto a las existencias de hoy. Abarca toda
     la finca. Las salidas por aplicaciones cuentan el día de la aplicación y los demás movimientos, el día del registro.
+    Corregir una aplicación crea un movimiento por la diferencia, que también cuenta el día en que se registra.
     """)
   public InventoryReport inventoryReport(@RequestParam Long farmId,
                                          @RequestParam(required = false) LocalDate from,

@@ -54,6 +54,33 @@ test('the nutrition report keeps kg and liters apart and exports products and bl
   expect(await fitsTheWindow(page)).toBeTruthy();
 });
 
+test('a late answer for the previous filter does not replace the report on screen', async ({ page }) => {
+  await openReports(page);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/nutrition-report?*', async route => {
+    const parameters = new URL(route.request().url()).searchParams;
+    const ofBlock = parameters.get('blockId') === '7';
+    if (ofBlock) await held;
+    await route.fulfill({ json: { farmId: 1, from: parameters.get('from'), until: parameters.get('until'), previousFrom: '2026-01-29', previousUntil: '2026-02-28', blocks: [],
+      products: [{ product: ofBlock ? 'Urea del bloque' : 'Urea de la finca', unit: 'kg', current: { applications: 1, quantity: 1 }, previous: { applications: 0, quantity: 0 } }] } });
+  });
+  await section(page, 'Nutrición').click();
+  await expect(page.getByRole('row').filter({ hasText: 'Urea de la finca' })).toBeVisible();
+  const block = page.getByRole('combobox', { name: 'Bloque', exact: true });
+  const requested = page.waitForRequest(request => request.url().includes('nutrition-report') && request.url().includes('blockId=7'));
+  const answered = page.waitForResponse(response => response.url().includes('nutrition-report') && response.url().includes('blockId=7'));
+  await block.selectOption('7');
+  await requested;
+  await expect(page.getByRole('row').filter({ hasText: 'Urea de la finca' })).toHaveCount(0);
+  await block.selectOption('0');
+  await expect(page.getByRole('row').filter({ hasText: 'Urea de la finca' })).toBeVisible();
+  release();
+  await (await answered).finished();
+  await expect(page.getByRole('row').filter({ hasText: 'Urea de la finca' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Urea del bloque' })).toHaveCount(0);
+});
+
 test('the inventory report covers the whole farm and recovers from a failure', async ({ page }) => {
   const state = await openReports(page);
   state.inventoryFails = true;

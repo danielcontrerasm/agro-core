@@ -121,6 +121,24 @@ class FarmReportInputsPostgresTest {
     march("inventory-report", outsider).andExpect(status().isForbidden());
   }
 
+  @Test
+  void bothReportsRequireASessionAndRejectInvalidPeriods() throws Exception {
+    for (String report : List.of("nutrition-report", "inventory-report")) {
+      String path = "/api/v1/analytics/" + report;
+      mvc.perform(get(path).param("farmId", String.valueOf(farmId))).andExpect(status().isUnauthorized());
+      period(path, "2026-03-31", "2026-03-31").andExpect(status().isOk());
+      period(path, "2026-04-01", "2026-03-31").andExpect(status().isBadRequest());
+      period(path, "2025-03-31", "2026-04-01").andExpect(status().isOk());
+      period(path, "2025-03-31", "2026-04-02").andExpect(status().isBadRequest());
+      period(path, "2026-02-30", "2026-03-31").andExpect(status().isBadRequest());
+    }
+  }
+
+  private ResultActions period(String path, String from, String until) throws Exception {
+    return mvc.perform(get(path).param("farmId", String.valueOf(farmId)).param("from", from).param("until", until)
+      .with(authentication(UsernamePasswordAuthenticationToken.authenticated(worker, null, List.of()))));
+  }
+
   private ResultActions march(String report, AuthDtos.User user, Object... filter) throws Exception {
     var request = get("/api/v1/analytics/" + report).param("farmId", String.valueOf(farmId))
       .param("from", "2026-03-01").param("until", "2026-03-31")

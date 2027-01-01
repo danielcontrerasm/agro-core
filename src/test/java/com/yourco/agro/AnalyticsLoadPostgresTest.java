@@ -134,6 +134,10 @@ class AnalyticsLoadPostgresTest {
         quantity_accepted,quantity_rejected,health_inspection,status,created_by)
       SELECT ?,'IN_VITRO','Banano','Cavendish','Vivero QA','Lote '||n,100000,100000,0,'Revisado','ACCEPTED',? FROM generate_series(1,5) n
       """, farmId, userId);
+    long productId = queries.insert("""
+      INSERT INTO inventory_product(farm_id,code,name,category,unit,minimum) VALUES (?,'FERT-QA','Fertilizante QA','Fertilizantes','kg',0)
+      """, farmId);
+    queries.insert("INSERT INTO inventory_lot(farm_id,product_id,code,balance,unit_cost_cop) VALUES (?,?,'LOTE-QA',100000,2500)", farmId, productId);
   }
 
   /** For each block and year: 24 harvests, 24 inspections, 52 moisture readings, one cycle and six fertilization plans. */
@@ -185,12 +189,37 @@ class AnalyticsLoadPostgresTest {
         ||'{"nutrient":"P","value":14,"unit":"MG_KG","method":"Bray II"},{"nutrient":"K","value":0.4,"unit":"CMOL_KG","method":"Acetato"}]}'
       FROM blocks, generate_series(0,1) n
       """, yearsAgo);
+    // Plans and applications store every field that their forms require, with texts of an ordinary length.
     seed("""
-      INSERT INTO fertilization_plan(block_id,analysis_id,created_by,total_quantity,status,details)
-      SELECT id,(SELECT MAX(a.id) FROM soil_analysis a WHERE a.block_id=blocks.id),author,100,'APPROVED',
-        '{"scheduledOn":"'||CAST(year_start+n*interval '60 days' AS DATE)||'","product":"Fertilizante QA","unit":"KG","areaHa":2,"method":"SOIL",'
-        ||'"technicalBasis":"Recomendación del análisis de suelo","followUpOn":"'||CAST(year_start+n*interval '60 days' AS DATE)+20||'"}'
+      INSERT INTO fertilization_plan(block_id,analysis_id,created_by,total_quantity,status,approved_by,approved_at,decision_reason,
+        inventory_product_id,details)
+      SELECT id,(SELECT MAX(a.id) FROM soil_analysis a WHERE a.block_id=blocks.id),author,100,'APPROVED',author,year_start,
+        'Plan revisado con el análisis vigente',(SELECT MIN(p.id) FROM inventory_product p WHERE p.farm_id=blocks.farm_id),
+        '{"blockId":'||id||',"growthStage":"Vegetativo","diagnosis":"Nitrógeno por debajo del rango de referencia del análisis. '||md5(id||':'||n)
+        ||'","objective":"Mantener el crecimiento de la plantación","product":"Fertilizante QA","composition":"N 46 %","dose":50,"doseUnit":"KG_HA",'
+        ||'"coverage":2,"method":"Aplicación en banda alrededor de la planta","scheduledOn":"'||CAST(year_start+n*interval '60 days' AS DATE)
+        ||'","scheduledTime":"08:00:00","assigneeId":'||author||',"followUpOn":"'||CAST(year_start+n*interval '60 days' AS DATE)+20
+        ||'","recurrence":"NONE"}'
       FROM blocks, generate_series(0,5) n
+      """, yearsAgo);
+    seed("""
+      INSERT INTO farm_task(farm_id,block_id,assignee_id,created_by_user_id,title,activity,scheduled_date,scheduled_time,priority,status,instructions)
+      SELECT blocks.farm_id,p.block_id,author,author,'Fertilización #'||p.id,'fertilization',CAST(year_start AS DATE),TIME '08:00','Media','completed','Plan aprobado'
+      FROM fertilization_plan p JOIN blocks ON blocks.id=p.block_id WHERE p.task_id IS NULL
+      """, yearsAgo);
+    queries.execute("""
+      UPDATE fertilization_plan p SET task_id=t.id FROM farm_task t WHERE p.task_id IS NULL AND t.farm_id=? AND t.title='Fertilización #'||p.id
+      """, farmId);
+    seed("""
+      INSERT INTO fertilization_plan_task(plan_id,task_id,occurrence_on)
+      SELECT p.id,p.task_id,CAST(year_start AS DATE) FROM fertilization_plan p JOIN blocks ON blocks.id=p.block_id
+      WHERE NOT EXISTS (SELECT 1 FROM fertilization_plan_task link WHERE link.plan_id=p.id)
+      """, yearsAgo);
+    seed("""
+      INSERT INTO fertilization_followup(plan_id,observations,reviewed_by)
+      SELECT p.id,'Hojas nuevas con color uniforme. Repetir el análisis en la próxima ventana.',author
+      FROM fertilization_plan p JOIN blocks ON blocks.id=p.block_id
+      WHERE NOT EXISTS (SELECT 1 FROM fertilization_followup f WHERE f.plan_id=p.id)
       """, yearsAgo);
     seed("""
       WITH applied AS (
@@ -198,13 +227,37 @@ class AnalyticsLoadPostgresTest {
         SELECT 'FERTILIZER_APPLICATION',year_start+n*interval '30 days',author,id FROM blocks, generate_series(0,11) n
         RETURNING id,block_id,occurred_at),
       numbered AS (SELECT a.*,ROW_NUMBER() OVER (PARTITION BY block_id ORDER BY id) position FROM applied a),
-      plans AS (SELECT p.id,p.block_id,ROW_NUMBER() OVER (PARTITION BY p.block_id ORDER BY p.id DESC) position
+      plans AS (SELECT p.id,p.block_id,p.task_id,ROW_NUMBER() OVER (PARTITION BY p.block_id ORDER BY p.id DESC) position
         FROM fertilization_plan p JOIN blocks ON blocks.id=p.block_id)
-      INSERT INTO fertilization_application(plan_id,event_id,quantity,created_by,details)
-      SELECT p.id,n.id,50,author,'{"appliedAt":"'||to_char(n.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
-        ||'","quantity":50,"unit":"KG","areaHa":2,"notes":"Aplicación en banda"}'
+      INSERT INTO fertilization_application(plan_id,event_id,task_id,quantity,created_by,operation_id,inventory_lot_id,details)
+      SELECT p.id,n.id,p.task_id,50,author,gen_random_uuid(),(SELECT MIN(l.id) FROM inventory_lot l WHERE l.farm_id=blocks.farm_id),
+        '{"occurredAt":"'||to_char(n.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
+        ||'","quantity":50,"coverage":1,"method":"Aplicación en banda alrededor de la planta","lot":"LOTE-QA","notes":"Suelo húmedo y sin lluvia prevista"}'
       FROM numbered n JOIN plans p ON p.block_id=n.block_id AND p.position=(n.position+1)/2 JOIN blocks ON blocks.id=n.block_id
       """, yearsAgo);
+    linkStockAndExpenses();
+  }
+
+  /** Each application of the API leaves one stock movement and one expense. */
+  private void linkStockAndExpenses() {
+    String pending = """
+      FROM fertilization_application a JOIN field_event e ON e.id=a.event_id JOIN inventory_lot l ON l.id=a.inventory_lot_id
+      WHERE l.farm_id=? AND a.inventory_movement_id IS NULL
+      """;
+    queries.execute("""
+      INSERT INTO inventory_movement(farm_id,lot_id,request_id,direction,quantity,balance_after,created_by_user_id,applied_on,unit_cost_cop,cost_cop)
+      SELECT l.farm_id,l.id,a.operation_id,'OUT',a.quantity,100000,a.created_by,CAST(e.occurred_at AS DATE),2500,125000
+      """ + pending, farmId);
+    queries.execute("""
+      INSERT INTO farm_financial_entry(farm_id,block_id,operation_id,entry_date,entry_type,category,amount,description,created_by,updated_by,source_type,source_id)
+      SELECT l.farm_id,e.block_id,a.operation_id,CAST(e.occurred_at AS DATE),'EXPENSE','FERTILIZERS',125000,'Fertilización',a.created_by,a.created_by,
+        'FERTILIZATION_APPLICATION',a.id
+      """ + pending, farmId);
+    queries.execute("""
+      UPDATE fertilization_application a SET inventory_movement_id=m.id,financial_entry_id=expense.id
+      FROM inventory_movement m JOIN farm_financial_entry expense ON expense.operation_id=m.request_id
+      WHERE m.farm_id=? AND m.request_id=a.operation_id AND a.inventory_movement_id IS NULL
+      """, farmId);
   }
 
   /** The statement reads the blocks of the farm, their author and the first day of the year from "blocks". */

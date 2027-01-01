@@ -171,6 +171,19 @@ class FarmReportPostgresTest {
   }
 
   @Test
+  void theReportConvertsWeightsAndTheDashboardAndMapApisKeepEachRecordedUnit() {
+    harvest(northBlockId, "2026-10-01", 1, 0, 0, "t");
+    harvest(northBlockId, "2026-10-02", 500, 0, 0, "kg");
+
+    assertThat(report(null).production().units()).extracting(UnitProduction::unit, row -> row.current().harvested())
+      .containsExactly(tuple("kg", 1500.0));
+    assertThat(analytics.dashboard(farmId).get("harvestByUnit")).asList().extracting("unit", "harvestedQuantity")
+      .containsExactlyInAnyOrder(tuple("kg", 500.0), tuple("t", 1.0));
+    assertThat(mapHarvest("kg")).isEqualTo(500.0);
+    assertThat(mapHarvest("t")).isEqualTo(1.0);
+  }
+
+  @Test
   void everySectionStartsAndEndsAtTheColombianMidnight() {
     for (var instant : List.of("2026-10-01T04:59:59.999Z", "2026-10-01T05:00:00Z", "2026-11-01T04:59:59.999Z", "2026-11-01T05:00:00Z")) {
       event("HARVEST_EVENT", instant);

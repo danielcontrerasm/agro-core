@@ -99,6 +99,8 @@ class BlockSheetPostgresTest {
     var outsider = register();
     long foreignBlockId = block(field(farm(outsider)), "X");
 
+    mvc.perform(get("/api/v1/analytics/block-sheet").param("farmId", String.valueOf(farmId)).param("blockId", String.valueOf(blockId)))
+      .andExpect(status().isUnauthorized());
     request(farmId, blockId, outsider).andExpect(status().isForbidden());
     request(farmId, foreignBlockId, worker).andExpect(status().isNotFound());
     request(farmId, Long.MAX_VALUE, worker).andExpect(status().isNotFound());
