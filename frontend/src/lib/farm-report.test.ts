@@ -7,6 +7,8 @@ import { formatQuantities, harvestDay, harvestQuantities } from './harvest-total
 import type { Inspection } from './inspections.ts';
 import type { ProductionRecord } from './production.ts';
 import type { Block } from './types.ts';
+import { demoNutritionReport } from './input-reports.ts';
+import type { FertilizationData } from './fertilization.ts';
 
 const farm = { id: 1, name: 'Finca QA' };
 const field = { id: 1, name: 'Campo QA', farm };
@@ -104,4 +106,25 @@ test('harvest totals use the Colombian day and convert weights like the server',
 test('a day range covers the whole Colombian day and an empty day leaves its side open', () => {
   assert.deepEqual(farmDayRange('2026-10-01', '2026-10-01'), { from: '2026-10-01T05:00:00.000Z', to: '2026-10-02T04:59:59.999Z' });
   assert.deepEqual(farmDayRange('', '2026-10-01'), { from: '', to: '2026-10-02T04:59:59.999Z' });
+});
+
+test('the demo nutrition report adds applications by product and unit on Colombian days', () => {
+  const field = { id: 1, name: 'Campo QA', farm: { id: 1, name: 'Finca QA' } };
+  const blocks = [{ id: 1, code: 'N', crop: 'Banano', field }, { id: 2, code: 'S', crop: 'Banano', field }];
+  const fertilization = {
+    analyses: [],
+    plans: [{ id: 1, blockId: 1, product: 'Urea', doseUnit: 'KG_HA' }, { id: 2, blockId: 2, product: ' UREA ', doseUnit: 'G_PLANT' }, { id: 3, blockId: 2, product: 'Urea', doseUnit: 'L_HA' }],
+    applications: [
+      { planId: 1, occurredAt: '2026-03-01T05:00:00Z', quantity: 10.5 }, { planId: 2, occurredAt: '2026-04-01T04:59:59Z', quantity: 4 },
+      { planId: 3, occurredAt: '2026-03-10T15:00:00Z', quantity: 7 }, { planId: 1, occurredAt: '2026-03-01T04:59:59Z', quantity: 30 },
+      { planId: 1, occurredAt: '2026-04-01T05:00:00Z', quantity: 100 },
+    ],
+  } as unknown as FertilizationData;
+  const period = { from: '2026-03-01', until: '2026-03-31', fieldId: 0, blockId: 0 };
+
+  const report = demoNutritionReport(1, blocks, fertilization, period);
+  assert.equal(report.previousFrom, '2026-01-29');
+  assert.deepEqual(report.products.map(row => [row.unit, row.current.quantity, row.previous.quantity]), [['kg', 14.5, 30], ['L', 7, 0]]);
+  assert.deepEqual(report.blocks.map(row => [row.blockCode, row.unit, row.use.quantity]), [['N', 'kg', 10.5], ['S', 'kg', 4], ['S', 'L', 7]]);
+  assert.equal(demoNutritionReport(1, blocks, fertilization, { ...period, blockId: 1 }).products[0].current.quantity, 10.5);
 });

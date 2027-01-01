@@ -77,12 +77,14 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 | Analizar la producción por bloque. | Disponible. Compara estimado y cosechado, rechazo, calidad y rendimiento. Los pesos se convierten a kg; cajas, racimos y unidades se mantienen separados. |
 | Analizar la sanidad por problema y bloque. | Disponible. La incidencia divide plantas afectadas entre inspeccionadas y excluye anuladas y descartadas. Muestra bloques sin inspección y visitas vencidas al día de la consulta. |
 | Analizar gastos, ingresos y margen de un periodo. | Disponible solo para administradores. El presupuesto se compara por meses completos y solo cuando el reporte abarca toda la finca. |
+| Sumar el fertilizante aplicado. | Disponible en **Nutrición**, por producto y por bloque, con la comparación del periodo anterior. Separa kg y L. |
+| Comparar entradas, salidas y existencias. | Disponible en **Inventario** para toda la finca. Muestra lo disponible hoy y los productos bajo el mínimo, sin costos. La demostración no guarda movimientos y lo indica. |
 | Consultar la ficha de un bloque. | Disponible en **Ficha de bloque** para cualquier miembro. Reúne área, surcos, plantas estimadas, ciclos, estado sanitario, humedad por sector y último análisis de suelo con los resultados del periodo. El margen es solo para administradores. |
 | Imprimir un reporte o guardarlo en PDF. | Disponible en todas las pestañas salvo Historial, con el diálogo de impresión del navegador. El papel lleva finca, periodo, campo o bloque y fecha de generación, sin menú ni botones. |
 | Consultar eventos de la finca por actividad, bloque, rango de fechas y búsqueda. | Disponible en Historial. Lista ordenada por fecha, detalle con autor, ubicación, notas, fotos y referencias de archivos. |
 | Exportar cada reporte. | Disponible en CSV por pestaña. La ficha de bloque se guarda en PDF. El escape de celdas protege los prefijos de fórmula. |
 | Comparar plan de riego y volumen aplicado por sector, bloque y periodo. | Disponible en Agua. Se distinguen volumen medido y estimado, lluvia y déficit de balances registrados, humedad, varianza y cumplimiento. |
-| Ampliar los reportes a la operación. | Pendiente. Faltan nutrición, inventario, tareas y horas, la ficha por ciclo, los filtros guardados y el envío programado. |
+| Ampliar los reportes a la operación. | Pendiente. Faltan tareas y horas, la ficha por ciclo, los filtros guardados y el envío programado. |
 
 **Reglas de cálculo**
 
@@ -94,9 +96,11 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 - El agua aplicada suma las ejecuciones por su fecha de inicio, aunque su plan sea de otro periodo.
 - Los días empiezan y terminan a medianoche en Colombia en el tablero, los reportes y el historial, sea cual sea la zona horaria del dispositivo.
 - La ficha de bloque toma estado sanitario, humedad, ciclos y suelo del día de la consulta, con las mismas reglas del mapa. El periodo solo cambia producción, agua, sanidad, labores y margen.
+- Nutrición suma la cantidad vigente de cada aplicación registrada en Fertilización, con sus correcciones, en la fecha en que se aplicó. No incluye los eventos de fertilización del historial, que no guardan producto ni cantidad; por eso el conteo del Resumen puede ser mayor.
+- En Inventario, una salida por aplicación cuenta el día de la aplicación; los demás movimientos, el día del registro. Corregir una aplicación crea un movimiento nuevo, así que lo devuelto aparece como entrada. Lo disponible excluye los lotes vencidos.
 - El CSV contiene lo que muestran los filtros. En Producción, también el filtro de unidad.
 
-Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días. La ficha añade `GET /api/v1/analytics/block-sheet`, con `farmId` y `blockId`, y responde 404 si el bloque es de otra finca.
+Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días. La ficha añade `GET /api/v1/analytics/block-sheet`, con `farmId` y `blockId`, y responde 404 si el bloque es de otra finca. Nutrición usa `GET /api/v1/analytics/nutrition-report`, con los mismos parámetros del reporte de finca, e Inventario `GET /api/v1/analytics/inventory-report`, sin campo ni bloque.
 
 **Carga con varios años de historial**
 
@@ -121,6 +125,7 @@ Medición del 31 de diciembre de 2026 con una finca sintética de 40 bloques. Ca
 
 - Consultar cada pestaña, filtrar por bloque, exportar producción, rechazar un periodo inválido y ocultar costos a un trabajador. Las pruebas de servidor cubren conversión de pesos, fechas de Colombia, visitas vencidas, presupuesto y permisos. [Reportes en Playwright](../frontend/tests/reports.spec.ts) · [Totales, fechas y CSV con API simulada](../frontend/tests/report-consistency.spec.ts) · [Reporte de finca en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportPostgresTest.java) · [API de costos](../src/test/java/com/yourco/agro/FinanceApiTest.java)
 - Abrir la ficha de un bloque, reintentar tras un fallo, ocultar el margen a un trabajador e imprimir sin navegación ni controles. [Ficha e impresión con API simulada](../frontend/tests/block-sheet.spec.ts) · [Ficha de bloque en PostgreSQL](../src/test/java/com/yourco/agro/BlockSheetPostgresTest.java)
+- Sumar fertilizante por producto y unidad, comparar movimientos de inventario, exportar y reintentar tras un fallo. [Nutrición e inventario con API simulada](../frontend/tests/input-reports.spec.ts) · [Insumos en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportInputsPostgresTest.java)
 - Elegir el evento de riego, comprobar que queda una fila, descargar el CSV y validar únicamente la fila filtrada y el encabezado. La suite general aprobó el filtrado y la exportación en escritorio y móvil el 25 de noviembre. En el recorrido independiente de las 15:58, el encabezado cambió y la prueba se detuvo antes del filtro. La prueba actual busca **Reportes y analítica**. [Prueba por módulo](../frontend/qa/modules/reportes.spec.ts) · [Suite general](../frontend/tests/app.spec.ts) · [Resultados, capturas y video](qa-evidence/README.md#reportes)
 - Reconocer el panel de consumo, aplicar filtro por sector y descargar el CSV. La prueba PostgreSQL verifica la comparación planificado/aplicado, el origen del volumen y los datos del balance. La unitaria comprueba el escape de comillas y de prefijos de fórmula. [Consumo en Playwright](../frontend/tests/irrigation.spec.ts) · [Analítica de riego en PostgreSQL](../src/test/java/com/yourco/agro/IrrigationPostgresTest.java) · [Formato CSV](../frontend/src/lib/domain.test.ts)
 

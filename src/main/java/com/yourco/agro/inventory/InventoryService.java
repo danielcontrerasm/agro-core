@@ -46,9 +46,16 @@ public class InventoryService {
     access.require(farmId, false);
     boolean viewCosts = access.canManage(farmId);
     LocalDate today = FarmBusinessDate.today();
-    var productStock = products.findProductStock(farmId, today).stream().map(InventoryService::product).toList();
+    var productStock = productStock(farmId);
     var farmLots = lots.findLots(farmId).stream().map(lot -> lot(lot, today, viewCosts)).toList();
     return new Overview(productStock, farmLots, movementPage(farmId, null, viewCosts));
+  }
+
+  /** Every product of the farm with its stock of today. */
+  @Transactional(readOnly = true)
+  public List<Product> productStock(long farmId) {
+    access.require(farmId, false);
+    return products.findProductStock(farmId, FarmBusinessDate.today()).stream().map(InventoryService::product).toList();
   }
 
   public MovementPage movements(long farmId, Long beforeId) {
