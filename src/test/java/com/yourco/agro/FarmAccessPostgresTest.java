@@ -229,6 +229,7 @@ class FarmAccessPostgresTest {
       call(Role.ADMIN, "DELETE", "/farms/#farm"),
       get(Role.SUPERVISOR, "/farms/#farm/members"),
       call(Role.ADMIN, "PUT", "/farms/#farm/members", "{\"email\":\"nobody@example.com\",\"role\":\"ADMIN\"}"),
+      get(Role.ADMIN, "/farms/#farm/members/changes"),
       get("/fields?farmId=#farm"),
       get("/fields/#field"),
       call(Role.SUPERVISOR, "POST", "/fields", "{\"farmId\":#farm,\"name\":\"QA\",\"polygon\":#polygon}"),

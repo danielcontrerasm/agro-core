@@ -26,7 +26,8 @@ Esta ficha describe las funciones de cuenta, sesión, membresías y configuraci�
 | --- | --- |
 | Aplicar permisos independientes por finca y proteger sus recursos. | Disponible. Roles `ADMIN`, `SUPERVISOR`, `AGRONOMIST` y `WORKER`. La API comprueba membresía y el permiso específico de la operación. |
 | Consultar el equipo y asignar o cambiar el rol de una cuenta existente por correo. | Disponible. El administrador y el supervisor pueden consultar los miembros. La asignación y el cambio de rol requieren administrador y se aplican en las sesiones existentes. El propio administrador conserva su rol. |
-| Invitar, revocar o suspender acceso, transferir la administración y consultar el historial de cambios. | Pendiente. La asignación actual requiere una cuenta ya registrada. Falta un flujo de invitación y un registro auditable de cambios. |
+| Consultar quién cambió los permisos de cada persona y cuándo. | Disponible para el administrador en Equipo y permisos y en `GET /api/v1/farms/{farmId}/members/changes`, del cambio más reciente al más antiguo. Cada cambio se guarda en la misma transacción que el permiso, con el rol anterior, el nuevo, el autor y la fecha. Repetir el mismo rol no agrega registros. El historial empieza con el primer cambio posterior a la migración V70 y no incluye el acceso que recibe quien crea la finca. |
+| Invitar, revocar o suspender acceso y transferir la administración. | Pendiente. La asignación actual requiere una cuenta ya registrada. Falta un flujo de invitación. |
 
 **Funciones probadas**
 

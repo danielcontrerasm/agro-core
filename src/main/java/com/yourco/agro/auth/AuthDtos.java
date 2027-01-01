@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.Instant;
 import java.util.List;
 
 public class AuthDtos {
@@ -26,4 +27,11 @@ public class AuthDtos {
   public record Membership(Long farmId, String farmName, Role role) {}
   public record Profile(User user, List<Membership> memberships) {}
   public record Member(Long userId, String name, String email, Role role) {}
+
+  /** previousRole is null when the person had no access to the farm. */
+  public record MemberChange(Long id, Long userId, String userName, Role previousRole, Role role, String changedByName,
+                             Instant changedAt) {}
+
+  /** nextBeforeId asks for the older changes and is null on the last page. */
+  public record MemberChangePage(List<MemberChange> entries, Long nextBeforeId) {}
 }

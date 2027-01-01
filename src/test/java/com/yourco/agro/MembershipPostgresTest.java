@@ -37,8 +37,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -98,6 +101,57 @@ class MembershipPostgresTest {
   }
 
   @Test
+  void assignRecordsWhoChangedWhichRoleAndSkipsRepeatedRequests() throws Exception {
+    var member = registerUser();
+    assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+    assertThat(assign(owner, member.email(), "WORKER")).isEqualTo(200);
+    assertThat(assign(partner, member.email(), "SUPERVISOR")).isEqualTo(200);
+    assertThat(assign(owner, owner.email(), "WORKER")).isEqualTo(400);
+
+    mvc.perform(get("/api/v1/farms/{farmId}/members/changes", farmId).with(authentication(principal(owner))))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("entries.length()").value(2))
+      .andExpect(jsonPath("entries[0].userId").value(member.id()))
+      .andExpect(jsonPath("entries[0].userName").value("Member"))
+      .andExpect(jsonPath("entries[0].previousRole").value("WORKER"))
+      .andExpect(jsonPath("entries[0].role").value("SUPERVISOR"))
+      .andExpect(jsonPath("entries[0].changedByName").value("Member"))
+      .andExpect(jsonPath("entries[0].changedAt").isNotEmpty())
+      .andExpect(jsonPath("entries[1].previousRole").isEmpty())
+      .andExpect(jsonPath("entries[1].role").value("WORKER"))
+      .andExpect(jsonPath("nextBeforeId").isEmpty());
+    assertThat(queries.values("SELECT changed_by_user_id FROM farm_membership_change WHERE farm_id=? ORDER BY id",
+      Long.class, farmId)).containsExactly(owner.id(), partner.id());
+  }
+
+  @Test
+  void assignTogetherRecordsOneChangeForTheSameRole() throws Exception {
+    var member = registerUser();
+    assertThat(assignTogether(
+      () -> assign(owner, member.email(), "WORKER"),
+      () -> assign(partner, member.email(), "WORKER"))).containsExactly(200, 200);
+    assertThat(queries.values("SELECT role FROM farm_membership_change WHERE farm_id=?", String.class, farmId))
+      .containsExactly("WORKER");
+  }
+
+  @Test
+  void listChangesPagesFromTheNewestWithoutRepeatingOrSkipping() throws Exception {
+    queries.execute("""
+      INSERT INTO farm_membership_change(farm_id, user_id, role, changed_by_user_id)
+      SELECT ?, ?, 'WORKER', ? FROM generate_series(1, 31)
+      """, farmId, partner.id(), owner.id());
+    var ids = queries.values("SELECT id FROM farm_membership_change WHERE farm_id=? ORDER BY id", Long.class, farmId);
+
+    mvc.perform(get("/api/v1/farms/{farmId}/members/changes", farmId).with(authentication(principal(owner))))
+      .andExpect(status().isOk()).andExpect(jsonPath("entries.length()").value(30))
+      .andExpect(jsonPath("nextBeforeId").value(ids.get(1)));
+    mvc.perform(get("/api/v1/farms/{farmId}/members/changes", farmId).param("beforeId", ids.get(1).toString())
+        .with(authentication(principal(owner))))
+      .andExpect(status().isOk()).andExpect(jsonPath("entries.length()").value(1))
+      .andExpect(jsonPath("entries[0].id").value(ids.get(0))).andExpect(jsonPath("nextBeforeId").isEmpty());
+  }
+
+  @Test
   void assignRejectsInvalidRequestsWithoutChangingMemberships() throws Exception {
     assertThat(assign(owner, partner.email(), "UNKNOWN")).isEqualTo(400);
     assertThat(assign(owner, owner.email(), "WORKER")).isEqualTo(400);
@@ -122,6 +176,7 @@ class MembershipPostgresTest {
     assertThatThrownBy(() -> assign(owner, partner.email(), "WORKER"))
       .hasRootCauseMessage("Failure after membership write");
     assertThat(roleOf(partner)).isEqualTo("ADMIN");
+    assertThat(queries.values("SELECT id FROM farm_membership_change WHERE farm_id=?", Long.class, farmId)).isEmpty();
     assertThat(assign(owner, partner.email(), "SUPERVISOR")).isEqualTo(200);
     assertThat(roleOf(partner)).isEqualTo("SUPERVISOR");
   }

@@ -1,4 +1,4 @@
-import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
+import type { Profile, Farm, Field, Block, Row, Member, MemberChange, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
@@ -146,6 +146,8 @@ export const api = {
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
+  memberChanges: (farmId: number, beforeId?: number) => request<{ entries: MemberChange[]; nextBeforeId: number | null }>(
+    `/farms/${farmId}/members/changes${beforeId ? `?beforeId=${beforeId}` : ''}`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),
   disease: (farmId: number) => request<DiseaseLayer>(`/map/rows/disease?farmId=${farmId}`),
   analyticsMap: (farmId: number, layer = 'conditions') => request<AnalyticsLayer>(`/analytics/map?farmId=${farmId}&layer=${layer}`),

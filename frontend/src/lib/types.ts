@@ -20,6 +20,8 @@ export interface FieldEvent {
   legacyObservation?: import('./legacy-observation').LegacyObservation;
 }
 export interface Member { userId: number; name: string; email: string; role: Role }
+/** previousRole is null when the person had no access to the farm. */
+export interface MemberChange { id: number; userId: number; userName: string; previousRole: Role | null; role: Role; changedByName: string; changedAt: string }
 export interface DiseaseFeature { type: 'Feature'; geometry: { type: 'LineString'; coordinates: number[][] }; properties: { rowId: number; rowCode: string; maxSeverity: number | null; countObservations: number; lastObservedAt: string | null } }
 export interface DiseaseLayer { type: 'FeatureCollection'; features: DiseaseFeature[] }
 /** A null total means that the records use different units; harvestByUnit has each one. */

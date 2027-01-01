@@ -56,7 +56,8 @@ class AuthIntegrationTest {
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
       return JpaTestConfig.database(
         "auth-schema.sql",
-        "db/migration/V2__users_and_memberships.sql"
+        "db/migration/V2__users_and_memberships.sql",
+        "db/migration/V70__farm_membership_changes.sql"
       );
     }
 
