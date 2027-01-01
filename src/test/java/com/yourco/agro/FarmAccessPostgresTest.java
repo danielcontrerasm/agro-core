@@ -25,6 +25,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,14 +59,23 @@ class FarmAccessPostgresTest {
   /** Each one addresses the caller's farm and refers to a record of the farm under test. */
   private static final List<Call> MIXED_CALLS = mixedCalls();
 
-  /** Reads that answer with what the caller may see instead of rejecting the call. */
-  private static final List<String> UNSCOPED_READS = List.of("/farms", "/fields", "/blocks", "/rows", "/events", "/events/history", "/monitoring-records",
-      "/inspections", "/inspection-focuses", "/map/rows/disease", "/analytics/map", "/analytics/dashboard", "/analytics/water-usage",
-      "/tasks", "/sensors", "/alerts", "/irrigation", "/fertilization", "/planting", "/preventive-measures", "/preventive-assignments",
-      "/fields?farmId=@farm", "/events?farmId=@farm&blockId=#block", "/events?farmId=@farm&rowId=#row",
-      "/monitoring-records?farmId=@farm&fieldId=#field", "/monitoring-records?farmId=@farm&blockId=#block",
-      "/inspections?farmId=@farm&blockId=#block", "/inspection-focuses?farmId=@farm&blockId=#block",
-      "/planting-calendars/suggestions?farmId=@farm&cropId=#crop");
+  /** Reads without a farm. They answer with the records of every farm that the caller may see. */
+  private static final List<String> UNSCOPED_READS = List.of("/farms", "/fields", "/blocks", "/rows", "/events", "/monitoring-records",
+      "/inspections", "/map/rows/disease", "/analytics/map", "/tasks", "/sensors", "/alerts");
+
+  /** Reads that reject a call without a farm. */
+  private static final List<String> FARM_REQUIRED_READS = List.of("/events/history", "/inspection-focuses", "/analytics/dashboard",
+      "/analytics/water-usage", "/irrigation", "/fertilization", "/planting", "/preventive-measures", "/preventive-assignments");
+
+  /** Reads of the caller's farm filtered by a record of the farm under test, with the status that each one answers. */
+  private static final Map<String, Integer> MIXED_READS = Map.of(
+      "/events?farmId=@farm&blockId=#block", 403,
+      "/events?farmId=@farm&rowId=#row", 403,
+      "/monitoring-records?farmId=@farm&fieldId=#field", 403,
+      "/monitoring-records?farmId=@farm&blockId=#block", 403,
+      "/inspections?farmId=@farm&blockId=#block", 403,
+      "/inspection-focuses?farmId=@farm&blockId=#block", 200,
+      "/planting-calendars/suggestions?farmId=@farm&cropId=#crop", 400);
 
   @Autowired MockMvc mvc;
   @Autowired JpaSql queries;
@@ -147,10 +157,26 @@ class FarmAccessPostgresTest {
   }
 
   @Test
-  void listsWithoutAFarmOrWithMixedFiltersShowNothingFromAnotherFarm() throws Exception {
-    var outsider = user(otherFarm.owner);
+  void listsWithoutAFarmShowOnlyTheFarmsOfTheCaller() throws Exception {
     for (String target : UNSCOPED_READS) {
-      assertThat(attempt(get(target), outsider).getContentAsString()).as(target).doesNotContain(farm.name);
+      var response = attempt(get(target), user(otherFarm.owner));
+      assertThat(response.getStatus()).as(target).isEqualTo(200);
+      // Showing the caller's own records proves that the list would have shown the others.
+      assertThat(response.getContentAsString()).as(target).contains(otherFarm.name).doesNotContain(farm.name);
+    }
+    for (String target : FARM_REQUIRED_READS) {
+      assertThat(attempt(get(target), user(otherFarm.owner)).getStatus()).as(target).isEqualTo(400);
+    }
+  }
+
+  @Test
+  void filtersWithARecordOfAnotherFarmShowNothingFromIt() throws Exception {
+    for (var read : MIXED_READS.entrySet()) {
+      String target = read.getKey();
+      var mixed = attempt(get(target), user(otherFarm.owner));
+      assertThat(mixed.getStatus()).as(target).isEqualTo(read.getValue());
+      assertThat(mixed.getContentAsString()).as(target).doesNotContain(farm.name);
+      assertThat(attempt(get(target.replace('#', '@')), user(otherFarm.owner)).getStatus()).as(target).isEqualTo(200);
     }
   }
 
@@ -163,8 +189,9 @@ class FarmAccessPostgresTest {
       assertThat(CALLS.stream().map(call -> describe(call, attempt(call, member)))
         .filter(result -> !result.endsWith(" 403"))).as(status).isEmpty();
       for (String target : UNSCOPED_READS) {
-        if (target.contains("@")) continue;
-        assertThat(attempt(get(target), member).getContentAsString()).as(status + " " + target).doesNotContain(farm.name);
+        var response = attempt(get(target), member);
+        assertThat(response.getStatus()).as(status + " " + target).isEqualTo(200);
+        assertThat(response.getContentAsString()).as(status + " " + target).doesNotContain(farm.name);
       }
     }
   }
@@ -192,6 +219,21 @@ class FarmAccessPostgresTest {
       var toMember = new Call(call.role(), call.method(), call.target(), call.body().replace("#member", member.id().toString()));
       assertThat(attempt(toMember, owner).getStatus()).as(call.target()).isEqualTo(400);
     }
+  }
+
+  @Test
+  void workerSchedulesPreventiveMeasuresOnlyInTheirOwnName() {
+    // Ids up to 127 share cached Long instances, which would hide a comparison by reference.
+    queries.value("SELECT setval(pg_get_serial_sequence('app_user', 'id'), greatest(nextval(pg_get_serial_sequence('app_user', 'id')), 1000))", Long.class);
+    var worker = register();
+    assertThat(worker.id()).isGreaterThan(127);
+    farm.addMember(worker.id(), "WORKER");
+    String assignment = "{\"templateId\":#template,\"blockId\":#block,\"scheduledFor\":\"#today\",\"assignedToUserId\":%s}";
+
+    assertThat(attempt(call(Role.WORKER, "POST", "/preventive-assignments", assignment.formatted(worker.id())), worker).getStatus())
+      .isEqualTo(201);
+    assertThat(attempt(call(Role.WORKER, "POST", "/preventive-assignments", assignment.formatted("#member")), worker).getStatus())
+      .isEqualTo(403);
   }
 
   /** Runs the call in a transaction that is always rolled back, so calls do not affect each other. */

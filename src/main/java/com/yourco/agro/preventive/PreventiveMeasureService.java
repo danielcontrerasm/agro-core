@@ -94,7 +94,7 @@ public class PreventiveMeasureService {
   public Assignment createAssignment(CreateAssignment request) {
     long farmId = access.blockFarm(request.blockId());
     access.require(farmId, false);
-    if (request.assignedToUserId() != null && request.assignedToUserId() != access.userId()) {
+    if (request.assignedToUserId() != null && !request.assignedToUserId().equals(access.userId())) {
       // Only an agronomic role assigns work to another member. A worker schedules it in their own name.
       access.requireAgronomic(farmId);
     }
