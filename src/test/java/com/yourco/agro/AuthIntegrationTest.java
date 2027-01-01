@@ -82,6 +82,7 @@ class AuthIntegrationTest {
   @MockBean FieldService fieldService;
   @MockBean BlockService blockService;
   @MockBean RowService rowService;
+  @MockBean LocationReshapeService reshapes;
 
   @BeforeEach
   void seed() {

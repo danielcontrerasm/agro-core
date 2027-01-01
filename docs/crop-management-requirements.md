@@ -55,8 +55,8 @@ Automation, agronomic reference attributes, permissions and unified audit histor
 | CM-11 | Give agronomists agronomic configuration and approval access without team administration. | In progress | `AGRONOMIST` role, `FarmAccess.requireAgronomic`, module checks, and role-aware Settings UI exist. | Add capability-level permissions, delegation, expiry, and region/module scope. |
 | CM-12 | Generate crop-management tasks automatically from calendars, stages, approved plans, and resowing needs. | In progress | A manager can manually generate one task from an approved planting plan and one preparation task from a calendar rule; repeating either request returns the existing task. No calendar-, stage-, or resowing-triggered scheduler exists. | Build automatic, idempotent, dependency-aware generation with overdue/escalation handling. |
 | CM-13 | Maintain a unified audit history for crop records, approvals, and workflow decisions. | In progress | **Historial** gathers the changes, approvals and decisions kept by the cycle's records in one timeline with author and date. | Add immutable change history for overwritten values and task status changes. |
-| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. New blocks must fit inside their field, without overlapping another block or repeating its code. The screen can export the visible fields to CSV. | Add in-place updates and area reconciliation against geometry. |
-| CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, and activity history by row or estimated plant position. | Add row updates and an individual plant registry with actual counts and replacement history. |
+| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. New blocks must fit inside their field, without overlapping another block or repeating its code. Administrators and supervisors can correct an outline, and each change keeps its reason, author and previous coordinates. The screen can export the visible fields to CSV. | Add updates of names, codes and areas, and area reconciliation against geometry. |
+| CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, line correction with its changes, and activity history by row or estimated plant position. | Add updates of row measurements and an individual plant registry with actual counts and replacement history. |
 | CM-16 | Bring together actionable farm indicators and guide users to the module that owns the source records. | Implemented | **Centro agronómico** shows active findings, below-range moisture, soil data, and a selectable map. Its searchable built-in guides link to observations, irrigation, fertilization and harvest. | Add guide versioning, crop- and region-specific content management, and documented priority follow-up across modules. |
 
 ## Implemented user-facing workflow
@@ -235,6 +235,31 @@ New blocks are checked against the field and its blocks:
 Records saved before these rules keep their shape and code. Fields can overlap or
 share a name, and a new row is not checked against the outline of its block.
 
+In the connected farm, an administrator or supervisor can correct the outline of a
+field or block from **Vista lista**, and the line of a row from **Surcos y plantas**.
+The form edits the coordinates and asks for a reason:
+
+- Only the geometry changes. The stored area, row length, plant count and past
+  records stay as they were, even when they no longer match the new outline.
+- The same outline rules apply. A block cannot leave its field or overlap another
+  block, and a row cannot leave its block. A field cannot leave out its blocks, nor a
+  block its rows.
+- The map calculates fertilization coverage over the current outline. A block
+  therefore cannot leave out a zone already recorded by an application.
+- A place that was already outside or overlapping can be corrected in steps. A change
+  is rejected only if it increases the part that is outside or overlapping.
+- An edit made over an outdated copy returns 409. Sending the saved outline again
+  adds no change.
+
+The changes remain stored if the place is later deleted. Demo places have no
+coordinates, so the demo does not offer this action.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| PUT | `/api/v1/fields/{id}/geometry`, `/api/v1/blocks/{id}/geometry` | Replace the outline. Sends `polygon`, `reason` and the `geometryRevision` read as `revision`. |
+| PUT | `/api/v1/rows/{id}/geometry` | Replace the line, with `line` instead of `polygon`. |
+| GET | `/api/v1/{fields,blocks,rows}/{id}/geometry-changes` | List the changes with previous and new geometry, newest first. |
+
 A field, block or row with history cannot be deleted and returns 409. For a row,
 history is an activity, harvest, inspection, crop cycle or establishment check.
 For a block it also includes sensor readings, sensor alerts and irrigation equipment.
@@ -246,7 +271,7 @@ For a block it also includes sensor readings, sensor alerts and irrigation equip
 variety, estimated counts, line geometry, and activity history. The plant
 position filter uses the activity's recorded position or position range within
 the row. These views use the farm-scoped `fields`, `blocks` and `rows` API
-resources. Their controllers expose create, list, detail, and delete operations.
+resources. Their controllers expose create, list, detail, geometry, and delete operations.
 [Field and row screens](../frontend/src/pages/Records.tsx) · [Field controller](../src/main/java/com/yourco/agro/farm/controller/FieldController.java) · [Block controller](../src/main/java/com/yourco/agro/farm/controller/BlockController.java) · [Row controller](../src/main/java/com/yourco/agro/farm/controller/RowController.java)
 
 ![Mockup · Inventario y ubicación de plantas](<mockups/11_Gestion_de_plantas.png>)
@@ -374,8 +399,8 @@ script in `scripts/qa-modulos/`. [QA execution guide](../frontend/tests/manual-a
 3. Add delegated and time-bound agronomist permissions. Match field and row
    management controls to the backend's administrator and supervisor permissions.
 4. Add unified crop-cycle approvals, history, and change traceability.
-5. Add field, block and row editing, geometry validation, and individual plant
-   tracking within the row inventory.
+5. Add editing of field, block and row names, codes and measurements, and individual
+   plant tracking within the row inventory.
 6. Extend connected coverage to dated phenology. Add coverage for calendar
    edits and deactivation, field exports, row position history and the Agronomic
    Center's block selection, layer controls and priority indicators.

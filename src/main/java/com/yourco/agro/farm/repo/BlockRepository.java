@@ -2,6 +2,7 @@ package com.yourco.agro.farm.repo;
 
 import com.yourco.agro.farm.entity.Block;
 import jakarta.persistence.LockModeType;
+import org.locationtech.jts.geom.Polygon;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -50,6 +51,15 @@ public interface BlockRepository extends JpaRepository<Block, Long> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select b from Block b where b.id = :blockId")
   Optional<Block> lockById(@Param("blockId") Long blockId);
+
+  @Query("select b.field.id from Block b where b.id = :blockId")
+  Optional<Long> findFieldId(@Param("blockId") Long blockId);
+
+  @Query("""
+    select a.coverageGeom from FertilizationApplication a join FertilizationPlan p on p.id = a.planId
+    where p.blockId = :blockId and a.coverageGeom is not null
+    """)
+  List<Polygon> findFertilizationZones(@Param("blockId") Long blockId);
 
   @Query("select count(b) > 0 from Block b where b.field.id = :fieldId and lower(trim(b.code)) = lower(cast(:code as String))")
   boolean existsInField(@Param("fieldId") Long fieldId, @Param("code") String code);

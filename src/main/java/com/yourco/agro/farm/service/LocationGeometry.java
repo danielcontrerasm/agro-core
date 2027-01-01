@@ -46,6 +46,34 @@ final class LocationGeometry {
     return repair(shape).buffer(-BORDER_TOLERANCE_DEGREES).intersects(repair(neighbor));
   }
 
+  /** The new outline of a parent leaves out a larger part of the shape than the previous one. */
+  static boolean leavesOutMore(Geometry outline, Geometry previousOutline, Geometry shape) {
+    return !isInside(shape, outline) && grows(measureOutside(shape, outline), measureOutside(shape, previousOutline));
+  }
+
+  /** The new shape leaves a larger part outside its parent than the previous one. */
+  static boolean isFurtherOutside(Geometry shape, Geometry previousShape, Geometry parent) {
+    return !isInside(shape, parent) && grows(measureOutside(shape, parent), measureOutside(previousShape, parent));
+  }
+
+  static boolean overlapsMore(Geometry shape, Geometry previousShape, Geometry neighbor) {
+    return overlaps(shape, neighbor) && grows(measureOverlap(shape, neighbor), measureOverlap(previousShape, neighbor));
+  }
+
+  private static double measureOutside(Geometry shape, Geometry parent) {
+    var outside = repair(shape).difference(repair(parent).buffer(BORDER_TOLERANCE_DEGREES));
+    return shape.getDimension() == 1 ? outside.getLength() : outside.getArea();
+  }
+
+  private static double measureOverlap(Geometry shape, Geometry neighbor) {
+    return repair(shape).buffer(-BORDER_TOLERANCE_DEGREES).intersection(repair(neighbor)).getArea();
+  }
+
+  // The same part measured over two outlines can differ in its last decimals.
+  private static boolean grows(double measure, double previousMeasure) {
+    return measure > previousMeasure * 1.000001;
+  }
+
   // Shapes saved before these rules can cross themselves.
   private static Geometry repair(Geometry shape) {
     return shape.isValid() ? shape : GeometryFixer.fix(shape);

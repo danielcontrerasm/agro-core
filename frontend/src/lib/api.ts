@@ -3,6 +3,7 @@ import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
 import type { CatalogChange, CatalogUpdate, CropCatalog, CropVariety } from './catalog';
+import type { GeometryChange, GeometryUpdate, LocationResource } from './location-geometry';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
@@ -147,6 +148,8 @@ export const api = {
     request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
   cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
+  reshape: (resource: LocationResource, id: number, payload: GeometryUpdate) => request<void>(`/${resource}/${id}/geometry`, 'PUT', payload),
+  geometryChanges: (resource: LocationResource, id: number) => request<GeometryChange[]>(`/${resource}/${id}/geometry-changes`),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),
