@@ -33,6 +33,7 @@ interface SpatialCoverage {
   pendingHectares: number | null;
   blockHectares: number | null;
   unmappedApplicationCount: number;
+  usesPreviousOutline?: boolean;
 }
 
 const coveredZone = { color: coverageStyles.covered.color, label: 'Zona cubierta' };
@@ -206,6 +207,7 @@ export default function FertilizationPlanCoverage({ plan, applications, blocks, 
       </ul>}
     {demo && <p className="fertilization-coverage-caption">Mapa ilustrativo de la cobertura declarada por bloque.</p>}
     {spatial?.blockHectares != null && <p className="fertilization-coverage-caption">El mapa compara las zonas registradas con el perímetro del bloque. Las superposiciones se cuentan una sola vez.</p>}
+    {spatial?.usesPreviousOutline && <p className="fertilization-coverage-caption">El contorno del bloque cambió después de la última aplicación. Las zonas y las áreas usan el contorno que tenía entonces.</p>}
     {spatial && spatial.blockHectares == null && <p className="fertilization-coverage-caption">Agrega el perímetro del bloque para calcular la superficie.</p>}
     {hasUnmapped && <p className="fertilization-coverage-caption">Aplicaciones sin zona dibujada: {spatial?.unmappedApplicationCount}. Su ubicación queda por verificar.</p>}
   </Panel>;

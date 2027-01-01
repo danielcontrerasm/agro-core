@@ -6,8 +6,9 @@ test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requiere la API y PostGIS de QA.'
 test.setTimeout(90_000);
 
 test('an empty block hides the old cycle and the new crop receives material with a real variety', async ({ page }) => {
-  const { farmId, fieldId, polygon, blockId, create } = await preparePlantingPlan(page);
-  const other = await create('blocks', { fieldId, polygon, code: 'SIE-B', areaHa: 1 });
+  const { farmId, polygon, blockId, create } = await preparePlantingPlan(page);
+  const otherField = await create('fields', { farmId, name: 'Campo del bloque B', polygon, areaHa: 1 });
+  const other = await create('blocks', { fieldId: otherField.id, polygon, code: 'SIE-B', areaHa: 1 });
   const crop = await create('catalog/crops', { farmId, code: 'platano', name: 'Plátano' });
   await page.goto('/#planting');
   await page.reload();

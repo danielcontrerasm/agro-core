@@ -2,7 +2,8 @@ import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsL
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
-import type { CropCatalog, CropVariety } from './catalog';
+import type { CatalogChange, CatalogUpdate, CropCatalog, CropVariety } from './catalog';
+import type { GeometryChange, GeometryUpdate, LocationResource } from './location-geometry';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
@@ -132,6 +133,9 @@ export const api = {
   cropCatalog: (farmId: number) => request<CropCatalog[]>(`/catalog/crops?farmId=${farmId}`),
   createCrop: (payload: unknown) => request<CropCatalog>('/catalog/crops', 'POST', payload),
   createVariety: (cropId: number, payload: unknown) => request<CropVariety>(`/catalog/crops/${cropId}/varieties`, 'POST', payload),
+  updateCatalogEntry: (cropId: number, varietyId: number | null, payload: CatalogUpdate & { revision: number }) =>
+    request<CropCatalog | CropVariety>(`/catalog/crops/${cropId}${varietyId == null ? '' : `/varieties/${varietyId}`}`, 'PUT', payload),
+  catalogChanges: (cropId: number) => request<CatalogChange[]>(`/catalog/crops/${cropId}/changes`),
   plantingCalendars: (farmId: number) => request<CalendarRule[]>(`/planting-calendars?farmId=${farmId}`),
   plantingCalendarSuggestions: (farmId: number, cropId: number, varietyId?: number) => request<CalendarSuggestion[]>(`/planting-calendars/suggestions?farmId=${farmId}&cropId=${cropId}${varietyId ? `&varietyId=${varietyId}` : ''}`),
   createPlantingCalendar: (payload: CalendarRequest) => request<CalendarRule>('/planting-calendars', 'POST', payload),
@@ -146,6 +150,8 @@ export const api = {
     request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
   cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
+  reshape: (resource: LocationResource, id: number, payload: GeometryUpdate) => request<void>(`/${resource}/${id}/geometry`, 'PUT', payload),
+  geometryChanges: (resource: LocationResource, id: number) => request<GeometryChange[]>(`/${resource}/${id}/geometry-changes`),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),

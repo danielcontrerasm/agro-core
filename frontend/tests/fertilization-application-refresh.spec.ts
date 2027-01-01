@@ -217,3 +217,22 @@ test('an occurrence whose balance was canceled is not offered again after a corr
   await showOccurrence(6, 1);
   await expect(apply).toHaveCount(0);
 });
+
+test('the plan says that its areas use the outline the block had at the last application', async ({ page }) => {
+  await openPlan(page, route => route.abort());
+  let usesPreviousOutline = true;
+  await page.route('**/api/v1/fertilization/plans/2/coverage', route => route.fulfill({ json: { planId: 2, taskId: null, coveredGeometry: null,
+    pendingGeometry: null, coveredHectares: 3, pendingHectares: 0, blockHectares: 3, unmappedApplicationCount: 0, usesPreviousOutline } }));
+  const openDetail = () => page.getByRole('row').filter({ hasText: 'Fertilizante QA' }).getByRole('button', { name: /^Ver plan/ }).click();
+  const coverage = page.getByRole('dialog').locator('.fertilization-plan-coverage');
+  const notice = coverage.getByText('El contorno del bloque cambió después de la última aplicación.', { exact: false });
+  await openDetail();
+  await expect(notice).toBeVisible();
+
+  usesPreviousOutline = false;
+  await page.reload();
+  await page.getByRole('button', { name: 'Planes', exact: true }).click();
+  await openDetail();
+  await expect(coverage.getByText('Área del bloque', { exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});

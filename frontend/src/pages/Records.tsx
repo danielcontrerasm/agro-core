@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, Leaf, Sprout, MapPin, ArrowUpRight, Trash2, Rows3, Grid2X2, LayoutList, ChevronRight, ChevronDown, Download, Wrench, Map as MapIcon, Warehouse, Layers, Eye, CalendarDays } from 'lucide-react';
+import { Plus, Leaf, Sprout, MapPin, ArrowUpRight, Trash2, Rows3, Grid2X2, LayoutList, ChevronRight, ChevronDown, Download, Wrench, Waypoints, Map as MapIcon, Warehouse, Layers, Eye, CalendarDays } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { useEventHistory } from '../useEventHistory';
@@ -9,10 +9,15 @@ import { demoInspections, inspectionDemoKey, inspectionHealth, type HealthStatus
 import { readProductionDemo, type ProductionRecord } from '../lib/production';
 import { Badge, Donut, Empty, Modal, Panel } from '../components/ui';
 import { ResourceForm } from '../components/Forms';
+import LocationGeometryEditor from '../components/LocationGeometryEditor';
 import FieldOverviewMap, { fieldMapColors } from '../components/FieldOverviewMap';
 import FarmMap from '../components/FarmMap';
 import { EventIcon } from './Dashboard';
-import type { Field, Row } from '../lib/types';
+import type { LocationTarget } from '../lib/location-geometry';
+import type { Field, Mode, Role, Row } from '../lib/types';
+
+// The demo places have no coordinates.
+const canReshape = (mode: Mode, role: Role) => mode === 'live' && (role === 'ADMIN' || role === 'SUPERVISOR');
 
 export default function Records({ page }: { page: 'fields' | 'plants' }) {
   return page === 'fields' ? <FieldsOverview /> : <PlantsOverview />;
@@ -25,6 +30,7 @@ function PlantsOverview() {
   const [detail, setDetail] = useState(false);
   const [limit, setLimit] = useState(25);
   const [creating, setCreating] = useState(false);
+  const [reshaping, setReshaping] = useState<Row | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,6 +40,7 @@ function PlantsOverview() {
     setRowId(0);
     setDetail(false);
     setCreating(false);
+    setReshaping(null);
     setDeleting(false);
     setLimit(25);
   }, [farmId, mode]);
@@ -110,6 +117,7 @@ function PlantsOverview() {
           <td data-label="Plantas estimadas">{row.plantsEstimated == null ? '—' : number(row.plantsEstimated)}</td>
           <td data-label="Acciones"><div className="inline-record-actions">
             <button className="icon-button" aria-label={`Ver surco ${row.rowCode}`} onClick={() => { setRowId(row.id); setDetail(true); }}><Eye size={18} /></button>
+            {canReshape(mode, role) && row.geom && <button className="icon-button" aria-label={`Editar línea de ${row.rowCode}`} onClick={() => setReshaping(row)}><Waypoints size={17} /></button>}
             {manager && <button className="icon-button danger-icon" aria-label={`Eliminar ${row.rowCode}`} onClick={() => { setRowId(row.id); setError(''); setDeleting(true); }}><Trash2 size={17} /></button>}
           </div></td>
         </tr>)}</tbody>
@@ -117,6 +125,7 @@ function PlantsOverview() {
       {rows.length > limit && <div className="table-pagination"><span>Mostrando {Math.min(limit, rows.length)} de {rows.length} surcos</span><button className="button secondary small" onClick={() => setLimit(value => value + 25)}>Cargar 25 más<ChevronRight size={14} /></button></div>}
     </Panel>
     {creating && <ResourceForm resource="rows" onClose={() => setCreating(false)} />}
+    {reshaping && <LocationGeometryEditor target={{ resource: 'rows', place: reshaping }} onClose={() => setReshaping(null)} />}
     {detail && activeRow && <RowHistory row={activeRow} onClose={() => setDetail(false)} />}
     {deleting && activeRow && <Modal title="Eliminar registro" onClose={() => !busy && setDeleting(false)}>
       <div className="form-stack"><p>¿Eliminar <strong>{selected.rowCode}</strong>? Esta acción es permanente.</p>
@@ -185,6 +194,7 @@ function FieldsOverview() {
   const [blockListFieldId, setBlockListFieldId] = useState<number>();
   const [form, setForm] = useState<'fields' | 'blocks' | null>(null);
   const [deleting, setDeleting] = useState<{ id: number; label: string } | null>(null);
+  const [reshaping, setReshaping] = useState<LocationTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const metrics = farmMetrics(data);
@@ -305,9 +315,10 @@ function FieldsOverview() {
           </div>
           <div className="table-wrap">
             {blockListField ? <table>
-              <thead><tr><th>Bloque</th><th>Área</th><th>Cultivo</th><th>Variedad</th><th>Filas</th></tr></thead>
+              <thead><tr><th>Bloque</th><th>Área</th><th>Cultivo</th><th>Variedad</th><th>Filas</th>{canReshape(mode, role) && <th>Acciones</th>}</tr></thead>
               <tbody>{blockList.map(block => <tr key={block.id}><td>{block.code}</td><td>{number(block.areaHa ?? 0, 1)} ha</td><td>{block.crop}</td><td>{block.variety ?? 'Sin registrar'}</td>
-                <td>{data.rows.filter(row => row.block.id === block.id).length}</td></tr>)}</tbody>
+                <td>{data.rows.filter(row => row.block.id === block.id).length}</td>
+                {canReshape(mode, role) && <td>{block.geom && <button className="icon-button" aria-label={'Editar contorno de ' + block.code} onClick={() => setReshaping({ resource: 'blocks', place: block })}><Waypoints size={16} /></button>}</td>}</tr>)}</tbody>
             </table> : <table>
               <thead><tr><th>Campo</th><th>Área</th><th>Bloques</th><th>Filas</th><th>Plantas estimadas</th><th>Variedad</th><th>Acciones</th></tr></thead>
               <tbody>{visibleFields.map((field, index) => {
@@ -316,7 +327,8 @@ function FieldsOverview() {
                   <td><button className="fields-table-name" onClick={() => { selectField(field.id); setView('map'); }}><span className="fields-table-dot" style={{ background: colorFor(field.id) }} />{field.name}</button></td>
                   <td>{number(field.areaHa ?? 0, 1)} ha</td><td>{detail.fieldBlocks.length}</td><td>{detail.fieldRows.length}</td><td>{number(detail.plants)}</td>
                   <td>{[...new Set(detail.fieldBlocks.map(block => block.variety || block.crop))].join(', ') || 'Sin registrar'}</td>
-                  <td>{manager && <button className="icon-button danger-icon" aria-label={'Eliminar ' + field.name} onClick={() => setDeleting({ id: field.id, label: field.name })}><Trash2 size={16} /></button>}</td>
+                  <td><div className="inline-record-actions">{canReshape(mode, role) && field.geom && <button className="icon-button" aria-label={'Editar contorno de ' + field.name} onClick={() => setReshaping({ resource: 'fields', place: field })}><Waypoints size={16} /></button>}
+                    {manager && <button className="icon-button danger-icon" aria-label={'Eliminar ' + field.name} onClick={() => setDeleting({ id: field.id, label: field.name })}><Trash2 size={16} /></button>}</div></td>
                 </tr>;
               })}</tbody>
             </table>}
@@ -360,6 +372,7 @@ function FieldsOverview() {
       </aside>
     </div>
     {form && <ResourceForm resource={form} onClose={() => setForm(null)} />}
+    {reshaping && <LocationGeometryEditor target={reshaping} onClose={() => setReshaping(null)} />}
     {deleting && <Modal title="Eliminar campo" onClose={() => !busy && setDeleting(null)}><div className="form-stack"><p>¿Eliminar <strong>{deleting.label}</strong>? Esta acción es permanente y puede afectar sus bloques y registros dependientes.</p>{error && <p className="form-error" role="alert">{error}</p>}<div className="form-actions"><button className="button secondary" disabled={busy} onClick={() => setDeleting(null)}>Cancelar</button><button className="button danger" disabled={busy} onClick={() => void confirmDelete()}><Trash2 size={16} />{busy ? 'Eliminando…' : 'Eliminar campo'}</button></div></div></Modal>}
   </div>;
 }

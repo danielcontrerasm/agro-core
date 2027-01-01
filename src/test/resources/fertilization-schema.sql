@@ -5,3 +5,5 @@ CREATE TABLE field (id BIGINT PRIMARY KEY, farm_id BIGINT NOT NULL REFERENCES fa
 CREATE TABLE block (id BIGINT PRIMARY KEY, field_id BIGINT NOT NULL REFERENCES field(id), area_ha NUMERIC(12,4), crop TEXT, variety TEXT);
 CREATE TABLE row_line (id BIGINT PRIMARY KEY, block_id BIGINT NOT NULL REFERENCES block(id));
 CREATE TABLE field_event (id BIGSERIAL PRIMARY KEY, event_type TEXT, occurred_at TIMESTAMPTZ, created_by_user_id BIGINT, block_id BIGINT, row_id BIGINT, plant_index_start INT, plant_index_end INT, geom GEOMETRY(POINT, 4326), notes TEXT, status TEXT NOT NULL DEFAULT 'OPEN', created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE crop_catalog (id BIGINT PRIMARY KEY, farm_id BIGINT NOT NULL REFERENCES farm(id), name VARCHAR(150) NOT NULL);
+CREATE TABLE crop_catalog_change (id BIGINT PRIMARY KEY, crop_id BIGINT NOT NULL REFERENCES crop_catalog(id), variety_id BIGINT, previous_name VARCHAR(150) NOT NULL, name VARCHAR(150) NOT NULL);

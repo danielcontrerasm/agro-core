@@ -6,7 +6,6 @@ import com.yourco.agro.farm.dto.BlockDtos;
 import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
-import com.yourco.agro.geo.GeoMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,7 +15,6 @@ public class BlockService {
   private final FieldRepository fieldRepo;
   private final FarmAccess access;
   private final CropCatalogService catalog;
-  private final GeoMapper geo = new GeoMapper();
 
   public BlockService(BlockRepository blockRepo, FieldRepository fieldRepo, FarmAccess access, CropCatalogService catalog) {
     this.blockRepo = blockRepo;
@@ -25,10 +23,16 @@ public class BlockService {
     this.catalog = catalog;
   }
 
+  @Transactional
   public Block create(BlockDtos.CreateBlockRequest req) {
     Block b = new Block();
-    b.setField(fieldRepo.findById(req.fieldId).orElseThrow());
-    b.setCode(req.code);
+    var field = fieldRepo.lockById(req.fieldId).orElseThrow();
+    String code = req.code.trim();
+    if (blockRepo.existsInField(field.getId(), code)) {
+      throw LocationRejectedException.conflict("Ya existe un bloque con ese código en el campo.");
+    }
+    b.setField(field);
+    b.setCode(code);
     var selection = catalog.resolve(access.fieldFarm(req.fieldId), req.cropId, req.varietyId);
     if (selection != null) {
       b.setCropId(selection.cropId());
@@ -39,9 +43,21 @@ public class BlockService {
       if (req.crop != null) b.setCrop(req.crop);
       b.setVariety(req.variety);
     }
-    b.setGeom(geo.toPolygon(req.polygon));
+    b.setGeom(LocationGeometry.toPolygon(req.polygon));
+    requirePlace(b);
     b.setAreaHa(req.areaHa);
     return blockRepo.save(b);
+  }
+
+  private void requirePlace(Block block) {
+    if (!LocationGeometry.isInside(block.getGeom(), block.getField().getGeom())) {
+      throw LocationRejectedException.invalid("El bloque debe quedar dentro del contorno de su campo.");
+    }
+    for (var neighbor : blockRepo.findByField_Id(block.getField().getId())) {
+      if (LocationGeometry.overlaps(block.getGeom(), neighbor.getGeom())) {
+        throw LocationRejectedException.conflict("El bloque se superpone con el bloque " + neighbor.getCode() + ".");
+      }
+    }
   }
 
   @Transactional

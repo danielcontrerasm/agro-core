@@ -76,8 +76,9 @@ public class FertilizationDtos {
   public record CoveragePolygon(@NotNull @Pattern(regexp = "Polygon") String type,
     @NotNull @Size(min = 1, max = 16) List<List<List<BigDecimal>>> coordinates) {}
   public record CoverageGeometry(String type, List<List<List<List<Double>>>> coordinates) {}
+  /** usesPreviousOutline: the block outline changed after the last application, and the areas use the one it had. */
   public record PlanCoverage(long planId, Long taskId, CoverageGeometry coveredGeometry, CoverageGeometry pendingGeometry,
-    BigDecimal coveredHectares, BigDecimal pendingHectares, BigDecimal blockHectares, long unmappedApplicationCount) {}
+    BigDecimal coveredHectares, BigDecimal pendingHectares, BigDecimal blockHectares, long unmappedApplicationCount, boolean usesPreviousOutline) {}
   public record Followup(Long analysisId, @NotBlank @Size(max=4000) String observations) {}
   public record Review(@NotNull ReviewDecision decision, @NotBlank @Size(max=4000) String notes) {}
   public record Range(@NotNull Nutrient nutrient, @NotNull Unit unit, @NotBlank @Size(max=150) String method,

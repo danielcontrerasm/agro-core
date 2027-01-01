@@ -11,7 +11,7 @@ regional calendars, agronomist access, and the Agronomic Center.
 The planting workflow supports the main operations from cycle creation to
 establishment checks and phenology. Browser coverage includes receiving material,
 approving a plan, recording partial executions and checking a sample after establishment.
-Automation, catalog lifecycle, permissions and unified audit history remain open.
+Automation, agronomic reference attributes, permissions and unified audit history remain open.
 
 ## Status legend
 
@@ -26,8 +26,8 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 
 | Capability | Status | Current coverage | Remaining gap |
 | --- | --- | --- | --- |
-| Crop master catalog | Implemented | Farm-scoped crop records, codes, names, active state, and catalog UI. | Richer agronomic reference attributes and complete lifecycle editing/archive. |
-| Crop varieties | In progress | Varieties are associated with parent crops and selectable in planting workflows. | Seed/source, maturity, resistance, supplier data, and full lifecycle management. |
+| Crop master catalog | Implemented | Farm-scoped crop records, codes, names, active state, change history, and catalog UI to create, edit and deactivate. | Richer agronomic reference attributes. |
+| Crop varieties | In progress | Varieties are associated with parent crops and selectable in planting workflows. They can be edited and deactivated, with their changes kept. | Seed/source, maturity, resistance, supplier data, and approval. |
 | Planting cycles | In progress | The cycle summary compares approved and recorded area and plant counts, includes the first and last execution dates, and shows the latest establishment sample. | Subarea overlap checks, automatic stage transitions, and replant links. |
 | Site/lote evaluation | Implemented | Assessment creation, review, approval, and rejection are available in the cycle workflow. | More rule-based risk validation and richer assessment history. |
 | Planting material | Implemented | Approval reserves the target population from the accepted lot. Field executions consume material and closing the cycle releases outstanding reservations. | Complete lot-document lifecycle and stronger catalog validation. |
@@ -43,7 +43,7 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | ID | Requirement | Status | Implemented evidence | Gap or next work |
 | --- | --- | --- | --- | --- |
 | CM-01 | Store farm-scoped crop master records with code, name, and active state. | Implemented | `V14__crop_variety_catalog.sql`, `CropCatalogController`, `CropCatalogService`, and catalog UI. | Add richer agronomic attributes and shared reference-data support. |
-| CM-02 | Store varieties and associate each variety with its parent crop. | In progress | Crop/variety persistence and API/UI association exist. | Add maturity, resistance, source, supplier, edit, archive, and approval lifecycle. |
+| CM-02 | Store varieties and associate each variety with its parent crop. | In progress | Crop/variety persistence, API/UI association, editing, deactivation and change history exist. | Add maturity, resistance, source, supplier, and approval lifecycle. |
 | CM-03 | Associate blocks, planting cycles, and material lots with crop and variety records. | Implemented | Catalog identifiers are wired into block, cycle, and material-lot workflows. | Gradually make catalog references mandatory for legacy-compatible records. |
 | CM-04 | Record a crop cycle by block with crop, variety, dates, area, expected harvest, and growth stage. | In progress | The cycle view shows the planting window and expected harvest, approved area and population, actuals from each execution, outstanding balances and the most recent establishment sample. | Validate coverage geometry and add automatic stage changes and replant links. |
 | CM-05 | Evaluate a lot/site before planting, including risks and technical approval. | Implemented | Site-assessment creation, review, approval, and rejection are available from cycle details. | Add rule-based risk validation and more complete assessment history. |
@@ -55,8 +55,8 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | CM-11 | Give agronomists agronomic configuration and approval access without team administration. | In progress | `AGRONOMIST` role, `FarmAccess.requireAgronomic`, module checks, and role-aware Settings UI exist. | Add capability-level permissions, delegation, expiry, and region/module scope. |
 | CM-12 | Generate crop-management tasks automatically from calendars, stages, approved plans, and resowing needs. | In progress | A manager can manually generate one task from an approved planting plan and one preparation task from a calendar rule; repeating either request returns the existing task. No calendar-, stage-, or resowing-triggered scheduler exists. | Build automatic, idempotent, dependency-aware generation with overdue/escalation handling. |
 | CM-13 | Maintain a unified audit history for crop records, approvals, and workflow decisions. | In progress | **Historial** gathers the changes, approvals and decisions kept by the cycle's records in one timeline with author and date. | Add immutable change history for overwritten values and task status changes. |
-| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. The screen can export the visible fields to CSV. | Add in-place updates, area reconciliation against geometry, and validation of block containment and overlaps. |
-| CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, and activity history by row or estimated plant position. | Add row updates and an individual plant registry with actual counts and replacement history. |
+| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. New blocks must fit inside their field, without overlapping another block or repeating its code. Administrators and supervisors can correct an outline, and each change keeps its reason, author and previous coordinates. The screen can export the visible fields to CSV. | Add updates of names, codes and areas, and area reconciliation against geometry. |
+| CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, line correction with its changes, and activity history by row or estimated plant position. | Add updates of row measurements and an individual plant registry with actual counts and replacement history. |
 | CM-16 | Bring together actionable farm indicators and guide users to the module that owns the source records. | Implemented | **Centro agronómico** shows active findings, below-range moisture, soil data, and a selectable map. Its searchable built-in guides link to observations, irrigation, fertilization and harvest. | Add guide versioning, crop- and region-specific content management, and documented priority follow-up across modules. |
 
 ## Implemented user-facing workflow
@@ -204,6 +204,16 @@ execution or verification with the same data returns the existing resowing. A di
 completed step returns HTTP 409.
 
 Crop and variety catalogs and regional calendars are managed from **Configuración**.
+In **Catálogo agrícola**, an administrator, supervisor or agronomist can change the
+name of a crop or variety and deactivate it. The code never changes. Each change
+keeps the previous and new values, its author and its date. Blocks, cycles and
+material lots already saved keep the name they had. The harvest forecast and the
+nutrient profiles recognize the previous and new names as the same crop, so create
+another entry for a different crop instead of renaming one. An inactive crop or variety is
+not offered in new blocks, cycles or calendar rules, and the API rejects it with 400.
+An open cycle can still receive material of its own crop. An edit made over an
+outdated copy returns 409.
+
 **Ver calendario** opens the regional calendar directly from the cycle workspace.
 The main crop-management API groups are `/api/v1/catalog/crops`,
 `/api/v1/planting`, and `/api/v1/planting-calendars`.
@@ -214,6 +224,53 @@ The main crop-management API groups are `/api/v1/catalog/crops`,
 **Campos de la Finca** (`#/fields`) shows the field tree, field detail, list
 and map. Field and block polygons come from coordinates recorded on create.
 
+New blocks are checked against the field and its blocks:
+
+- The outline needs one ring that does not cross itself. Otherwise the API returns 400.
+- A block that leaves its field returns 400. A block that overlaps another block of
+  the field returns 409 and names it. Blocks can share a border, with a tolerance
+  of about 17 centimeters that covers coordinates rounded to six decimals.
+- A code already used by another block of the field returns 409. Row codes follow
+  the same rule inside their block. Upper and lower case and outer spaces do not
+  make a code different.
+
+Records saved before these rules keep their shape and code. Fields can overlap or
+share a name, and a new row is not checked against the outline of its block.
+
+In the connected farm, an administrator or supervisor can correct the outline of a
+field or block from **Vista lista**, and the line of a row from **Surcos y plantas**.
+The form edits the coordinates and asks for a reason:
+
+- Only the geometry changes. The stored area, row length, plant count and past
+  records stay as they were, even when they no longer match the new outline.
+- The same outline rules apply. A block cannot leave its field or overlap another
+  block, and a row cannot leave its block. A field cannot leave out its blocks, nor a
+  block its rows.
+- The coverage of a fertilization plan uses the outline that the block had at its
+  last application, and the plan says so when the outline changed later. A plan or
+  occurrence without applications uses the current outline. A block cannot leave out
+  a zone already recorded by an application.
+- Recorded inspection focuses keep their point, even if it ends outside the new
+  outline or line. The next visit must mark them over the new location.
+- A place that was already outside or overlapping can be corrected in steps. A change
+  is rejected only if it increases the part that is outside or overlapping.
+- An edit made over an outdated copy returns 409. Sending the saved outline again
+  adds no change.
+
+The changes remain stored if the place is later deleted, and the members of the farm
+can still read them through the API with the id of the place. Demo places have no
+coordinates, so the demo does not offer this action.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| PUT | `/api/v1/fields/{id}/geometry`, `/api/v1/blocks/{id}/geometry` | Replace the outline. Sends `polygon`, `reason` and the `geometryRevision` read as `revision`. |
+| PUT | `/api/v1/rows/{id}/geometry` | Replace the line, with `line` instead of `polygon`. |
+| GET | `/api/v1/{fields,blocks,rows}/{id}/geometry-changes` | List the changes with previous and new geometry, newest first. |
+
+A field, block or row with history cannot be deleted and returns 409. For a row,
+history is an activity, harvest, inspection, crop cycle or establishment check.
+For a block it also includes sensor readings, sensor alerts and irrigation equipment.
+
 ![Mockup · Mapa y árbol de campos y bloques](<mockups/06_Campos_y_bloques.png>)
 ![Captura de QA · Mapa y estructura de campos · 25 nov 2026](<qa-evidence/2026-11-25/campos/01.jpg>)
 
@@ -221,7 +278,7 @@ and map. Field and block polygons come from coordinates recorded on create.
 variety, estimated counts, line geometry, and activity history. The plant
 position filter uses the activity's recorded position or position range within
 the row. These views use the farm-scoped `fields`, `blocks` and `rows` API
-resources. Their controllers expose create, list, detail, and delete operations.
+resources. Their controllers expose create, list, detail, geometry, and delete operations.
 [Field and row screens](../frontend/src/pages/Records.tsx) · [Field controller](../src/main/java/com/yourco/agro/farm/controller/FieldController.java) · [Block controller](../src/main/java/com/yourco/agro/farm/controller/BlockController.java) · [Row controller](../src/main/java/com/yourco/agro/farm/controller/RowController.java)
 
 ![Mockup · Inventario y ubicación de plantas](<mockups/11_Gestion_de_plantas.png>)
@@ -249,6 +306,9 @@ farm access; write routes also require CSRF protection.
 | GET | `/api/v1/catalog/crops?farmId={farmId}` | List the farm's crops and varieties. |
 | POST | `/api/v1/catalog/crops` | Create a farm crop. |
 | POST | `/api/v1/catalog/crops/{cropId}/varieties` | Create a variety under a crop. |
+| PUT | `/api/v1/catalog/crops/{cropId}` | Change the name or state of a crop. Requires the `revision` read from the list. |
+| PUT | `/api/v1/catalog/crops/{cropId}/varieties/{varietyId}` | Change the name or state of a variety, with the same rule. |
+| GET | `/api/v1/catalog/crops/{cropId}/changes` | List the changes of a crop and its varieties, newest first. |
 
 ### Planting workflow
 
@@ -290,8 +350,7 @@ farm access; write routes also require CSRF protection.
 The planting controller currently returns workflow data from the farm-level list
 route. There are no separate GET-by-id, update, or delete routes yet for cycles,
 material lots, planting plans, executions, establishment checks, or stage
-observations. Crop and variety records also have create/list routes only; full
-catalog lifecycle endpoints are part of the in-progress work.
+observations.
 
 ## Persistence and verification
 
@@ -342,13 +401,13 @@ script in `scripts/qa-modulos/`. [QA execution guide](../frontend/tests/manual-a
 
 ## Planned next work
 
-1. Complete crop and variety catalog lifecycle and agronomic reference attributes.
+1. Add agronomic reference attributes to the crop and variety catalog.
 2. Automate stage transitions and calendar-driven preparation, planting, and resowing tasks.
 3. Add delegated and time-bound agronomist permissions. Match field and row
    management controls to the backend's administrator and supervisor permissions.
 4. Add unified crop-cycle approvals, history, and change traceability.
-5. Add field, block and row editing, geometry validation, and individual plant
-   tracking within the row inventory.
+5. Add editing of field, block and row names, codes and measurements, and individual
+   plant tracking within the row inventory.
 6. Extend connected coverage to dated phenology. Add coverage for calendar
    edits and deactivation, field exports, row position history and the Agronomic
    Center's block selection, layer controls and priority indicators.

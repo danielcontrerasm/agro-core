@@ -36,6 +36,9 @@ public class Block {
   @Column(name="area_ha")
   private Double areaHa;
 
+  @Column(name="geometry_revision", nullable = false)
+  private Long geometryRevision = 0L;
+
   @Column(name="created_at", nullable = false)
   private Instant createdAt = Instant.now();
 
@@ -65,6 +68,9 @@ public class Block {
 
   public Double getAreaHa() { return areaHa; }
   public void setAreaHa(Double areaHa) { this.areaHa = areaHa; }
+
+  public Long getGeometryRevision() { return geometryRevision; }
+  public void setGeometryRevision(Long geometryRevision) { this.geometryRevision = geometryRevision; }
 
   public Instant getCreatedAt() { return createdAt; }
   public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

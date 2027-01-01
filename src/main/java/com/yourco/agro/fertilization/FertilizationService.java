@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.auth.FarmMembershipRepository;
+import com.yourco.agro.catalog.CropCatalogChangeRepository;
+import com.yourco.agro.catalog.CropNames;
 import com.yourco.agro.events.entity.EventType;
 import com.yourco.agro.events.entity.FieldEvent;
 import com.yourco.agro.farm.FarmBusinessDate;
@@ -71,6 +73,7 @@ public class FertilizationService {
     private final FinanceService finance;
     private final FertilizationCoverageService coverage;
     private final FertilizationOccurrenceService occurrences;
+    private final CropCatalogChangeRepository cropChanges;
     private final ObjectMapper json;
 
     public FertilizationService(SoilAnalysisRepository analyses, FertilizationPlanRepository plans,
@@ -82,7 +85,8 @@ public class FertilizationService {
                                 FertilizationScopeRepository scopes, FertilizationEventRepository events,
                                 FarmMembershipRepository memberships, FarmAccess access, TaskService tasks,
                                 InventoryService inventory, FinanceService finance, FertilizationCoverageService coverage,
-                                FertilizationOccurrenceService occurrences, ObjectMapper json) {
+                                FertilizationOccurrenceService occurrences, CropCatalogChangeRepository cropChanges,
+                                ObjectMapper json) {
         this.analyses = analyses;
         this.plans = plans;
         this.planTasks = planTasks;
@@ -103,6 +107,7 @@ public class FertilizationService {
         this.finance = finance;
         this.coverage = coverage;
         this.occurrences = occurrences;
+        this.cropChanges = cropChanges;
         this.json = json;
     }
 
@@ -157,10 +162,10 @@ public class FertilizationService {
 
     private List<Map<String, Object>> presentAnalyses(List<AnalysisView> rows, long farmId) {
         boolean needsRanges = rows.stream().anyMatch(row -> row.interpretations() == null);
-        return presentAnalyses(rows, needsRanges ? profiles.findActiveRanges(farmId) : List.of());
+        return presentAnalyses(rows, needsRanges ? findReferences(farmId) : References.NONE);
     }
 
-    private List<Map<String, Object>> presentAnalyses(List<AnalysisView> rows, List<ProfileRangeView> activeRanges) {
+    private List<Map<String, Object>> presentAnalyses(List<AnalysisView> rows, References references) {
         var reviewByAnalysis = reviews.findReviews(rows.stream().map(AnalysisView::id).toList()).stream()
                 .collect(Collectors.toMap(ReviewView::analysisId, Function.identity()));
         return rows.stream().map(row -> {
@@ -169,7 +174,7 @@ public class FertilizationService {
             result.put("createdBy", row.createdBy());
             result.put("hasReport", row.reportType() != null);
             result.put("interpretations", row.interpretations() == null
-                    ? interpret(row, activeRanges).results() : decodeList(row.interpretations()));
+                    ? interpret(row, references).results() : decodeList(row.interpretations()));
             result.put("review", presentReview(reviewByAnalysis.get(row.id())));
             return result;
         }).toList();
@@ -553,40 +558,57 @@ public class FertilizationService {
     private record Interpretation(boolean applied, List<Map<String, Object>> results) {
     }
 
+    private record References(List<ProfileRangeView> ranges, CropNames names) {
+        private static final References NONE = new References(List.of(), new CropNames(List.of()));
+    }
+
+    private References findReferences(long farmId) {
+        return new References(profiles.findActiveRanges(farmId), new CropNames(cropChanges.findRenames(farmId)));
+    }
+
     /** Keeps the current reading of every analysis that a profile can interpret and that has none saved. */
     private void saveInterpretations(long farmId) {
         var pending = analyses.findWithoutSavedInterpretation(farmId);
         if (pending.isEmpty()) return;
-        var activeRanges = profiles.findActiveRanges(farmId);
+        var references = findReferences(farmId);
         for (var row : pending) {
-            var interpretation = interpret(row, activeRanges);
+            var interpretation = interpret(row, references);
             if (interpretation.applied()) analyses.saveInterpretation(row.id(), encode(interpretation.results()));
         }
     }
 
     @SuppressWarnings("unchecked")
-    private Interpretation interpret(AnalysisView row, List<ProfileRangeView> activeRanges) {
+    private Interpretation interpret(AnalysisView row, References references) {
         var analysis = decode(row.details());
         var results = (List<Map<String, Object>>) analysis.get("results");
-        var selected = selectProfile(row, analysis.get("sampleType"), results, activeRanges);
+        var selected = selectProfile(row, analysis.get("sampleType"), results, references);
         boolean applied = results.stream().anyMatch(item -> findRange(selected, item).isPresent());
         return new Interpretation(applied, results.stream().map(item -> interpretResult(item, selected)).toList());
     }
 
     /**
      * The profile that applies to a sample: one for the exact variety before a crop-wide one, then the newest.
+     * A profile with an earlier name of the crop or variety goes after one with the name of the block.
      * A profile whose methods match no result gives way to one that can interpret the sample.
      */
     private List<ProfileRangeView> selectProfile(AnalysisView row, Object sampleType, List<Map<String, Object>> results,
-                                                 List<ProfileRangeView> activeRanges) {
-        var candidates = activeRanges.stream()
-                .filter(range -> range.crop().equalsIgnoreCase(row.crop()) && range.sampleType().equals(sampleType)
-                        && (range.variety() == null || range.variety().equalsIgnoreCase(row.variety())))
+                                                 References references) {
+        var names = references.names();
+        var candidates = references.ranges().stream()
+                .filter(range -> names.isSameCrop(range.crop(), row.crop()) && range.sampleType().equals(sampleType)
+                        && (range.variety() == null || names.isSameVariety(row.crop(), range.variety(), row.variety())))
                 .collect(Collectors.groupingBy(ProfileRangeView::id, LinkedHashMap::new, Collectors.toList()))
-                .values().stream().sorted(Comparator.comparing(profile -> profile.get(0).variety() == null)).toList();
+                .values().stream().sorted(Comparator
+                        .comparing((List<ProfileRangeView> profile) -> profile.get(0).variety() == null)
+                        .thenComparing(profile -> !hasCurrentNames(profile.get(0), row))).toList();
         return candidates.stream()
                 .filter(profile -> results.stream().anyMatch(item -> findRange(profile, item).isPresent()))
                 .findFirst().orElse(candidates.isEmpty() ? List.of() : candidates.get(0));
+    }
+
+    private static boolean hasCurrentNames(ProfileRangeView range, AnalysisView row) {
+        return range.crop().equalsIgnoreCase(row.crop())
+                && (range.variety() == null || range.variety().equalsIgnoreCase(row.variety()));
     }
 
     private static Optional<ProfileRangeView> findRange(List<ProfileRangeView> profile, Map<String, Object> item) {

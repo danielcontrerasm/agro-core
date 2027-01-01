@@ -1,6 +1,7 @@
 package com.yourco.agro.monitoring;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.catalog.CropCatalogChangeRepository;
 import com.yourco.agro.config.SecurityConfig;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.monitoring.CropMonitoringRecordRepository.DailyHarvest;
@@ -35,6 +36,7 @@ class HarvestForecastApiTest {
   @MockBean FarmAccess access;
   @MockBean CropMonitoringRecordRepository records;
   @MockBean HarvestForecastRepository forecasts;
+  @MockBean CropCatalogChangeRepository cropChanges;
 
   @Test
   @WithMockUser
