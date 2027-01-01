@@ -60,6 +60,7 @@ final class FarmRecords {
       INSERT INTO row_line(block_id, row_code, geom) VALUES (?, ?, 'SRID=4326;LINESTRING(-74.101 10.501,-74.105 10.501)')
       """, id("block"), name);
     save("crop", "INSERT INTO crop_catalog(farm_id, code, name) VALUES (?, 'qa', ?)", id("farm"), name);
+    save("variety", "INSERT INTO crop_variety(crop_id, code, name) VALUES (?, 'qa', ?)", id("crop"), name);
   }
 
   private void saveEvents() {

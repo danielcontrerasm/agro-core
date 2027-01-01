@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { farmDay } from '../../src/lib/farm-business-date';
 import { attachDemoPhoto, walkthrough } from '../walkthrough';
 
 test('Plagas y enfermedades', walkthrough(async ({ page, step, button, dialog, close }) => {
@@ -14,7 +15,7 @@ test('Plagas y enfermedades', walkthrough(async ({ page, step, button, dialog, c
     await button('Nuevo plan de monitoreo').click();
     await dialog.getByRole('combobox', { name: 'Bloque', exact: true }).selectOption('5');
     await dialog.getByRole('combobox', { name: 'Problema fitosanitario' }).selectOption('WEEVILS');
-    await dialog.getByLabel('Fecha de inicio').fill(new Date(Date.now() - 86_400_000).toISOString().slice(0, 10));
+    await dialog.getByLabel('Fecha de inicio').fill(farmDay(new Date(Date.now() - 86_400_000)));
     await dialog.getByLabel('Frecuencia (días)').fill('7');
     await dialog.getByLabel('Umbral de incidencia (%)').fill('25');
     await button('Guardar plan').click();

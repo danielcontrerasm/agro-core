@@ -323,18 +323,28 @@ class FarmAccessPostgresTest {
       get("/fields/#field"),
       call(Role.SUPERVISOR, "POST", "/fields", "{\"farmId\":#farm,\"name\":\"QA\",\"polygon\":#polygon}"),
       call(Role.SUPERVISOR, "DELETE", "/fields/#field"),
+      call(Role.SUPERVISOR, "PUT", "/fields/#field/geometry", "{\"polygon\":#polygon,\"reason\":\"QA\",\"revision\":0}"),
+      get("/fields/#field/geometry-changes"),
       get("/blocks?fieldId=#field"),
       get("/blocks/#block"),
       call(Role.SUPERVISOR, "POST", "/blocks", "{\"fieldId\":#field,\"code\":\"QA\",\"polygon\":#polygon}"),
       call(Role.SUPERVISOR, "DELETE", "/blocks/#block"),
+      call(Role.SUPERVISOR, "PUT", "/blocks/#block/geometry", "{\"polygon\":#polygon,\"reason\":\"QA\",\"revision\":0}"),
+      get("/blocks/#block/geometry-changes"),
       get("/rows?blockId=#block"),
       get("/rows/#row"),
       call(Role.SUPERVISOR, "POST", "/rows",
         "{\"blockId\":#block,\"rowCode\":\"QA\",\"line\":{\"coordinates\":[[-74.101,10.501],[-74.105,10.501]]}}"),
       call(Role.SUPERVISOR, "DELETE", "/rows/#row"),
+      call(Role.SUPERVISOR, "PUT", "/rows/#row/geometry",
+        "{\"line\":{\"coordinates\":[[-74.101,10.501],[-74.104,10.501]]},\"reason\":\"QA\",\"revision\":0}"),
+      get("/rows/#row/geometry-changes"),
       get("/catalog/crops?farmId=#farm"),
       call(Role.AGRONOMIST, "POST", "/catalog/crops", "{\"farmId\":#farm,\"code\":\"nuevo\",\"name\":\"Nuevo\"}"),
-      call(Role.AGRONOMIST, "POST", "/catalog/crops/#crop/varieties", "{\"code\":\"nueva\",\"name\":\"Nueva\"}"));
+      call(Role.AGRONOMIST, "POST", "/catalog/crops/#crop/varieties", "{\"code\":\"nueva\",\"name\":\"Nueva\"}"),
+      call(Role.AGRONOMIST, "PUT", "/catalog/crops/#crop", "{\"name\":\"Nuevo\",\"active\":true,\"revision\":0}"),
+      call(Role.AGRONOMIST, "PUT", "/catalog/crops/#crop/varieties/#variety", "{\"name\":\"Nueva\",\"active\":true,\"revision\":0}"),
+      get("/catalog/crops/#crop/changes"));
   }
 
   private static List<Call> eventCalls() {
@@ -363,6 +373,9 @@ class FarmAccessPostgresTest {
       get("/analytics/dashboard?farmId=#farm"),
       get("/analytics/water-usage?farmId=#farm"),
       get("/analytics/farm-report?farmId=#farm"),
+      get("/analytics/block-sheet?farmId=#farm&blockId=#block"),
+      get("/analytics/nutrition-report?farmId=#farm"),
+      get("/analytics/inventory-report?farmId=#farm"),
       get("/analytics/harvest-forecasts?farmId=#farm&crop=banano&yieldUnit=kg"),
       get("/monitoring-records?farmId=#farm"),
       get("/monitoring-records?fieldId=#field"),
@@ -418,12 +431,15 @@ class FarmAccessPostgresTest {
       call(Role.SUPERVISOR, "PATCH", "/inventory/lots/#lot/cost", "{\"farmId\":#farm,\"unitCostCop\":5}"),
       call(Role.SUPERVISOR, "POST", "/inventory/movements",
         "{\"farmId\":#farm,\"lotId\":#lot,\"requestId\":\"#uuid\",\"direction\":\"IN\",\"quantity\":1}"),
+      call(Role.SUPERVISOR, "POST", "/inventory/adjustments", """
+        {"farmId":#farm,"lotId":#lot,"requestId":"#uuid","direction":"IN","quantity":1,"expectedBalance":50,"reason":"QA"}"""),
       get(Role.ADMIN, "/finances?farmId=#farm&month=#month"),
       get(Role.ADMIN, "/finances/report?farmId=#farm"),
       call(Role.ADMIN, "POST", "/finances/entries", """
         {"farmId":#farm,"operationId":"#uuid","entry":{"entryDate":"#today","type":"EXPENSE","category":"LABOR","amount":1,"description":"QA"}}"""),
       call(Role.ADMIN, "PATCH", "/finances/entries/#entry", """
         {"farmId":#farm,"version":0,"entry":{"entryDate":"#today","type":"EXPENSE","category":"LABOR","amount":1,"description":"QA"}}"""),
+      get(Role.ADMIN, "/finances/entries/#entry/corrections?farmId=#farm"),
       call(Role.ADMIN, "PUT", "/finances/budget", "{\"farmId\":#farm,\"month\":\"#month\",\"amount\":1}"));
   }
 
@@ -705,6 +721,12 @@ class FarmAccessPostgresTest {
       admin("PATCH", "/inventory/lots/#lot/cost", "{\"farmId\":@farm,\"unitCostCop\":5}"),
       admin("POST", "/inventory/movements",
         "{\"farmId\":@farm,\"lotId\":#lot,\"requestId\":\"#uuid\",\"direction\":\"IN\",\"quantity\":1}"),
+      admin("POST", "/inventory/adjustments", """
+        {"farmId":@farm,"lotId":#lot,"requestId":"#uuid","direction":"IN","quantity":1,"expectedBalance":50,"reason":"QA"}"""),
+      admin("GET", "/analytics/block-sheet?farmId=@farm&blockId=#block", null),
+      admin("GET", "/analytics/nutrition-report?farmId=@farm&blockId=#block", null),
+      admin("GET", "/finances/entries/#entry/corrections?farmId=@farm", null),
+      admin("PUT", "/catalog/crops/@crop/varieties/#variety", "{\"name\":\"Nueva\",\"active\":true,\"revision\":0}"),
       admin("PATCH", "/finances/entries/#entry", """
         {"farmId":@farm,"version":0,"entry":{"entryDate":"#today","type":"EXPENSE","category":"LABOR","amount":1,"description":"QA"}}"""),
       admin("POST", "/inspection-monitoring/plans",
