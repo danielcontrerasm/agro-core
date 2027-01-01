@@ -211,6 +211,11 @@ test('CSV cells escape quotes and neutralize spreadsheet formula prefixes', () =
   assert.equal(csvCell('=SUM(A1)'), '"\'=SUM(A1)"');
   assert.equal(csvCell('@command'), '"\'@command"'); assert.equal(csvCell(null), '""');
   assert.equal(csvCell('  =SUM(A1)'), '"\'  =SUM(A1)"');
+  assert.equal(csvCell('-1+1'), '"\'-1+1"'); assert.equal(csvCell('-50000'), '"\'-50000"');
+});
+
+test('CSV cells keep negative numbers as numbers', () => {
+  assert.equal(csvCell(-50000), '"-50000"'); assert.equal(csvCell(-12.5), '"-12.5"');
 });
 
 test('local dates use the device calendar rather than a UTC day conversion', () => {

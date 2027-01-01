@@ -457,7 +457,9 @@ public class PlantingService {
   @Transactional
   public Map<String, Object> createMaterialLot(MaterialLotRequest request) {
     access.require(request.farmId(), false);
-    var selection = catalog.resolve(request.farmId(), request.cropId(), request.varietyId());
+    var selection = request.cycleId() == null
+      ? catalog.resolve(request.farmId(), request.cropId(), request.varietyId())
+      : catalog.resolveForOpenCycle(request.farmId(), request.cropId(), request.varietyId());
     var material = PlantingMaterial.fromReceipt(request, selection);
     if (!material.hasKnownVariety()) {
       throw bad("Indica la variedad real del lote de material");

@@ -29,6 +29,8 @@ test('demo events use the block of the row, match the search in names and text, 
   assert.deepEqual(ids({ search: 'riego' }), [3]);
   assert.deepEqual(ids({ search: 'n-1' }), [3, 2, 1]);
   assert.deepEqual(ids({ from: '2026-10-02T00:00:00Z' }), [3, 2]);
+  // The bounds have milliseconds and the events may not.
+  assert.deepEqual(filterEvents([event(4, '2026-10-02T04:59:59Z')], { to: '2026-10-02T04:59:59.999Z' }).length, 1);
 });
 
 test('reading everything follows the cursor until the last page', async () => {

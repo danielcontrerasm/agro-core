@@ -1,3 +1,4 @@
+import { farmDay } from './farm-business-date.ts';
 import type { Block } from './types';
 import type { IrrigationData } from './irrigation';
 
@@ -57,7 +58,8 @@ export interface WaterUsageReport {
 
 const amountKeys = ['plannedVolumeM3', 'actualVolumeM3', 'measuredVolumeM3', 'estimatedVolumeM3', 'rainfallMm', 'requiredVolumeM3', 'balanceAppliedVolumeM3', 'deficitMm'] as const;
 const countKeys = ['plannedPlanCount', 'executedPlanCount', 'meteredExecutionCount', 'estimatedExecutionCount', 'moistureReadingCount'] as const;
-const inRange = (value: string, from: string, until: string) => value.slice(0, 10) >= from && value.slice(0, 10) <= until;
+const inRange = (day: string, from: string, until: string) => day >= from && day <= until;
+const happenedIn = (instant: string, from: string, until: string) => inRange(farmDay(new Date(instant)), from, until);
 const percent = (numerator: number, denominator: number) => denominator === 0 ? null : Math.round(numerator * 10000 / denominator) / 100;
 
 export function summarizeWaterUsage(sectors: WaterUsageSector[]): WaterUsageSummary {
@@ -82,18 +84,20 @@ export function demoWaterUsageReport(data: IrrigationData, blocks: Block[], from
     };
     const plans = data.plans.filter(plan => plan.sectorId === sector.id && plan.status === 'SCHEDULED' && inRange(plan.scheduledOn, from, until));
     plans.forEach(plan => { value.plannedVolumeM3 += plan.volumeM3; value.plannedPlanCount += 1; });
-    const planIds = new Set(plans.map(plan => plan.id));
-    data.executions.filter(execution => planIds.has(execution.planId) && inRange(execution.startedAt, from, until)).forEach(execution => {
+    // Like the server, an execution counts on its own day, whatever the day or status of its plan.
+    const sectorPlanIds = new Set(data.plans.filter(plan => plan.sectorId === sector.id).map(plan => plan.id));
+    const executions = data.executions.filter(execution => sectorPlanIds.has(execution.planId) && happenedIn(execution.startedAt, from, until));
+    value.executedPlanCount = new Set(executions.map(execution => execution.planId)).size;
+    executions.forEach(execution => {
       value.actualVolumeM3 += execution.volumeM3;
       if (execution.volumeMode === 'METER') { value.measuredVolumeM3 += execution.volumeM3; value.meteredExecutionCount += 1; }
       else { value.estimatedVolumeM3 += execution.volumeM3; value.estimatedExecutionCount += 1; }
-      value.executedPlanCount = new Set(data.executions.filter(item => planIds.has(item.planId) && inRange(item.startedAt, from, until)).map(item => item.planId)).size;
     });
     data.waterBalances?.filter(balance => balance.sectorId === sector.id && inRange(balance.balanceDate, from, until)).forEach(balance => {
       value.rainfallMm += balance.rainfallMm ?? 0; value.requiredVolumeM3 += balance.requiredVolumeM3 ?? 0; value.balanceAppliedVolumeM3 += balance.appliedVolumeM3 ?? 0; value.deficitMm += balance.deficitMm ?? 0;
     });
     const readings = data.measurements.filter(reading =>
-      reading.sectorId === sector.id && !reading.calibrationFailed && inRange(reading.recordedAt, from, until));
+      reading.sectorId === sector.id && !reading.calibrationFailed && happenedIn(reading.recordedAt, from, until));
     if (readings.length) { value.moistureAverage = readings.reduce((sum, reading) => sum + reading.value, 0) / readings.length; value.moistureReadingCount = readings.length; }
     value.varianceM3 = value.actualVolumeM3 - value.plannedVolumeM3; value.coveragePercent = percent(value.actualVolumeM3, value.plannedVolumeM3); value.balanceCoveragePercent = percent(value.balanceAppliedVolumeM3, value.requiredVolumeM3);
     return value;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import type { FertilizationData, FertilizationPlan } from '../src/lib/fertilization';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+import { farmDay } from '../src/lib/farm-business-date';
 
 test('connected occurrence rescheduling and balance cancellation preserve the plan history', async ({ page }) => {
   test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requires the isolated PostGIS backend.');
@@ -19,7 +20,7 @@ test('connected occurrence rescheduling and balance cancellation preserve the pl
     return await response.json() as T;
   }
 
-  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const day = (offset: number) => farmDay(new Date(Date.now() + offset * 86_400_000));
   const polygon = { coordinates: [[[-74.10, 10.50], [-74.11, 10.50], [-74.11, 10.51], [-74.10, 10.50]]] };
   const field = await create('fields', { farmId: farm.id, name: 'Campo QA', polygon, areaHa: 4 });
   const block = await create('blocks', { fieldId: field.id, code: 'Bloque QA', polygon, areaHa: 2 });

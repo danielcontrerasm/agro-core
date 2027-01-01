@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {AuthController.class, MembershipController.class, FarmController.class,
   FieldController.class, BlockController.class, RowController.class, EventController.class,
   MapLayerController.class, MediaController.class})
-@Import({SecurityConfig.class, UserService.class, FarmAccess.class, EventService.class, EventHistoryService.class,
+@Import({SecurityConfig.class, UserService.class, UserSessions.class, FarmAccess.class, EventService.class, EventHistoryService.class,
   MembershipService.class, AuthIntegrationTest.DatabaseConfig.class})
 class AuthIntegrationTest {
   @TestConfiguration
@@ -82,6 +82,7 @@ class AuthIntegrationTest {
   @MockBean FieldService fieldService;
   @MockBean BlockService blockService;
   @MockBean RowService rowService;
+  @MockBean LocationReshapeService reshapes;
 
   @BeforeEach
   void seed() {
@@ -99,8 +100,8 @@ class AuthIntegrationTest {
     queries.execute("INSERT INTO field_event VALUES (14, 12, NULL), (24, NULL, 23)");
     users.register(new AuthDtos.RegisterRequest("Worker", "worker@example.com", "worker-password"));
     users.register(new AuthDtos.RegisterRequest("Admin", "admin@example.com", "admin-password"));
-    queries.execute("INSERT INTO farm_membership SELECT 10, id, 'WORKER' FROM app_user WHERE email = 'worker@example.com'");
-    queries.execute("INSERT INTO farm_membership SELECT 10, id, 'ADMIN' FROM app_user WHERE email = 'admin@example.com'");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) SELECT 10, id, 'WORKER' FROM app_user WHERE email = 'worker@example.com'");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) SELECT 10, id, 'ADMIN' FROM app_user WHERE email = 'admin@example.com'");
   }
 
   @Test

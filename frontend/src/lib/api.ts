@@ -1,14 +1,17 @@
-import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
+import type { Profile, Farm, Field, Block, Row, Member, MemberAccessAction, MemberChange, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
-import type { CropCatalog, CropVariety } from './catalog';
+import type { CatalogChange, CatalogUpdate, CropCatalog, CropVariety } from './catalog';
+import type { GeometryChange, GeometryUpdate, LocationResource } from './location-geometry';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
 import { reportQuery, type FarmReport, type FinanceReport, type ReportFilters } from './farm-report';
+import type { BlockSheet } from './block-sheet';
+import type { InventoryReport, NutritionReport } from './input-reports';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -124,12 +127,19 @@ export const api = {
   me: () => request<Profile>('/auth/me'),
   login: async (email: string, password: string) => { const profile = await request<Profile>('/auth/login', 'POST', { email, password }); csrf = undefined; return profile; },
   register: (name: string, email: string, password: string) => request('/auth/register', 'POST', { name, email, password }),
+  // The server renews the session and its CSRF token.
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    await request<void>('/auth/password', 'PUT', { currentPassword, newPassword }); csrf = undefined;
+  },
   logout: async () => { await request('/auth/logout', 'POST'); csrf = undefined; },
   farms: () => request<Farm[]>('/farms'), fields: () => request<Field[]>('/fields'),
   blocks: () => request<Block[]>('/blocks'), rows: () => request<Row[]>('/rows'),
   cropCatalog: (farmId: number) => request<CropCatalog[]>(`/catalog/crops?farmId=${farmId}`),
   createCrop: (payload: unknown) => request<CropCatalog>('/catalog/crops', 'POST', payload),
   createVariety: (cropId: number, payload: unknown) => request<CropVariety>(`/catalog/crops/${cropId}/varieties`, 'POST', payload),
+  updateCatalogEntry: (cropId: number, varietyId: number | null, payload: CatalogUpdate & { revision: number }) =>
+    request<CropCatalog | CropVariety>(`/catalog/crops/${cropId}${varietyId == null ? '' : `/varieties/${varietyId}`}`, 'PUT', payload),
+  catalogChanges: (cropId: number) => request<CatalogChange[]>(`/catalog/crops/${cropId}/changes`),
   plantingCalendars: (farmId: number) => request<CalendarRule[]>(`/planting-calendars?farmId=${farmId}`),
   plantingCalendarSuggestions: (farmId: number, cropId: number, varietyId?: number) => request<CalendarSuggestion[]>(`/planting-calendars/suggestions?farmId=${farmId}&cropId=${cropId}${varietyId ? `&varietyId=${varietyId}` : ''}`),
   createPlantingCalendar: (payload: CalendarRequest) => request<CalendarRule>('/planting-calendars', 'POST', payload),
@@ -144,8 +154,14 @@ export const api = {
     request<Task>(`/tasks/${task.id}/changes`, 'POST', { date, time, assigneeId, fieldId, blockId, reason, version: task.version }),
   cancelTask: (task: Task, reason: string) => request<Task>(`/tasks/${task.id}/cancel`, 'POST', { reason, version: task.version }),
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
+  reshape: (resource: LocationResource, id: number, payload: GeometryUpdate) => request<void>(`/${resource}/${id}/geometry`, 'PUT', payload),
+  geometryChanges: (resource: LocationResource, id: number) => request<GeometryChange[]>(`/${resource}/${id}/geometry-changes`),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
+  team: (farmId: number) => request<Member[]>(`/farms/${farmId}/members?includeSuspended=true`),
+  changeMemberAccess: (farmId: number, userId: number, action: MemberAccessAction) => request<Member>(`/farms/${farmId}/members/${userId}/${action}`, 'POST'),
+  memberChanges: (farmId: number, beforeId?: number) => request<{ entries: MemberChange[]; nextBeforeId: number | null }>(
+    `/farms/${farmId}/members/changes${beforeId ? `?beforeId=${beforeId}` : ''}`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),
   disease: (farmId: number) => request<DiseaseLayer>(`/map/rows/disease?farmId=${farmId}`),
   analyticsMap: (farmId: number, layer = 'conditions') => request<AnalyticsLayer>(`/analytics/map?farmId=${farmId}&layer=${layer}`),
@@ -155,6 +171,15 @@ export const api = {
     requireReport(await request<FarmReport>(`/analytics/farm-report?${reportQuery(farmId, filters)}`), farmId, filters),
   financeReport: async (farmId: number, filters: ReportFilters) =>
     requireReport(await request<FinanceReport>(`/finances/report?${reportQuery(farmId, filters)}`), farmId, filters),
+  nutritionReport: async (farmId: number, filters: ReportFilters) =>
+    requireReport(await request<NutritionReport>(`/analytics/nutrition-report?${reportQuery(farmId, filters)}`), farmId, filters),
+  inventoryReport: async (farmId: number, filters: ReportFilters) =>
+    requireReport(await request<InventoryReport>(`/analytics/inventory-report?${reportQuery(farmId, { ...filters, fieldId: 0, blockId: 0 })}`), farmId, filters),
+  blockSheet: async (farmId: number, blockId: number) => {
+    const sheet = await request<BlockSheet>(`/analytics/block-sheet?farmId=${farmId}&blockId=${blockId}`);
+    if (sheet?.farmId !== farmId || sheet.block?.blockId !== blockId) throw new Error('El servidor no devolvió la ficha del bloque solicitado.');
+    return sheet;
+  },
   sensorDevices: (farmId: number) => request('/sensors?farmId=' + farmId),
   alerts: (farmId: number, status = 'OPEN') => request('/alerts?farmId=' + farmId + '&status=' + status),
   media: (eventId: number) => request<{ id: number; kind: string; s3Key: string; contentType?: string }[]>(`/media?eventId=${eventId}`),

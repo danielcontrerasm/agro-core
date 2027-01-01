@@ -14,6 +14,8 @@ import { healthMapBands, moistureMapBands } from '../lib/map-analytics';
 import { financeApi, financeCategoryLabels, formatCop, type FinanceMonth } from '../lib/costs';
 import type { WaterUsageSummary } from '../lib/analytics';
 import type { ProductionRecord } from '../lib/production';
+import { farmDateText } from '../lib/farm-business-date';
+import { formatQuantities, harvestDay, harvestQuantities } from '../lib/harvest-totals';
 import type { AnalyticsLayer, Block, DashboardAnalytics, DiseaseLayer, FarmData, FieldEvent, Page, Task } from '../lib/types';
 
 export function EventIcon({ event }: { event: FieldEvent }) {
@@ -27,26 +29,10 @@ export function EventList({ limit = 4 }: { limit?: number }) {
   const { events, loading, error, retry } = useEventHistory({ search }, limit);
   if (error) return <Empty title="No se pudo cargar la actividad" description={error} action={<LinkButton onClick={retry}>Reintentar</LinkButton>} />;
   if (loading) return <p className="muted" role="status">Cargando actividades…</p>;
-  return events.length ? <div className="activity-list">{events.map(event => <button className="activity-row" key={event.id} onClick={() => navigate('reports', 'history')}><EventIcon event={event} /><span><strong>{eventLabels[event.eventType]}</strong><small>{new Date(event.occurredAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })} · {event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}</small></span><ChevronRight size={15} /></button>)}</div> : <Empty title="Un nuevo comienzo" description="Las actividades de tu finca aparecerán aquí cuando las registres." />;
+  return events.length ? <div className="activity-list">{events.map(event => <button className="activity-row" key={event.id} onClick={() => navigate('reports', 'history')}><EventIcon event={event} /><span><strong>{eventLabels[event.eventType]}</strong><small>{farmDateText(event.occurredAt, { day: 'numeric', month: 'short' })} · {event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}</small></span><ChevronRight size={15} /></button>)}</div> : <Empty title="Un nuevo comienzo" description="Las actividades de tu finca aparecerán aquí cuando las registres." />;
 }
 
 type DashboardMapTab = MapLayer | 'disease' | 'production';
-
-function productionRecordDate(record: ProductionRecord) {
-  return record.actualHarvestDate ?? record.recordedAt.slice(0, 10);
-}
-
-function productionQuantities(records: ProductionRecord[]) {
-  const quantities = new Map<string, number>();
-  for (const { yieldUnit, harvestedQuantity } of records) {
-    if (yieldUnit && harvestedQuantity != null) quantities.set(yieldUnit, (quantities.get(yieldUnit) ?? 0) + harvestedQuantity);
-  }
-  return quantities;
-}
-
-function formatQuantities(quantities: Map<string, number>) {
-  return [...quantities].map(([unit, quantity]) => `${number(quantity, 2)} ${unit}`).join(' · ');
-}
 
 type DashboardSources = {
   farmId: number;
@@ -108,9 +94,9 @@ export default function Dashboard() {
   const currentSources = sources?.farmId === farmId ? sources : undefined;
   const alertCount = currentSources?.analytics?.openAlerts;
   const water = waterUsage?.farmId === farmId && waterUsage.date === date ? waterUsage.summary : undefined;
-  const harvestToDate = currentSources?.production?.filter(record => productionRecordDate(record) <= date);
-  const monthlyHarvest = harvestToDate?.filter(record => productionRecordDate(record).startsWith(date.slice(0, 7)));
-  const monthlyQuantities = monthlyHarvest && productionQuantities(monthlyHarvest);
+  const harvestToDate = currentSources?.production?.filter(record => harvestDay(record) <= date);
+  const monthlyHarvest = harvestToDate?.filter(record => harvestDay(record).startsWith(date.slice(0, 7)));
+  const monthlyQuantities = monthlyHarvest && harvestQuantities(monthlyHarvest);
   const harvestByBlock = new Map<number, ProductionRecord[]>();
   for (const record of monthlyHarvest ?? []) {
     const blockId = record.blockId ?? record.block?.id ?? record.row?.block?.id ?? data.rows.find(row => row.id === record.rowId)?.block.id;
@@ -122,7 +108,7 @@ export default function Dashboard() {
   const productionMap = new Map<number, BlockPresentation>();
   if (!demo && mapTab === 'production') {
     for (const block of data.blocks) {
-      const detail = formatQuantities(productionQuantities(harvestByBlock.get(block.id) ?? []));
+      const detail = formatQuantities(harvestQuantities(harvestByBlock.get(block.id) ?? []));
       productionMap.set(block.id, { color: detail ? '#579359' : '#a9b5ae', detail: detail || (monthlyHarvest ? 'Sin cosecha registrada en el mes' : 'Datos de cosecha no disponibles') });
     }
   }
@@ -197,7 +183,7 @@ function DashboardWork({ tasks, data, demo, navigate }: { tasks: Task[]; data: F
 function ProductionCard({ blocks, demo, quantities, harvestByBlock, navigate }: { blocks: Block[]; demo: boolean; quantities?: Map<string, number>; harvestByBlock: Map<number, ProductionRecord[]>; navigate: (page: Page) => void }) {
   if (!demo) {
     const blockTotals = blocks.flatMap(block => {
-      const total = formatQuantities(productionQuantities(harvestByBlock.get(block.id) ?? []));
+      const total = formatQuantities(harvestQuantities(harvestByBlock.get(block.id) ?? []));
       return total ? [{ id: block.id, code: block.code, total }] : [];
     }).slice(0, 6);
     return <Panel title="Producción del mes" className="dashboard-production-card" action={<LinkButton onClick={() => navigate('harvest')}>Ver cosechas</LinkButton>}>

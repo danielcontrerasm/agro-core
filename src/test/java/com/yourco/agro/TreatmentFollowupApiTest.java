@@ -60,6 +60,7 @@ class TreatmentFollowupApiTest {
         "finance-schema.sql",
         "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
         "db/migration/V29__inspection_treatment_followups.sql", "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V66__inventory_adjustment_reasons.sql",
         "db/migration/V32__treatment_application_inventory.sql",
         "db/migration/V36_1__inventory_product_names.sql", "db/migration/V36_3__treatment_inventory_product.sql",
         "inspection-visit-schema.sql");
@@ -93,7 +94,7 @@ class TreatmentFollowupApiTest {
         (1, 'Operario', 'worker@example.com', 'hash'), (2, 'Supervisora', 'supervisor@example.com', 'hash'),
         (3, 'Agrónoma', 'agronomist@example.com', 'hash'), (4, 'Otro administrador', 'foreign@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (10, 3, 'ADMIN'), (20, 4, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (10, 3, 'ADMIN'), (20, 4, 'ADMIN')");
     queries.execute("""
       INSERT INTO inventory_product(id, farm_id, code, name, category, unit, minimum) VALUES
         (101, 10, 'QA', 'Insumo QA', 'Fitosanitario', 'kg', 0),

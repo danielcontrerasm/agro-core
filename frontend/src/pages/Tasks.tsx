@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Plus, Clock3, CheckCircle2, Play, ArrowRight, Ban, Eye, OctagonAlert, Layers, MapPin, UserRound, CalendarDays, AlertTriangle, ClipboardCheck, LayoutGrid, List, Leaf, Droplets, Sprout, Wheat, Bug } from 'lucide-react';
 import { useApp } from '../context';
-import { todayTasks, statusLabels, activityLabels, localDate, plantingAllowsTransition } from '../lib/domain';
+import { todayTasks, statusLabels, activityLabels, plantingAllowsTransition } from '../lib/domain';
+import { farmDay } from '../lib/farm-business-date';
 import type { Task } from '../lib/types';
 import { Badge, Donut, Empty, Modal, Panel } from '../components/ui';
 import { TaskForm } from '../components/Forms';
@@ -111,7 +112,7 @@ export default function Tasks() {
       const Icon = value === 'all' ? Layers : statusIcons[value];
       return <button type="button" className={`work-filter status-${value}`} aria-pressed={filter === value} onClick={() => setFilter(value)} key={value}><Icon size={16} aria-hidden="true" />{label}<span>{countByStatus(value)}</span></button>;
     })}{(showsCanceled || canceledToday.length > 0) && <button type="button" className="work-filter status-all" aria-pressed={showsCanceled} onClick={() => setFilter('canceled')}><Ban size={16} aria-hidden="true" />Canceladas<span>{canceledToday.length}</span></button>}</div><div className="toolbar-controls">{role !== 'WORKER' && <label className="filter-select"><UserRound size={15} /><select aria-label="Filtrar por responsable" value={assignee} onChange={event => setAssignee(event.target.value)}><option value="all">Todo el equipo</option>{responsibleOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}<button className={`icon-button ${view === 'grid' ? 'selected' : ''}`} aria-label="Vista de tarjetas" onClick={() => setView('grid')}><LayoutGrid size={17} /></button><button className={`icon-button ${view === 'list' ? 'selected' : ''}`} aria-label="Vista de lista" onClick={() => setView('list')}><List size={18} /></button></div></div>
-    <div className="date-context"><CalendarDays size={16} /><strong>{new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>{date !== localDate() && <button className="text-button" onClick={() => setDate(localDate())}>Volver a hoy</button>}<span>Incluye pendientes de días anteriores</span></div>
+    <div className="date-context"><CalendarDays size={16} /><strong>{new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>{date !== farmDay() && <button className="text-button" onClick={() => setDate(farmDay())}>Volver a hoy</button>}<span>Incluye pendientes de días anteriores</span></div>
     {dayTasks.length > 0 && <div className="work-distribution" aria-hidden="true">{statusFilters.filter(({ value }) => value !== 'all' && countByStatus(value) > 0).map(({ value }) => <i key={value} className={`status-${value}`} style={{ flexGrow: countByStatus(value) }} />)}</div>}
     {filtered.length ? <div className={`task-grid ${view === 'list' ? 'task-list-view' : ''}`}>{filtered.map(task => {
       const Icon = activityIcons[task.activity];

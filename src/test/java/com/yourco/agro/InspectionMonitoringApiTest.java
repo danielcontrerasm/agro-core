@@ -73,7 +73,7 @@ class InspectionMonitoringApiTest {
         (1, 'Operario', 'operario@example.com', 'hash'), (2, 'Supervisora', 'supervisora@example.com', 'hash'),
         (3, 'Vecino', 'vecino@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
   }
 
   @Test

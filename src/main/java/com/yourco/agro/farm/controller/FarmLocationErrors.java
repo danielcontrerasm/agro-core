@@ -1,6 +1,7 @@
 package com.yourco.agro.farm.controller;
 
 import com.yourco.agro.farm.service.FarmLocationHistoryException;
+import com.yourco.agro.farm.service.LocationRejectedException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -24,6 +25,11 @@ public class FarmLocationErrors {
   @ExceptionHandler(FarmLocationHistoryException.class)
   public ProblemDetail handleLocationHistory(FarmLocationHistoryException exception) {
     return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+  }
+
+  @ExceptionHandler(LocationRejectedException.class)
+  public ProblemDetail handleRejectedLocation(LocationRejectedException exception) {
+    return ProblemDetail.forStatusAndDetail(exception.getStatus(), exception.getMessage());
   }
 
   @ExceptionHandler(ConstraintViolationException.class)

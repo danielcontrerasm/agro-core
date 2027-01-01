@@ -49,7 +49,8 @@ class InventoryApiTest {
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
       return JpaTestConfig.database("auth-schema.sql", "db/migration/V2__users_and_memberships.sql", "db/migration/V25__inventory.sql",
-        "db/migration/V26__farm_finances.sql", "db/migration/V30__inventory_application_costs.sql");
+        "db/migration/V26__farm_finances.sql", "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V66__inventory_adjustment_reasons.sql");
     }
   }
 
@@ -63,7 +64,7 @@ class InventoryApiTest {
     queries.execute("DELETE FROM app_user");
     queries.execute("INSERT INTO farm VALUES (10, 'North'), (20, 'South')");
     queries.execute("INSERT INTO app_user (id, name, email, password_hash) VALUES (1, 'Manager', 'manager@example.com', 'hash'), (2, 'Worker', 'worker@example.com', 'hash')");
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'SUPERVISOR'), (20, 1, 'ADMIN'), (10, 2, 'WORKER')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'SUPERVISOR'), (20, 1, 'ADMIN'), (10, 2, 'WORKER')");
   }
 
   @Test

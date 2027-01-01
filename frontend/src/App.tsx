@@ -5,7 +5,8 @@ import type { LucideIcon } from 'lucide-react';
 import { AppContext } from './context';
 import { api, ApiError } from './lib/api';
 import { demoData, demoProfile, demoTasks, readDemo, saveDemo } from './lib/demo';
-import { localDate, roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
+import { farmDay } from './lib/farm-business-date';
+import { roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
 import { changeDemoTask } from './lib/task-changes';
 import type { TaskPlan } from './lib/task-changes';
 import type { FarmData, Mode, Page, Profile, Role, Task } from './lib/types';
@@ -73,7 +74,7 @@ export default function App() {
   const [mapFieldId, setMapFieldId] = useState(0);
   const [mapBlockId, setMapBlockId] = useState(0);
   const [page, setPage] = useState<Page>(pageFromHash);
-  const [date, setDate] = useState(localDate());
+  const [date, setDate] = useState(() => farmDay());
   const [search, setSearch] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -196,6 +197,9 @@ export default function App() {
       catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Cierra este formulario y pulsa Actualizar; no repitas la creación.'); }
       return saved.id;
     }
+    const sameCode = (saved: unknown, sent: unknown) => String(saved).trim().toLowerCase() === String(sent).trim().toLowerCase();
+    if (resource === 'blocks' && allData.blocks.some(block => block.field.id === Number(payload.fieldId) && sameCode(block.code, payload.code))) throw new Error('Ya existe un bloque con ese código en el campo.');
+    if (resource === 'rows' && allData.rows.some(row => row.block.id === Number(payload.blockId) && sameCode(row.rowCode, payload.rowCode))) throw new Error('Ya existe un surco con ese código en el bloque.');
     const collection = resource as keyof FarmData;
     const id = Math.max(0, ...allData[collection].map(item => item.id)) + 1;
     let record: Record<string, unknown> = { ...payload, id };
@@ -232,6 +236,7 @@ export default function App() {
       catch { throw new Error('El registro se eliminó, pero no se pudo actualizar la vista. Pulsa Actualizar para consultar el estado actual.'); }
       return;
     }
+    if (resource === 'rows' && allData.events.some(event => event.row?.id === id)) throw new Error('La ubicación tiene registros históricos y debe conservarse.');
     const deletedEventIds = allData.events.filter(event => {
       const block = event.block ?? event.row?.block;
       return resource === 'events' ? event.id === id : resource === 'rows' ? event.row?.id === id

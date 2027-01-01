@@ -27,10 +27,10 @@ necesita aprobación antes de empezar.
 | 4 | [Fertilización](#4-fertilización) | 6 | 0 | Primera tanda hecha |
 | 5 | [Cosecha](#5-cosecha) | 7 | 0 | Primera tanda hecha |
 | 6 | [Tareas y prevención](#6-tareas-y-prevención) | 6 | 0 | Primera tanda hecha |
-| 7 | [Inventario, costos y trabajadores](#7-inventario-costos-y-trabajadores) | 5 | 3 | Sin empezar |
-| 8 | [Dashboard, mapas y reportes](#8-dashboard-mapas-y-reportes) | 6 | 3 | Sin empezar |
-| 9 | [Campos, bloques y catálogos](#9-campos-bloques-y-catálogos) | 4 | 3 | Sin empezar |
-| 10 | [Acceso y configuración](#10-acceso-y-configuración) | 6 | 3 | Sin empezar |
+| 7 | [Inventario, costos y trabajadores](#7-inventario-costos-y-trabajadores) | 5 | 0 | Segunda tanda hecha |
+| 8 | [Dashboard, mapas y reportes](#8-dashboard-mapas-y-reportes) | 4 | 0 | Segunda tanda hecha |
+| 9 | [Campos, bloques y catálogos](#9-campos-bloques-y-catálogos) | 2 | 0 | Segunda tanda hecha |
+| 10 | [Acceso y configuración](#10-acceso-y-configuración) | 5 | 0 | Segunda tanda hecha |
 
 ## 1. Riego y sensores
 
@@ -315,9 +315,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: existencias negativas o movimientos duplicados
-- [ ] Comprobar: gastos contados dos veces
-- [ ] Comprobar: costos visibles para roles sin permiso
+- [x] Comprobar: existencias negativas o movimientos duplicados. Resultado: descartado, con pruebas de concurrencia
+- [x] Comprobar: gastos contados dos veces. Resultado: corregido el reintento de la pantalla. Queda por decidir si una compra cuenta al comprar o al aplicar
+- [x] Comprobar: costos visibles para roles sin permiso. Resultado: descartado, con pruebas
 
 **5. Lo que se optimiza**
 
@@ -347,17 +347,17 @@ necesita aprobación antes de empezar.
 - [ ] `REP-01` · P3 · Mostrar clima y pronóstico reales
 - [ ] `REP-02` · P3 · Mostrar tendencias históricas en los mapas
 - [ ] `REP-03` · P3 · Añadir reportes de nutrición, inventario y horas
-- [ ] `REP-04` · P3 · Crear la ficha por bloque y el informe imprimible
+- [x] `REP-04` · P3 · Crear la ficha por bloque y el informe imprimible
 
 **3. Lo pendiente**
 
-- [ ] `TRA-02` · P2 · Medir antes de optimizar
+- [x] `TRA-02` · P2 · Medir antes de optimizar
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: totales distintos entre tablero, mapa y reporte
-- [ ] Comprobar: períodos y fechas en el límite del día
-- [ ] Comprobar: CSV con datos fuera del filtro
+- [x] Comprobar: totales distintos entre tablero, mapa y reporte. Resultado: corregido: el tablero suma las cosechas en kg, como el reporte
+- [x] Comprobar: períodos y fechas en el límite del día. Resultado: corregido para dispositivos fuera de Colombia
+- [x] Comprobar: CSV con datos fuera del filtro. Resultado: corregido en Producción
 
 **5. Lo que se optimiza**
 
@@ -385,8 +385,8 @@ necesita aprobación antes de empezar.
 
 **2. Lo que falta**
 
-- [ ] `FIN-04` · P3 · Editar geometrías
-- [ ] `FIN-05` · P3 · Editar y archivar cultivos y variedades
+- [x] `FIN-04` · P3 · Editar geometrías
+- [x] `FIN-05` · P3 · Editar y archivar cultivos y variedades
 - [ ] `FIN-06` · P3 · Dar seguimiento a las recomendaciones
 
 **3. Lo pendiente**
@@ -395,9 +395,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: bloques fuera de su campo o superpuestos
-- [ ] Comprobar: códigos repetidos
-- [ ] Comprobar: borrado de lugares con historial
+- [x] Comprobar: bloques fuera de su campo o superpuestos. Resultado: corregido: se rechazan al crear y al editar
+- [x] Comprobar: códigos repetidos. Resultado: corregido: responde `409` sin distinguir mayúsculas ni espacios
+- [x] Comprobar: borrado de lugares con historial. Resultado: corregido para surcos y para bloques con sensores o riego
 
 **5. Lo que se optimiza**
 
@@ -428,7 +428,7 @@ necesita aprobación antes de empezar.
 - [ ] `ACC-01` · P3 · Recuperar y cambiar la contraseña
 - [ ] `ACC-02` · P3 · Limitar intentos y administrar sesiones
 - [ ] `ACC-03` · P3 · Invitar, suspender y revocar integrantes
-- [ ] `ACC-04` · P3 · Registrar los cambios de permisos
+- [x] `ACC-04` · P3 · Registrar los cambios de permisos
 - [ ] `ACC-05` · P3 · Verificar el correo
 - [ ] `ACC-06` · P3 · Editar el perfil y la zona horaria de la finca
 
@@ -438,9 +438,9 @@ necesita aprobación antes de empezar.
 
 **4. Lo que puede fallar**
 
-- [ ] Comprobar: datos de otra finca accesibles por su id
-- [ ] Comprobar: un rol con más permisos de los previstos
-- [ ] Comprobar: finca sin administrador
+- [x] Comprobar: datos de otra finca accesibles por su id. Resultado: corregido en sensores y reglas de alerta. Una prueba cubre todos los endpoints
+- [x] Comprobar: un rol con más permisos de los previstos. Resultado: corregido: un trabajador no asigna medidas a otra persona
+- [x] Comprobar: finca sin administrador. Resultado: descartado, con pruebas de concurrencia
 
 **5. Lo que se optimiza**
 

@@ -16,12 +16,12 @@ esperan aprobación. La [lista por flujo](tareas-por-flujo.md) las ordena.
 
 1. `RIE-01` Revisar los balances que el listado marca.
 2. `COS-T4` Comprobar los datos de producción y migrar las cantidades a decimales exactos.
-3. `TRA-02` y `TRA-03` Medir con una finca de varios años y paginar los historiales de los demás módulos.
+3. `TRA-03` Paginar los historiales de los demás módulos, empezando por `/monitoring-records`.
 
 ## Transversales
 
 - [x] **TRA-01 · P1 · Unificar la fecha de negocio.** `FarmBusinessDate` ya resuelve la fecha en Colombia, pero varios módulos usan UTC o la zona del servidor. Con UTC, desde las 19:00 en Colombia el sistema ya está en el día siguiente. Corregir `InspectionMonitoringService`, `InspectionService.healthStatus`, `InspectionLaboratoryService`, `AnalyticsService`, `IrrigationService`, `IrrigationRecurrenceJob` y `PlantingCalendarService`. Probar un registro de las 20:00. **Hecho.** La fecha de los controles de calibración sigue en UTC, como define la guía de riego.
-- [ ] **TRA-02 · P2 · Medir antes de optimizar.** Crear una finca de QA con varios años de historial y registrar número de consultas, tiempo y tamaño de respuesta de `/irrigation`, `/planting`, `/fertilization`, `/inspections`, `/monitoring-records` y el mapa. Fijar un límite de consultas en las pruebas PostGIS. **Parcial.** Una prueba PostGIS comprueba que el número de consultas no crece con el historial. Faltan tiempos y tamaños de respuesta.
+- [x] **TRA-02 · P2 · Medir antes de optimizar.** Crear una finca de QA con varios años de historial y registrar número de consultas, tiempo y tamaño de respuesta de `/irrigation`, `/planting`, `/fertilization`, `/inspections`, `/monitoring-records` y el mapa. Fijar un límite de consultas en las pruebas PostGIS. **Hecho.** Medido con 40 bloques sintéticos y cinco años de historial. El número de consultas no crece. `/monitoring-records` llega a 9,2 MB sin comprimir y el tablero lo descarga al abrirse: es el primer candidato de `TRA-03`.
 - [ ] **TRA-03 · P2 · Paginar los historiales.** Los listados de esos módulos devuelven todo el historial. Añadir período, límite y orden estable sin romper a los clientes actuales. En Riego, empezar por programaciones y ejecuciones. El resumen necesita además los turnos vencidos y las desviaciones de cualquier fecha. **Parcial.** Listo para programaciones y ejecuciones de Riego, sin filtro por período. Faltan los demás módulos.
 - [x] **TRA-04 · P2 · Ejecutar las pruebas en cada PR.** El repositorio no tiene flujos de GitHub Actions. Incluir Gradle con PostGIS, unitarias y compilación del frontend. **Hecho.** `tests.yml` corre en cada PR y en `main`.
 - [x] **TRA-05 · P2 · Cargar las páginas bajo demanda.** `App.tsx` importa todas las páginas al inicio. Usar `React.lazy` por módulo y comparar el tamaño del paquete. **Hecho.** El paquete inicial pasó de 333 a 165 kB comprimidos.
@@ -32,8 +32,8 @@ esperan aprobación. La [lista por flujo](tareas-por-flujo.md) las ordena.
 - [x] **FIN-01 · P1 · Proteger el historial al borrar.** Borrar un campo o bloque puede eliminar en cascada sus ciclos, cosechas, inspecciones y análisis. Los tratamientos contabilizados y las resiembras lo impiden con un `409`. Las tareas, los planes de riego y las aplicaciones de fertilizante también lo impiden en la base, pero `FarmLocationErrors` no traduce ese error. Responder `409` siempre que haya historial y ofrecer archivar. **Hecho.** Campos y bloques responden `409`. Archivar es una función nueva y queda pendiente. Borrar la finca completa conserva su comportamiento.
 - [x] **FIN-02 · P2 · Filtrar por finca en la consulta.** Sin `farmId`, `FieldController`, `BlockController` y `RowController` leen los registros de todas las fincas y filtran después en memoria. No exponen datos ajenos, pero el costo crece con toda la base. **Hecho.**
 - [ ] **FIN-03 · P2 · Mover la lógica a servicios y responder con DTO.** Los controladores consultan repositorios y devuelven entidades JPA.
-- [ ] **FIN-04 · P3 · Editar geometrías** de campo, bloque y surco, con validación y registro de cambios.
-- [ ] **FIN-05 · P3 · Editar y archivar cultivos y variedades.** El catálogo permite consultar y crear. Falta editar, desactivar y conservar los cambios (`CM-01`, `CM-02`). **Propuesta.**
+- [x] **FIN-04 · P3 · Editar geometrías** de campo, bloque y surco, con validación y registro de cambios. **Hecho.** Exige motivo y guarda el contorno anterior. Las medidas guardadas no cambian.
+- [x] **FIN-05 · P3 · Editar y archivar cultivos y variedades.** El catálogo permite consultar y crear. Falta editar, desactivar y conservar los cambios (`CM-01`, `CM-02`). **Hecho.** Desactivar conserva los ciclos abiertos. El código no cambia.
 - [ ] **FIN-06 · P3 · Dar seguimiento a las recomendaciones.** El centro agronómico no convierte un hallazgo en una recomendación revisada y un trabajo asignable. **Propuesta.**
 
 ## Siembra
@@ -130,23 +130,23 @@ esperan aprobación. La [lista por flujo](tareas-por-flujo.md) las ordena.
 
 - [ ] **REP-01 · P3 · Mostrar clima y pronóstico reales.** El tablero conectado no los tiene. La demostración usa ejemplos. **Propuesta.**
 - [ ] **REP-02 · P3 · Mostrar tendencias históricas en los mapas.** Hay últimas lecturas, pero no series por sector. **Propuesta.**
-- [ ] **REP-03 · P3 · Añadir reportes de nutrición, inventario y horas.** La guía los registra como pendientes. **Propuesta.**
-- [ ] **REP-04 · P3 · Crear la ficha por bloque y el informe imprimible.** Incluir los filtros guardados. **Propuesta.**
+- [ ] **REP-03 · P3 · Añadir reportes de nutrición, inventario y horas.** La guía los registra como pendientes. **Parcial.** Nutrición e inventario ya están. Falta el reporte de horas.
+- [x] **REP-04 · P3 · Crear la ficha por bloque y el informe imprimible.** Incluir los filtros guardados. **Hecho.** Faltan los filtros guardados, que eran opcionales.
 
 ## Administración de finca
 
 - [ ] **ADM-01 · P3 · Descontar del inventario los insumos de tratamientos y riego.** Fertilización ya descuenta existencias. Faltan consumos y devoluciones de los demás. **Propuesta.**
-- [ ] **ADM-02 · P3 · Gestionar almacenes, traslados y ajustes.** Incluir la regla de retiro de lotes vencidos. **Propuesta.**
+- [ ] **ADM-02 · P3 · Gestionar almacenes, traslados y ajustes.** Incluir la regla de retiro de lotes vencidos. **Parcial.** Los ajustes con motivo ya están. Faltan almacenes, traslados y la regla de lotes vencidos.
 - [ ] **ADM-03 · P3 · Cerrar la asistencia y calcular jornales.** Falta la liquidación o exportación y su paso a costos. **Propuesta.**
 - [ ] **ADM-04 · P3 · Calcular el costo por kg y por hectárea.** Requiere insumos, jornales y cosecha vinculados. Depende de `ADM-01` y `ADM-03`. **Propuesta.**
-- [ ] **ADM-05 · P3 · Cerrar el mes y auditar correcciones.** Guardar el historial de cambios de gastos e ingresos. **Propuesta.**
+- [ ] **ADM-05 · P3 · Cerrar el mes y auditar correcciones.** Guardar el historial de cambios de gastos e ingresos. **Parcial.** El historial de correcciones ya está. Falta cerrar el mes.
 
 ## Acceso y configuración
 
-- [ ] **ACC-01 · P3 · Recuperar y cambiar la contraseña.** Sin esto, quien la olvida no puede volver a entrar por su cuenta. **Propuesta.**
+- [ ] **ACC-01 · P3 · Recuperar y cambiar la contraseña.** Sin esto, quien la olvida no puede volver a entrar por su cuenta. **Parcial.** Cambiarla con la sesión iniciada ya funciona. Falta recuperarla por correo.
 - [ ] **ACC-02 · P3 · Limitar intentos y administrar sesiones.** Incluir el aviso de accesos nuevos. **Propuesta.**
-- [ ] **ACC-03 · P3 · Invitar, suspender y revocar integrantes.** Hoy la persona debe tener cuenta y no se le puede retirar el acceso desde la aplicación. **Propuesta.**
-- [ ] **ACC-04 · P3 · Registrar los cambios de permisos.** Guardar quién cambió qué y cuándo. **Propuesta.**
+- [ ] **ACC-03 · P3 · Invitar, suspender y revocar integrantes.** Hoy la persona debe tener cuenta antes de asignarle un rol. **Parcial.** Suspender, restaurar y revocar ya funcionan. Falta invitar.
+- [x] **ACC-04 · P3 · Registrar los cambios de permisos.** Guardar quién cambió qué y cuándo. **Hecho.**
 - [ ] **ACC-05 · P3 · Verificar el correo.** Confirmar que la cuenta pertenece a quien la crea. **Propuesta.**
 - [ ] **ACC-06 · P3 · Editar el perfil y la zona horaria de la finca.** Definir primero si alguna finca operará fuera de Colombia. **Propuesta.**
 

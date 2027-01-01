@@ -41,7 +41,8 @@ class FinanceApiTest {
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
       return JpaTestConfig.database("auth-schema.sql", "db/migration/V2__users_and_memberships.sql",
         "finance-schema.sql", "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
-        "db/migration/V30__inventory_application_costs.sql");
+        "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V65__financial_entry_corrections.sql");
     }
   }
 
@@ -59,7 +60,7 @@ class FinanceApiTest {
         (1, 'Admin', 'admin@example.com', 'hash'), (2, 'Supervisor', 'supervisor@example.com', 'hash'),
         (3, 'Otro admin', 'other@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'ADMIN'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'ADMIN'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
   }
 
   @Test

@@ -46,9 +46,16 @@ public class InventoryService {
     access.require(farmId, false);
     boolean viewCosts = access.canManage(farmId);
     LocalDate today = FarmBusinessDate.today();
-    var productStock = products.findProductStock(farmId, today).stream().map(InventoryService::product).toList();
+    var productStock = productStock(farmId);
     var farmLots = lots.findLots(farmId).stream().map(lot -> lot(lot, today, viewCosts)).toList();
     return new Overview(productStock, farmLots, movementPage(farmId, null, viewCosts));
+  }
+
+  /** Every product of the farm with its stock of today. */
+  @Transactional(readOnly = true)
+  public List<Product> productStock(long farmId) {
+    access.require(farmId, false);
+    return products.findProductStock(farmId, FarmBusinessDate.today()).stream().map(InventoryService::product).toList();
   }
 
   public MovementPage movements(long farmId, Long beforeId) {
@@ -111,7 +118,23 @@ public class InventoryService {
   public Movement createMovement(CreateMovement request) {
     access.require(request.farmId(), true);
     var lot = lockLot(request.farmId(), request.lotId());
-    return writeMovement(request, lot, null);
+    return writeMovement(request, lot, null, null);
+  }
+
+  @Transactional
+  public Movement createAdjustment(CreateAdjustment request) {
+    access.require(request.farmId(), true);
+    // @NotBlank accepts Unicode spaces that strip() removes.
+    if (request.reason().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Indica el motivo del ajuste.");
+    var lot = lockLot(request.farmId(), request.lotId());
+    // A retry of a saved adjustment finds the balance that the adjustment itself changed.
+    boolean isRetry = movements.findByRequest(request.farmId(), request.requestId()).isPresent();
+    if (!isRetry && lot.balance().compareTo(request.expectedBalance()) != 0) {
+      throw conflict("El saldo del lote cambió mientras preparabas el ajuste. Cierra el formulario y revisa el saldo actual antes de ajustarlo.");
+    }
+    var movement = new CreateMovement(request.farmId(), request.lotId(), request.requestId(), request.direction(),
+      request.quantity(), null, null);
+    return writeMovement(movement, lot, null, request.reason().strip());
   }
 
   @Transactional(readOnly = true)
@@ -163,7 +186,7 @@ public class InventoryService {
     var product = products.findApplicationProduct(farmId, lot.productId()).orElseThrow().toProduct();
 
     var request = new CreateMovement(farmId, lotId, operationId, Direction.OUT, quantity, reference, null);
-    var saved = writeMovement(request, lot, appliedOn);
+    var saved = writeMovement(request, lot, appliedOn, null);
     return new ApplicationConsumption(saved.id(), product.name(), product.unit(), lot.code(), saved.unitCostCop(), saved.costCop());
   }
 
@@ -172,8 +195,7 @@ public class InventoryService {
     return lots.lockLot(farmId, lotId).map(lot -> lot(lot, today, true)).orElseThrow(InventoryService::missingLot);
   }
 
-  private Movement writeMovement(CreateMovement request, Lot lot, LocalDate appliedOn) {
-
+  private Movement writeMovement(CreateMovement request, Lot lot, LocalDate appliedOn, String adjustmentReason) {
     String reference = optionalText(request.reference());
     String notes = optionalText(request.notes());
     long author = access.userId();
@@ -183,7 +205,8 @@ public class InventoryService {
       if (existing.lotId() == request.lotId() && existing.direction() == request.direction()
           && existing.createdByUserId() == author && existing.quantity().compareTo(request.quantity()) == 0
           && Objects.equals(existing.reference(), reference) && Objects.equals(existing.notes(), notes)
-          && Objects.equals(existing.appliedOn(), appliedOn)) return existing;
+          && Objects.equals(existing.appliedOn(), appliedOn)
+          && Objects.equals(existing.adjustmentReason(), adjustmentReason)) return existing;
       throw conflict("El identificador de solicitud ya corresponde a otro movimiento.");
     }
 
@@ -212,6 +235,7 @@ public class InventoryService {
     movement.setAppliedOn(appliedOn);
     movement.setUnitCostCop(unitCost);
     movement.setCostCop(cost);
+    movement.setAdjustmentReason(adjustmentReason);
     long id;
     try {
       id = movements.saveAndFlush(movement).getId();
@@ -255,7 +279,8 @@ public class InventoryService {
   private static Movement movement(InventoryMovementRepository.MovementView row, boolean viewCosts) {
     return new Movement(row.id(), row.lotId(), Direction.valueOf(row.direction()), row.quantity(), row.balanceAfter(),
       row.reference(), row.notes(), row.createdAt(), row.createdByUserId(), row.createdBy(), row.appliedOn(),
-      viewCosts ? row.unitCostCop() : null, viewCosts ? row.costCop() : null);
+      viewCosts ? row.unitCostCop() : null, viewCosts ? row.costCop() : null,
+      row.adjustmentReason());
   }
 
   private static String textKey(String value) { return value.strip().replaceAll("(?U)\\s+", " ").toLowerCase(Locale.ROOT); }

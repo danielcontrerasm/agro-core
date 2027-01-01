@@ -65,7 +65,7 @@ class WorkforceApiTest {
         (1, 'Ana', 'ana@example.com', 'hash'), (2, 'Beatriz', 'beatriz@example.com', 'hash'),
         (3, 'Carlos', 'carlos@example.com', 'hash'), (4, 'Diego', 'diego@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN'), (10, 3, 'SUPERVISOR'), (20, 4, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN'), (10, 3, 'SUPERVISOR'), (20, 4, 'ADMIN')");
   }
 
   @Test

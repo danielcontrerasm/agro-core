@@ -92,3 +92,15 @@ prevención. Se integraron juntos con las migraciones `V55` a `V64`.
 - **Integración.** Las tareas de preparación de siembra no se pueden reprogramar ni cancelar fuera de su ciclo.
 - **Parcial.** `RIE-04`, `TRA-03`, `SAN-T4`, `SIE-06`, `FER-05` y `COS-T6`.
 - **Sin verificar.** Las migraciones sobre una copia de los datos de producción.
+
+### Segunda tanda · 2026-12-31
+
+Administración, reportes, campos y acceso trabajaron a la vez en ramas separadas,
+cada uno con una revisión independiente. Se integraron juntos con las migraciones
+`V65`, `V66` y `V68` a `V71`.
+
+- **Hallazgos.** Las 12 sospechas quedaron comprobadas. El resultado de cada una está en la [lista por flujo](tareas-por-flujo.md).
+- **Integración.** La prueba de permisos cubre también los endpoints nuevos de los otros tres módulos.
+- **Parcial.** `ADM-02`, `ADM-05`, `REP-03`, `ACC-01` y `ACC-03`.
+- **Por decidir.** El catálogo fitosanitario es común a todas las fincas y cualquier rol agronómico puede cambiarlo.
+- **Sin verificar.** Las migraciones sobre una copia de los datos de producción.

@@ -2,15 +2,12 @@ package com.yourco.agro.analytics;
 
 import com.yourco.agro.analytics.FarmReportDtos.*;
 import com.yourco.agro.analytics.FarmReportRepository.*;
-import com.yourco.agro.auth.FarmAccess;
 import com.yourco.agro.events.entity.EventType;
 import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.farm.ReportPeriod;
 import com.yourco.agro.monitoring.MonitoringRecordType;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -32,17 +29,16 @@ public class FarmReportService {
     .thenComparing(Comparator.nullsLast(Comparator.naturalOrder()));
 
   private final FarmReportRepository records;
-  private final FarmAccess access;
+  private final ReportAccess access;
 
-  public FarmReportService(FarmReportRepository records, FarmAccess access) {
+  public FarmReportService(FarmReportRepository records, ReportAccess access) {
     this.records = records;
     this.access = access;
   }
 
   @Transactional(readOnly = true)
   public FarmReport report(Long farmId, LocalDate from, LocalDate until, Long fieldId, Long blockId) {
-    access.require(farmId, false);
-    requireFarmLocation(farmId, fieldId, blockId);
+    access.require(farmId, fieldId, blockId);
     var period = ReportPeriod.of(from, until);
     var previous = period.previous();
     var firstMonth = YearMonth.from(period.until()).minusMonths(TREND_MONTHS - 1);
@@ -63,12 +59,6 @@ public class FarmReportService {
       activity(fieldRecords, period), activity(fieldRecords, previous), water,
       production(harvests, period, previous, blocksById), health(inspections, visits, period, previous, blocks),
       months(firstMonth, harvests, fieldRecords));
-  }
-
-  private void requireFarmLocation(Long farmId, Long fieldId, Long blockId) {
-    boolean foreignField = fieldId != null && !farmId.equals(access.fieldFarm(fieldId));
-    boolean foreignBlock = blockId != null && !farmId.equals(access.blockFarm(blockId));
-    if (foreignField || foreignBlock) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
   }
 
   private List<FieldRecord> fieldRecords(Long farmId, Long fieldId, Long blockId, ReportPeriod history,

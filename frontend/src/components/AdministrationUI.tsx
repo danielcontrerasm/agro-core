@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { Download, type LucideIcon } from 'lucide-react';
 import { csvCell, number } from '../lib/domain';
 import { Donut } from './ui';
 
@@ -44,6 +44,10 @@ export function downloadCsv(fileName: string, rows: unknown[][]) {
   anchor.download = fileName;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function ExportButton({ fileName, rows, disabled }: { fileName: string; rows: unknown[][]; disabled?: boolean }) {
+  return <button className="button secondary small" disabled={disabled} onClick={() => downloadCsv(fileName, rows)}><Download size={14} />Exportar CSV</button>;
 }
 
 export function ChartBars({ title, groups, labels }: { title: string; groups: { name: string; values: number[] }[]; labels: { name: string; color: string }[] }) {

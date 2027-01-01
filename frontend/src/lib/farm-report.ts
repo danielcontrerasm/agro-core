@@ -1,4 +1,5 @@
 import { farmDateTimeInput } from './farm-business-date.ts';
+import { harvestDay, harvestUnit } from './harvest-totals.ts';
 import { pendingInspectionVisits, visitDueDate, type Inspection, type SanitaryProblem } from './inspections.ts';
 import type { IrrigationData } from './irrigation.ts';
 import type { ProductionRecord } from './production.ts';
@@ -48,7 +49,6 @@ export interface FinanceReport {
 
 const day = 86_400_000;
 const trendMonths = 6;
-const kgByUnit: Record<string, number> = { g: 0.001, kg: 1, t: 1000, lb: 0.45359237 };
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const percent = (part: number, total: number) => total === 0 ? null : part * 100 / total;
 const daysBetween = (from: string, until: string) => Math.round((Date.parse(until) - Date.parse(from)) / day);
@@ -157,10 +157,10 @@ export function demoFarmReport({ data, harvests, inspections, problems, irrigati
     const block = id == null ? undefined : data.blocks.find(item => item.id === id);
     const field = block?.field ?? data.fields.find(item => item.id === record.fieldId);
     if (!field || (fieldId && field.id !== fieldId) || (blockId && id !== blockId)) return [];
-    const factor = kgByUnit[record.yieldUnit] ?? 1;
+    const { unit, factor } = harvestUnit(record.yieldUnit);
     return [{
-      date: record.actualHarvestDate ?? businessDateOf(record.recordedAt), blockId: id, fieldName: field.name,
-      unit: record.yieldUnit in kgByUnit ? 'kg' : record.yieldUnit ?? null, harvested: (record.harvestedQuantity ?? 0) * factor,
+      date: harvestDay(record), blockId: id, fieldName: field.name,
+      unit, harvested: (record.harvestedQuantity ?? 0) * factor,
       estimated: (record.estimatedYield ?? 0) * factor, rejected: (record.rejectedQuantity ?? 0) * factor, grade: record.qualityGrade ?? null,
     }];
   });

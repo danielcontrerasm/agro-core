@@ -82,7 +82,7 @@ class PhotoApiTest {
         (2, 'Peer', 'peer@example.com', 'hash'),
         (3, 'Supervisor', 'supervisor@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'WORKER'), (10, 3, 'SUPERVISOR')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'WORKER'), (10, 3, 'SUPERVISOR')");
     queries.execute("""
       INSERT INTO phytosanitary_inspection(id, block_id, problem_code, inspected_at, inspected_plants,
         affected_plants, symptoms, severity_percent, severity_method, next_visit, created_by_user_id)

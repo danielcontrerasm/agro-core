@@ -25,6 +25,9 @@ public class FarmMembership {
   @Column(name = "role", nullable = false, length = 20)
   private String role;
 
+  @Column(name = "status", nullable = false, length = 10)
+  private String status = "ACTIVE";
+
   public Long getFarmId() { return farmId; }
   public void setFarmId(Long farmId) { this.farmId = farmId; }
 
@@ -33,6 +36,9 @@ public class FarmMembership {
 
   public String getRole() { return role; }
   public void setRole(String role) { this.role = role; }
+
+  public String getStatus() { return status; }
+  public void setStatus(String status) { this.status = status; }
 
   public static class Key implements Serializable {
     private Long farmId;

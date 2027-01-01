@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page, TestInfo } from '@playwright/test';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+import { farmDay } from '../src/lib/farm-business-date';
 
 async function openMonitoring(page: Page) {
   await page.getByRole('button', { name: 'Monitoreo', exact: true }).click();
@@ -31,7 +32,7 @@ async function verifyMonitoring({ page, blockName, info }: { page: Page; blockNa
   await dialog.getByRole('combobox', { name: 'Problema fitosanitario', exact: true }).selectOption('WEEVILS');
   const day = 86_400_000;
   const start = Date.now() - day;
-  const yesterday = new Date(start).toISOString().slice(0, 10);
+  const yesterday = farmDay(new Date(start));
   await dialog.getByLabel('Fecha de inicio').fill(yesterday);
   await dialog.getByLabel('Frecuencia (días)').fill('7');
   await dialog.getByLabel('Umbral de incidencia (%)').fill('25');
@@ -44,7 +45,7 @@ async function verifyMonitoring({ page, blockName, info }: { page: Page; blockNa
   await registerVisit(page, blockIds[0], 4);
   await expect(plan).not.toContainText('Visita vencida');
   await expect(plan).toContainText('Última inspección:');
-  await expect(plan.locator('p').filter({ hasText: 'Próxima visita:' }).locator('time')).toHaveAttribute('datetime', new Date(start + 7 * day).toISOString().slice(0, 10));
+  await expect(plan.locator('p').filter({ hasText: 'Próxima visita:' }).locator('time')).toHaveAttribute('datetime', farmDay(new Date(start + 7 * day)));
   await expect(page.getByRole('heading', { name: 'Sin alertas por umbral' })).toBeVisible();
 
   await registerVisit(page, blockIds[0], 5);

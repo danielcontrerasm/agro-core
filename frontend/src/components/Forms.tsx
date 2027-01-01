@@ -3,10 +3,11 @@ import type { FormEvent } from 'react';
 import { LoaderCircle, Plus, Check, AlertCircle } from 'lucide-react';
 import { Modal, Notice } from './ui';
 import { useApp } from '../context';
-import { activityLabels, eventLabels, localDate } from '../lib/domain';
+import { activityLabels, eventLabels } from '../lib/domain';
+import { farmDateTimeInput, farmInputInstant } from '../lib/farm-business-date';
 import type { Member } from '../lib/types';
 import { api } from '../lib/api';
-import { readCatalogForFarm, type CropCatalog } from '../lib/catalog';
+import { readCatalogForFarm, selectActiveCatalog, type CropCatalog } from '../lib/catalog';
 
 export function ResourceForm({ resource, onClose }: { resource: 'farms' | 'fields' | 'blocks' | 'rows'; onClose: () => void }) {
   const { data, farmId, create, mode, notify } = useApp();
@@ -26,7 +27,7 @@ export function ResourceForm({ resource, onClose }: { resource: 'farms' | 'field
     let active = true;
     setCatalogLoading(mode === 'live');
     const loadingCatalog = mode === 'live' ? api.cropCatalog(farmId) : Promise.resolve(readCatalogForFarm(farmId));
-    loadingCatalog.then(value => { if (active) setCatalog(value); })
+    loadingCatalog.then(value => { if (active) setCatalog(selectActiveCatalog(value)); })
       .catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'No se pudo cargar el catálogo agrícola.'); })
       .finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; };
@@ -92,7 +93,7 @@ export function EventForm({ onClose, initialType = 'SCOUTING_OBSERVATION' }: { o
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget); setError('');
-    const payload: Record<string, unknown> = { eventType: type, blockId: Number(blockId), occurredAt: new Date(String(form.get('occurredAt'))).toISOString(), notes: String(form.get('notes') || '') };
+    const payload: Record<string, unknown> = { eventType: type, blockId: Number(blockId), occurredAt: farmInputInstant(String(form.get('occurredAt'))), notes: String(form.get('notes') || '') };
     if (form.get('rowId')) payload.rowId = Number(form.get('rowId'));
     const start = String(form.get('plantStart') || ''); const end = String(form.get('plantEnd') || '');
     if (Boolean(start) !== Boolean(end) || (start && Number(end) < Number(start))) { setError('Indica un rango completo y ordenado de plantas.'); return; }
@@ -101,14 +102,13 @@ export function EventForm({ onClose, initialType = 'SCOUTING_OBSERVATION' }: { o
     try { setBusy(true); await create('events', payload); notify(mode === 'demo' ? 'Evento registrado en la demostración.' : 'Evento registrado correctamente.'); onClose(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo guardar.'); } finally { setBusy(false); }
   }
-  const now = new Date(); const localTime = `${localDate(now)}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   return <Modal title="Registrar actividad" onClose={() => !busy && onClose()} wide><form className="form-stack" onSubmit={submit}>
     <p className="muted">Después de guardar, abre el detalle de la actividad para adjuntar fotos desde archivos o cámara.</p>
     {mode === 'demo' && <Notice>Este registro es de demostración y no se enviará al servidor.</Notice>}
     {mode === 'live' && <Notice>Para registrar aplicaciones y descontar sus insumos, abre <button className="text-button" type="button" onClick={() => { onClose(); navigate('fertilization'); }}>Fertilización</button> o <button className="text-button" type="button" onClick={() => { onClose(); navigate('disease'); }}>Plagas y Enfermedades</button>.</Notice>}
     <fieldset className="record-form-section form-grid"><legend>Actividad y ubicación</legend>
     <label>Tipo de actividad<select value={type} onChange={event => setType(event.target.value)}>{types.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-    <label>Bloque<select required value={blockId} onChange={event => setBlockId(event.target.value)}><option value="">Seleccionar bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label><label>Fecha y hora<input required name="occurredAt" type="datetime-local" defaultValue={localTime} /></label>
+    <label>Bloque<select required value={blockId} onChange={event => setBlockId(event.target.value)}><option value="">Seleccionar bloque</option>{data.blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}</select></label><label>Fecha y hora<input required name="occurredAt" type="datetime-local" defaultValue={farmDateTimeInput()} /></label>
     <label>Surco (opcional)<select name="rowId" key={blockId}><option value="">Todo el bloque</option>{data.rows.filter(row => row.block.id === Number(blockId)).map(row => <option key={row.id} value={row.id}>{row.rowCode}</option>)}</select></label>
     <label>Desde planta (opcional)<input type="number" min="1" step="1" name="plantStart" /></label><label>Hasta planta (opcional)<input type="number" min="1" step="1" name="plantEnd" /></label>
     </fieldset>

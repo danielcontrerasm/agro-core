@@ -42,7 +42,8 @@ public class FertilizationCoverageService {
     }
     var result = coverage.calculateCoverage(planId, taskId, blockId);
     return new PlanCoverage(planId, taskId, readGeometry(result.coveredGeoJson()), readGeometry(result.pendingGeoJson()),
-      result.coveredHectares(), result.pendingHectares(), result.blockHectares(), result.unmappedApplicationCount());
+      result.coveredHectares(), result.pendingHectares(), result.blockHectares(), result.unmappedApplicationCount(),
+      result.usesPreviousOutline());
   }
 
   CoveragePolygon normalizePolygon(CoveragePolygon polygon) {

@@ -7,9 +7,9 @@ export interface Profile { user: User; memberships: Membership[] }
 export interface Farm { id: number; name: string; country?: string; region?: string; geom?: PolygonGeometry }
 export interface PolygonGeometry { type: 'Polygon'; coordinates: number[][][] }
 export interface LineStringGeometry { type: 'LineString'; coordinates: number[][] }
-export interface Field { id: number; name: string; farm: Farm; areaHa?: number; geom?: PolygonGeometry }
-export interface Block { id: number; code: string; field: Field; crop: string; cropId?: number; variety?: string; varietyId?: number; areaHa?: number; geom?: PolygonGeometry }
-export interface Row { id: number; rowCode: string; block: Block; geom?: LineStringGeometry; lengthM?: number; plantSpacingM?: number; plantsEstimated?: number }
+export interface Field { id: number; name: string; farm: Farm; areaHa?: number; geom?: PolygonGeometry; geometryRevision?: number }
+export interface Block { id: number; code: string; field: Field; crop: string; cropId?: number; variety?: string; varietyId?: number; areaHa?: number; geom?: PolygonGeometry; geometryRevision?: number }
+export interface Row { id: number; rowCode: string; block: Block; geom?: LineStringGeometry; geometryRevision?: number; lengthM?: number; plantSpacingM?: number; plantsEstimated?: number }
 export type EventType = 'SCOUTING_OBSERVATION' | 'TREATMENT_APPLICATION' | 'FERTILIZER_APPLICATION' | 'IRRIGATION_EVENT' | 'HANDLING_EVENT' | 'SOIL_SAMPLE' | 'HARVEST_EVENT';
 /** The location that an event names. The event history leaves out geometries. */
 export type EventBlock = Pick<Block, 'id' | 'code'> & { field: Pick<Field, 'id' | 'name'> & { farm: Pick<Farm, 'id'> } };
@@ -19,7 +19,10 @@ export interface FieldEvent {
   observation?: { severity?: number; symptoms?: string; suspectedCatalogId?: number };
   legacyObservation?: import('./legacy-observation').LegacyObservation;
 }
-export interface Member { userId: number; name: string; email: string; role: Role }
+export interface Member { userId: number; name: string; email: string; role: Role; status?: 'ACTIVE' | 'SUSPENDED' }
+export type MemberAccessAction = 'suspend' | 'restore' | 'revoke';
+/** previousRole is null when the person had no access to the farm. */
+export interface MemberChange { id: number; userId: number; userName: string; action: 'ASSIGN' | 'SUSPEND' | 'RESTORE' | 'REVOKE'; previousRole: Role | null; role: Role; changedByName: string; changedAt: string }
 export interface DiseaseFeature { type: 'Feature'; geometry: { type: 'LineString'; coordinates: number[][] }; properties: { rowId: number; rowCode: string; maxSeverity: number | null; countObservations: number; lastObservedAt: string | null } }
 export interface DiseaseLayer { type: 'FeatureCollection'; features: DiseaseFeature[] }
 /** A null total means that the records use different units; harvestByUnit has each one. */

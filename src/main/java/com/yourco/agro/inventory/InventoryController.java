@@ -37,4 +37,8 @@ public class InventoryController {
   @PostMapping("/movements")
   @ResponseStatus(HttpStatus.CREATED)
   public Movement createMovement(@Valid @RequestBody CreateMovement request) { return inventory.createMovement(request); }
+
+  @PostMapping("/adjustments")
+  @ResponseStatus(HttpStatus.CREATED)
+  public Movement createAdjustment(@Valid @RequestBody CreateAdjustment request) { return inventory.createAdjustment(request); }
 }
