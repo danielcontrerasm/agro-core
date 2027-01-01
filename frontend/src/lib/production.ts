@@ -1,4 +1,4 @@
-import { localDate } from './domain';
+import { farmDay } from './farm-business-date';
 
 export const productionUnits = [
   { value: 'kg', label: 'Kilogramos (kg)' },
@@ -108,12 +108,12 @@ export const demoProduction = (): ProductionRecord[] => [{
   fieldId: 1,
   blockId: 1,
   cropCycleId: 1,
-  recordedAt: `${localDate()}T06:00:00Z`,
+  recordedAt: `${farmDay()}T06:00:00Z`,
   crop: 'Banano',
   variety: 'Cavendish',
   growthStage: 'HARVEST',
   expectedHarvestDate: '2027-01-15',
-  actualHarvestDate: localDate(),
+  actualHarvestDate: farmDay(),
   harvestedAreaHa: 2.4,
   estimatedYield: 1240,
   harvestedQuantity: 1180,

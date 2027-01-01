@@ -93,3 +93,25 @@ test('the production export only has the unit on screen', async ({ page }) => {
   expect(lines[1]).toContain('"cajas"');
   expect(csv.suggestedFilename()).toContain('produccion-cajas-');
 });
+
+test('the demonstration keeps tasks, rescheduling and harvests on the Colombian day', async ({ page }) => {
+  // 20:00 on January 1 in Colombia, already January 2 in Madrid.
+  await page.clock.setFixedTime(new Date('2027-01-02T01:00:00Z'));
+  await page.goto('/#tasks');
+  await expect(page.locator('.date-context')).toContainText('1 de enero');
+  await expect(page.getByRole('button', { name: 'Volver a hoy' })).toHaveCount(0);
+  const task = page.locator('.task-card').filter({ hasText: 'Revisión del sistema de riego' });
+  await task.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Cambiar programación' }).click();
+  await dialog.getByLabel('Nueva hora').fill('21:30');
+  await dialog.getByLabel('Motivo').fill('Turno ocupado');
+  await dialog.getByRole('button', { name: 'Guardar programación' }).click();
+  await expect(dialog.getByRole('listitem')).toContainText('Motivo: Turno ocupado');
+
+  await page.goto('/#harvest');
+  await page.getByRole('button', { name: 'Registrar cosecha' }).first().click();
+  const harvestDate = dialog.getByLabel('Fecha de cosecha');
+  await expect(harvestDate).toHaveValue('2027-01-01');
+  await expect(harvestDate).toHaveAttribute('max', '2027-01-01');
+});

@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test';
 import type { Route } from '@playwright/test';
-import { localDate } from '../src/lib/domain';
+import { farmDay } from '../src/lib/farm-business-date';
 import { mockEventHistory } from './support/event-history';
 
-const tomorrow = () => { const date = new Date(); date.setDate(date.getDate() + 1); return localDate(date); };
+const tomorrow = () => farmDay(new Date(Date.now() + 86_400_000));
 
 test('replans and cancels a demo task keeping the reasons', async ({ page }) => {
   await page.goto('/#tasks');
@@ -39,7 +39,7 @@ for (const scenario of [{ role: 'ADMIN', belongsToPlan: false }, { role: 'ADMIN'
   test(`live task changes as ${scenario.role}${scenario.belongsToPlan ? ' on a planned task' : ''}`, async ({ page }) => {
     const farm = { id: 91, name: 'Finca de prueba' }; const field = { id: 11, name: 'División 1', farm };
     const block = { id: 12, code: 'A', field };
-    let task = { id: '1', farmId: 91, fieldId: 11 as number | null, blockId: null as number | null, assigneeId: 42, assignee: 'Owner', title: 'Inspección', activity: 'scouting', date: localDate(), time: '07:00:00', priority: 'Media', status: 'pending', instructions: 'Inspeccionar.', version: 2 };
+    let task = { id: '1', farmId: 91, fieldId: 11 as number | null, blockId: null as number | null, assigneeId: 42, assignee: 'Owner', title: 'Inspección', activity: 'scouting', date: farmDay(), time: '07:00:00', priority: 'Media', status: 'pending', instructions: 'Inspeccionar.', version: 2 };
     const writes: unknown[] = []; const changes: unknown[] = []; let conflict = true;
     await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
     await page.route('**/api/v1/**', async (route: Route) => {
@@ -93,7 +93,7 @@ for (const scenario of [{ role: 'ADMIN', belongsToPlan: false }, { role: 'ADMIN'
 
 test('a form opened before someone else changed the task does not overwrite that change', async ({ page }) => {
   const farm = { id: 91, name: 'Finca de prueba' }; const field = { id: 11, name: 'División 1', farm };
-  let task = { id: '1', farmId: 91, fieldId: 11, blockId: null, assigneeId: 42, assignee: 'Owner', title: 'Inspección', activity: 'scouting', date: localDate(), time: '07:00:00', priority: 'Media', status: 'pending', instructions: 'Inspeccionar.', version: 2 };
+  let task = { id: '1', farmId: 91, fieldId: 11, blockId: null, assigneeId: 42, assignee: 'Owner', title: 'Inspección', activity: 'scouting', date: farmDay(), time: '07:00:00', priority: 'Media', status: 'pending', instructions: 'Inspeccionar.', version: 2 };
   const versions: unknown[] = [];
   await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
   await page.route('**/api/v1/**', async (route: Route) => {

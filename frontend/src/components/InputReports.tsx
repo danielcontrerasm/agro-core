@@ -55,7 +55,7 @@ export function InventoryReportPanels({ report, fileName }: { report: InventoryR
       ['Código', 'Producto', 'Categoría', 'Unidad', 'Entradas', 'Salidas', 'Entradas del periodo anterior', 'Salidas del periodo anterior', 'Disponible hoy', 'Mínimo', 'Bajo el mínimo'],
       ...products.map(row => [row.code, row.name, row.category, row.unit, row.entries, row.exits, row.previousEntries, row.previousExits, row.available, row.minimum, row.lowStock ? 'Sí' : 'No']),
     ]} />}>
-      <p className="admin-panel-note">Abarca toda la finca: el inventario no se divide por campo ni bloque. Las entradas incluyen lo devuelto al corregir una aplicación. Lo disponible hoy excluye los lotes vencidos.</p>
+      <p className="admin-panel-note">Abarca toda la finca: el inventario no se divide por campo ni bloque. Corregir una aplicación suma una entrada o una salida por la diferencia el día de la corrección, así que puede no coincidir con Nutrición. Lo disponible hoy excluye los lotes vencidos.</p>
       {products.length ? <AdminTable headers={['Producto', 'Entradas', 'Salidas', 'Salidas del periodo anterior', 'Disponible hoy', 'Mínimo']} rows={products.map(row => ({
         key: row.productId, cells: [<>{row.name}<small>{row.code} · {row.category}</small></>, amount(row.entries, row.unit), amount(row.exits, row.unit), amount(row.previousExits, row.unit),
           <>{amount(row.available, row.unit)} {row.lowStock && <Badge tone="red">Bajo el mínimo</Badge>}</>, amount(row.minimum, row.unit)],

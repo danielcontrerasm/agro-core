@@ -1,4 +1,4 @@
-import { localDate } from './domain.ts';
+import { farmDay } from './farm-business-date.ts';
 import type { Task } from './types.ts';
 
 export interface TaskPlan { date: string; time: string; assigneeId: number; assignee: string; fieldId?: number; blockId?: number; location: string }
@@ -13,7 +13,7 @@ export interface TaskChangeHistory { belongsToPlan: boolean; changes: TaskChange
 
 export const isTaskOpen = (task: Task) => !task.canceled && ['pending', 'progress', 'blocked'].includes(task.status);
 
-export function validateReplan(task: Task, plan: TaskPlan, reason: string, today = localDate()) {
+export function validateReplan(task: Task, plan: TaskPlan, reason: string, today = farmDay()) {
   const isRescheduled = plan.date !== task.date || plan.time !== task.time.slice(0, 5);
   const isMoved = plan.fieldId !== (task.fieldId ?? undefined) || plan.blockId !== (task.blockId ?? undefined);
   const isReassigned = task.assigneeId != null ? plan.assigneeId !== task.assigneeId : plan.assignee !== task.assignee;
