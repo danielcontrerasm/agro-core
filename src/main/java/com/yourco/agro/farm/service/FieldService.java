@@ -6,7 +6,6 @@ import com.yourco.agro.farm.entity.Field;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FarmRepository;
 import com.yourco.agro.farm.repo.FieldRepository;
-import com.yourco.agro.geo.GeoMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,7 +15,6 @@ public class FieldService {
   private final FarmRepository farmRepo;
   private final BlockRepository blockRepo;
   private final FarmAccess access;
-  private final GeoMapper geo = new GeoMapper();
 
   public FieldService(FieldRepository fieldRepo, FarmRepository farmRepo, BlockRepository blockRepo, FarmAccess access) {
     this.fieldRepo = fieldRepo;
@@ -29,7 +27,7 @@ public class FieldService {
     Field f = new Field();
     f.setFarm(farmRepo.findById(req.farmId).orElseThrow());
     f.setName(req.name);
-    f.setGeom(geo.toPolygon(req.polygon));
+    f.setGeom(LocationGeometry.toPolygon(req.polygon));
     f.setAreaHa(req.areaHa);
     return fieldRepo.save(f);
   }

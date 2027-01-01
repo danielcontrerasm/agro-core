@@ -1,12 +1,15 @@
 package com.yourco.agro.farm.repo;
 
 import com.yourco.agro.farm.entity.Block;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface BlockRepository extends JpaRepository<Block, Long> {
   // Deleting a block cascades to these records or leaves them without a location.
@@ -18,6 +21,10 @@ public interface BlockRepository extends JpaRepository<Block, Long> {
       or exists (select 1 from IrrigationSector s where s.blockId = b.id)
       or exists (select 1 from PreventiveMeasureAssignment p where p.blockId = b.id)
       or exists (select 1 from FarmTask t where t.blockId = b.id)
+      or exists (select 1 from IrrigationInfrastructure n where n.blockId = b.id)
+      or exists (select 1 from SensorReading d where d.device.block.id = b.id)
+      or exists (select 1 from SensorAlert a where a.blockId = b.id
+        or a.ruleId in (select l.id from AlertRule l where l.block.id = b.id))
       or exists (select 1 from FarmFinancialEntry x where x.blockId = b.id)
       or exists (select 1 from FieldEvent e left join e.row r where e.block.id = b.id or r.block.id = b.id))
     """;
@@ -38,6 +45,14 @@ public interface BlockRepository extends JpaRepository<Block, Long> {
 
   @Query("select count(b) > 0 from Block b where b.field.id = :fieldId and " + HAS_HISTORY)
   boolean hasFieldBlockHistory(@Param("fieldId") Long fieldId);
+
+  // Creating and reshaping rows takes this lock.
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select b from Block b where b.id = :blockId")
+  Optional<Block> lockById(@Param("blockId") Long blockId);
+
+  @Query("select count(b) > 0 from Block b where b.field.id = :fieldId and lower(trim(b.code)) = lower(cast(:code as String))")
+  boolean existsInField(@Param("fieldId") Long fieldId, @Param("code") String code);
 
   List<Block> findByField_Id(Long fieldId);
   List<Block> findByField_Farm_IdInOrderByIdAsc(Collection<Long> farmIds);

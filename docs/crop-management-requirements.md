@@ -55,7 +55,7 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | CM-11 | Give agronomists agronomic configuration and approval access without team administration. | In progress | `AGRONOMIST` role, `FarmAccess.requireAgronomic`, module checks, and role-aware Settings UI exist. | Add capability-level permissions, delegation, expiry, and region/module scope. |
 | CM-12 | Generate crop-management tasks automatically from calendars, stages, approved plans, and resowing needs. | In progress | A manager can manually generate one task from an approved planting plan and one preparation task from a calendar rule; repeating either request returns the existing task. No calendar-, stage-, or resowing-triggered scheduler exists. | Build automatic, idempotent, dependency-aware generation with overdue/escalation handling. |
 | CM-13 | Maintain a unified audit history for crop records, approvals, and workflow decisions. | In progress | **Historial** gathers the changes, approvals and decisions kept by the cycle's records in one timeline with author and date. | Add immutable change history for overwritten values and task status changes. |
-| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. The screen can export the visible fields to CSV. | Add in-place updates, area reconciliation against geometry, and validation of block containment and overlaps. |
+| CM-14 | Organize the farm into fields and nested crop blocks, with area, polygons, crop and variety. | Implemented | **Campos de la Finca** displays the map, hierarchy, area summaries, activity context and list. Managers can create fields and blocks. New blocks must fit inside their field, without overlapping another block or repeating its code. The screen can export the visible fields to CSV. | Add in-place updates and area reconciliation against geometry. |
 | CM-15 | Register rows by block and consult their length, spacing, estimated plants, line geometry and activity history. | Implemented | **Surcos y plantas** provides a map, searchable inventory, record creation and deletion, and activity history by row or estimated plant position. | Add row updates and an individual plant registry with actual counts and replacement history. |
 | CM-16 | Bring together actionable farm indicators and guide users to the module that owns the source records. | Implemented | **Centro agronómico** shows active findings, below-range moisture, soil data, and a selectable map. Its searchable built-in guides link to observations, irrigation, fertilization and harvest. | Add guide versioning, crop- and region-specific content management, and documented priority follow-up across modules. |
 
@@ -213,6 +213,23 @@ The main crop-management API groups are `/api/v1/catalog/crops`,
 
 **Campos de la Finca** (`#/fields`) shows the field tree, field detail, list
 and map. Field and block polygons come from coordinates recorded on create.
+
+New blocks are checked against the field and its blocks:
+
+- The outline needs one ring that does not cross itself. Otherwise the API returns 400.
+- A block that leaves its field returns 400. A block that overlaps another block of
+  the field returns 409 and names it. Blocks can share a border, with a tolerance
+  of about two centimeters.
+- A code already used by another block of the field returns 409. Row codes follow
+  the same rule inside their block. Upper and lower case and outer spaces do not
+  make a code different.
+
+Records saved before these rules keep their shape and code. Fields can overlap or
+share a name, and a new row is not checked against the outline of its block.
+
+A field, block or row with history cannot be deleted and returns 409. For a row,
+history is an activity, harvest, inspection, crop cycle or establishment check.
+For a block it also includes sensor readings, sensor alerts and irrigation equipment.
 
 ![Mockup · Mapa y árbol de campos y bloques](<mockups/06_Campos_y_bloques.png>)
 ![Captura de QA · Mapa y estructura de campos · 25 nov 2026](<qa-evidence/2026-11-25/campos/01.jpg>)

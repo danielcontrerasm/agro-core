@@ -3,6 +3,7 @@ package com.yourco.agro.farm.controller;
 import com.yourco.agro.farm.dto.RowDtos;
 import com.yourco.agro.farm.repo.RowRepository;
 import com.yourco.agro.farm.service.RowService;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import com.yourco.agro.auth.FarmAccess;
 import org.springframework.web.bind.annotation.*;
@@ -39,8 +40,9 @@ public class RowController {
   }
 
   @DeleteMapping("/{id}")
+  @ApiResponse(responseCode = "200", description = "Surco eliminado.")
+  @ApiResponse(responseCode = "409", description = "El surco tiene registros históricos.")
   public void delete(@PathVariable Long id) {
-    access.require(access.rowFarm(id), true);
-    repo.deleteById(id);
+    service.delete(id);
   }
 }
