@@ -1,5 +1,6 @@
 package com.yourco.agro;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.FarmAccess;
@@ -113,6 +114,7 @@ class MembershipPostgresTest {
       .andExpect(jsonPath("entries.length()").value(2))
       .andExpect(jsonPath("entries[0].userId").value(member.id()))
       .andExpect(jsonPath("entries[0].userName").value("Member"))
+      .andExpect(jsonPath("entries[0].action").value("ASSIGN"))
       .andExpect(jsonPath("entries[0].previousRole").value("WORKER"))
       .andExpect(jsonPath("entries[0].role").value("SUPERVISOR"))
       .andExpect(jsonPath("entries[0].changedByName").value("Member"))
@@ -132,6 +134,81 @@ class MembershipPostgresTest {
       () -> assign(partner, member.email(), "WORKER"))).containsExactly(200, 200);
     assertThat(queries.values("SELECT role FROM farm_membership_change WHERE farm_id=?", String.class, farmId))
       .containsExactly("WORKER");
+  }
+
+  @Test
+  void administratorsCannotRemoveEachOtherAtTheSameTime() throws Exception {
+    for (var actions : List.of(List.of("suspend", "suspend"), List.of("revoke", "revoke"), List.of("suspend", "revoke"))) {
+      queries.execute("UPDATE farm_membership SET status='ACTIVE' WHERE farm_id=?", farmId);
+      var responses = assignTogether(
+        () -> changeAccess(owner, partner, actions.get(0)),
+        () -> changeAccess(partner, owner, actions.get(1)));
+      assertThat(responses).containsExactlyInAnyOrder(200, 403);
+      assertThat(activeAdmins()).hasSize(1);
+    }
+  }
+
+  @Test
+  void demotionAndSuspensionAtTheSameTimeKeepOneActiveAdministrator() throws Exception {
+    var responses = assignTogether(
+      () -> assign(owner, partner.email(), "WORKER"),
+      () -> changeAccess(partner, owner, "suspend"));
+    assertThat(responses).containsExactlyInAnyOrder(200, 403);
+    assertThat(activeAdmins()).hasSize(1);
+  }
+
+  @Test
+  void administratorCannotRemoveTheirOwnAccess() throws Exception {
+    for (String action : List.of("suspend", "restore", "revoke")) {
+      assertThat(changeAccess(owner, owner, action)).isEqualTo(400);
+    }
+    assertThat(activeAdmins()).containsExactlyInAnyOrder(owner.id(), partner.id());
+  }
+
+  @Test
+  void suspendAndRestoreApplyToTheNextRequestAndAreRecordedOnce() throws Exception {
+    assertThat(readFarm(partner)).isEqualTo(200);
+    assertThat(changeAccess(owner, partner, "suspend")).isEqualTo(200);
+    assertThat(changeAccess(owner, partner, "suspend")).isEqualTo(200);
+    assertThat(readFarm(partner)).isEqualTo(403);
+    assertThat(changeAccess(partner, owner, "suspend")).isEqualTo(403);
+    assertThat(memberIds(false)).containsExactly(owner.id());
+    assertThat(memberIds(true)).containsExactlyInAnyOrder(owner.id(), partner.id());
+
+    // Changing the role of a suspended person does not let them in.
+    assertThat(assign(owner, partner.email(), "SUPERVISOR")).isEqualTo(200);
+    assertThat(readFarm(partner)).isEqualTo(403);
+
+    assertThat(changeAccess(owner, partner, "restore")).isEqualTo(200);
+    assertThat(changeAccess(owner, partner, "restore")).isEqualTo(200);
+    assertThat(readFarm(partner)).isEqualTo(200);
+    assertThat(recordedChanges()).containsExactly("SUSPEND ADMIN ADMIN", "ASSIGN ADMIN SUPERVISOR", "RESTORE SUPERVISOR SUPERVISOR");
+  }
+
+  @Test
+  void revokedMemberReturnsOnlyWithANewAssignment() throws Exception {
+    assertThat(changeAccess(owner, partner, "revoke")).isEqualTo(200);
+    assertThat(changeAccess(owner, partner, "revoke")).isEqualTo(200);
+    assertThat(readFarm(partner)).isEqualTo(403);
+    assertThat(memberIds(true)).containsExactly(owner.id());
+    mvc.perform(post("/api/v1/farms/{farmId}/members/{userId}/restore", farmId, partner.id())
+        .with(authentication(principal(owner))).with(csrf()))
+      .andExpect(status().isConflict()).andExpect(jsonPath("detail").value(
+        "El acceso de esta persona fue revocado. Asígnale un rol para que vuelva a entrar"));
+    assertThat(changeAccess(owner, partner, "suspend")).isEqualTo(409);
+
+    assertThat(assign(owner, partner.email(), "ADMIN")).isEqualTo(200);
+    assertThat(readFarm(partner)).isEqualTo(200);
+    assertThat(recordedChanges()).containsExactly("REVOKE ADMIN ADMIN", "ASSIGN null ADMIN");
+  }
+
+  @Test
+  void accessChangesRejectSomeoneOutsideTheFarm() throws Exception {
+    var stranger = registerUser();
+    for (String action : List.of("suspend", "restore", "revoke")) {
+      assertThat(changeAccess(owner, stranger, action)).isEqualTo(404);
+    }
+    assertThat(recordedChanges()).isEmpty();
   }
 
   @Test
@@ -258,6 +335,33 @@ class MembershipPostgresTest {
     } finally {
       workers.shutdownNow();
     }
+  }
+
+  private int changeAccess(AuthDtos.User actor, AuthDtos.User member, String action) throws Exception {
+    return mvc.perform(post("/api/v1/farms/{farmId}/members/{userId}/{action}", farmId, member.id(), action)
+        .with(authentication(principal(actor))).with(csrf())).andReturn().getResponse().getStatus();
+  }
+
+  private int readFarm(AuthDtos.User user) throws Exception {
+    return mvc.perform(get("/api/v1/farms/{farmId}", farmId).with(authentication(principal(user))))
+      .andReturn().getResponse().getStatus();
+  }
+
+  private List<Long> memberIds(boolean includeSuspended) throws Exception {
+    var body = mvc.perform(get("/api/v1/farms/{farmId}/members", farmId).param("includeSuspended", String.valueOf(includeSuspended))
+      .with(authentication(principal(owner)))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+    return json.readTree(body).findValues("userId").stream().map(JsonNode::asLong).toList();
+  }
+
+  private List<Long> activeAdmins() {
+    return queries.values("SELECT user_id FROM farm_membership WHERE farm_id=? AND role='ADMIN' AND status='ACTIVE'",
+      Long.class, farmId);
+  }
+
+  private List<String> recordedChanges() {
+    return queries.values("""
+      SELECT concat(action, ' ', coalesce(previous_role, 'null'), ' ', role) FROM farm_membership_change WHERE farm_id=? ORDER BY id
+      """, String.class, farmId);
   }
 
   private UsernamePasswordAuthenticationToken principal(AuthDtos.User user) {

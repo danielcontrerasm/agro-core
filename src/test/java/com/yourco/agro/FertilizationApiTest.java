@@ -93,7 +93,7 @@ class FertilizationApiTest {
     queries.execute("INSERT INTO field(id,farm_id,name) VALUES (11,10,'Norte'),(21,20,'Sur')");
     queries.execute("INSERT INTO block(id,field_id,area_ha,crop,variety,code) VALUES (12,11,28,'banana','Valery','A'),(15,11,18,'banana','Valery','B'),(22,21,10,'banana','Valery','C')");
     queries.execute("INSERT INTO app_user(id,name,email,password_hash) VALUES (1,'Worker','worker@test.local','hash'),(2,'Manager','manager@test.local','hash'),(3,'Other','other@test.local','hash')");
-    queries.execute("INSERT INTO farm_membership VALUES (10,1,'WORKER'),(10,2,'ADMIN'),(10,3,'WORKER')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10,1,'WORKER'),(10,2,'ADMIN'),(10,3,'WORKER')");
     stockLot = stockedLot(10, "FERT", "producto técnico", "kilogramos", "L-123", 60, new BigDecimal("12.50"), null);
   }
   private long stockedLot(long farmId, String sku, String product, String unit, String lot, int quantity, BigDecimal cost, LocalDate expiresOn) {
@@ -398,7 +398,7 @@ class FertilizationApiTest {
   }
   @Test void administratorsOfAnotherFarmCannotReadOrChangeTheCatalog() throws Exception {
     queries.execute("INSERT INTO app_user(id,name,email,password_hash) VALUES (4,'Neighbor','neighbor@test.local','hash')");
-    queries.execute("INSERT INTO farm_membership VALUES (20,4,'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (20,4,'ADMIN')");
     var product = new HashMap<String, Object>(Map.of("farmId", 10, "code", "NPK-1", "name", "NPK Uno", "composition", "10-10-10",
       "defaultDoseUnit", "KG_HA"));
     long productId = created("products", product, 2).get("id").asLong();

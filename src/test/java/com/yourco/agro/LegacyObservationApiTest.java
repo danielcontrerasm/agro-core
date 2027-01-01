@@ -82,7 +82,7 @@ class LegacyObservationApiTest {
         (2, 'Supervisora QA', 'supervisor@example.com', 'hash'),
         (3, 'Administrador externo QA', 'external@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
     queries.execute("""
       INSERT INTO field_event(id, block_id, row_id, event_type, created_by_user_id, notes, occurred_at) VALUES
         (14, 12, 13, 'SCOUTING_OBSERVATION', 1, 'Notas originales', '2026-01-10T10:00:00Z'),

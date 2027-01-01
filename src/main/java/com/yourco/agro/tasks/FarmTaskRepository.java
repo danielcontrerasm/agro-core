@@ -31,7 +31,7 @@ interface FarmTaskRepository extends JpaRepository<FarmTask, Long> {
     """;
   // An OR here made PostgreSQL underestimate manager results and probe each planting table per task.
   String VISIBLE = """
-    join FarmMembership m on m.farmId = t.farmId and m.userId = :userId
+    join FarmMembership m on m.farmId = t.farmId and m.userId = :userId and m.status = 'ACTIVE'
     where case when m.role in ('ADMIN', 'SUPERVISOR', 'AGRONOMIST') then 1
                when t.assigneeId = m.userId then 1 else 0 end = 1
     """;
@@ -40,7 +40,7 @@ interface FarmTaskRepository extends JpaRepository<FarmTask, Long> {
   @Query("""
     select new com.yourco.agro.tasks.TaskDtos$Assignee(u.id, u.name)
     from FarmMembership m join AppUser u on u.id = m.userId
-    where m.farmId = :farmId order by u.name, u.id
+    where m.farmId = :farmId and m.status = 'ACTIVE' order by u.name, u.id
     """)
   List<TaskDtos.Assignee> findAssignees(@Param("farmId") Long farmId);
 

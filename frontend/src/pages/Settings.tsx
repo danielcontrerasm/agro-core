@@ -10,6 +10,7 @@ import { loadSanitaryProblemsDemo, saveSanitaryProblemsDemo, type SanitaryProble
 import type { Member, Role } from '../lib/types';
 import { Badge, Modal, Notice, Panel } from '../components/ui';
 import { ResourceForm } from '../components/Forms';
+import MemberAccessActions from '../components/MemberAccessActions';
 import MembershipChanges from '../components/MembershipChanges';
 import RegionalCalendar from '../components/RegionalCalendar';
 
@@ -42,7 +43,7 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
     if (mode === 'demo') { setMembers(readDemoMembers(farmId)); return; }
     let active = true;
     setMembersLoading(true);
-    api.members(farmId).then(result => { if (active) setMembers(result); })
+    api.team(farmId).then(result => { if (active) setMembers(result); })
       .catch(failure => {
         if (!active) return;
         setMembersError(failure instanceof ApiError && failure.status !== 0
@@ -207,7 +208,7 @@ export default function SettingsPage({ initialTab = 'profile' }: { initialTab?: 
       {membersLoading ? <p className="muted">Cargando equipo…</p> : membersError ? <>
         <p className="form-error" role="alert">{membersError}</p>
         <button className="button secondary small" onClick={refreshMembers}>Reintentar consulta del equipo</button>
-      </> : <div className="table-wrap"><table><thead><tr><th>Persona</th><th>Correo electrónico</th><th>Rol en esta finca</th><th>Acciones</th></tr></thead><tbody>{members.filter(member => `${member.name} ${member.email}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).map(member => <tr key={member.userId}><td><span className="table-title"><span className="avatar small-avatar">{member.name.split(' ').map(part => part[0]).slice(0, 2).join('')}</span>{member.name}</span></td><td>{member.email}</td><td><Badge tone={member.role === 'ADMIN' ? 'green' : member.role === 'SUPERVISOR' ? 'blue' : member.role === 'AGRONOMIST' ? 'purple' : 'neutral'}>{roleLabels[member.role]}</Badge></td><td>{role === 'ADMIN' && <button className="text-button" onClick={() => { setEmail(member.email); setMemberRole(member.role); setAssign(true); setError(''); }}>Cambiar rol</button>}</td></tr>)}</tbody></table></div>}<p className="page-note">{mode === 'demo' ? 'Equipo ilustrativo guardado localmente.' : 'La persona debe registrar su cuenta antes de recibir acceso.'} La eliminación de membresías aún no está implementada.</p></Panel>}
+      </> : <div className="table-wrap"><table><thead><tr><th>Persona</th><th>Correo electrónico</th><th>Rol en esta finca</th><th>Acciones</th></tr></thead><tbody>{members.filter(member => `${member.name} ${member.email}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))).map(member => <tr key={member.userId}><td><span className="table-title"><span className="avatar small-avatar">{member.name.split(' ').map(part => part[0]).slice(0, 2).join('')}</span>{member.name}</span></td><td>{member.email}</td><td><Badge tone={member.role === 'ADMIN' ? 'green' : member.role === 'SUPERVISOR' ? 'blue' : member.role === 'AGRONOMIST' ? 'purple' : 'neutral'}>{roleLabels[member.role]}</Badge>{member.status === 'SUSPENDED' && <> <Badge tone="gold">Suspendido</Badge></>}</td><td><div className="member-actions">{role === 'ADMIN' && <button className="text-button" onClick={() => { setEmail(member.email); setMemberRole(member.role); setAssign(true); setError(''); }}>Cambiar rol</button>}{role === 'ADMIN' && mode === 'live' && member.userId !== profile.user.id && <MemberAccessActions farmId={farmId} member={member} onChanged={refreshMembers} notify={notify} />}</div></td></tr>)}</tbody></table></div>}<p className="page-note">{mode === 'demo' ? 'Equipo ilustrativo guardado localmente.' : 'La persona debe registrar su cuenta antes de recibir acceso. Suspender o revocar el acceso se aplica desde su próxima acción.'}</p></Panel>}
     {tab === 'team' && role === 'ADMIN' && mode === 'live' && <MembershipChanges key={farmId} farmId={farmId} revision={membersRevision} />}
     {mode === 'demo' && <div className="reset-demo"><div><strong>¿Empezamos de nuevo?</strong><p>Restablece los campos, eventos y tareas de ejemplo.</p></div><button className="button secondary small" onClick={() => setReset(true)}><RotateCcw size={15} />Restablecer demostración</button></div>}
     {newFarm && <ResourceForm resource="farms" onClose={() => setNewFarm(false)} />}

@@ -120,6 +120,8 @@
 .crop-app-shell .preventive-library .list-card>p{grid-column:2/-1;margin:2px 0 0;color:#7b8d80;font-size:10px;line-height:1.5;overflow-wrap:anywhere}
 .crop-app-shell .list-card .icon-tile{width:36px;height:36px;border-radius:9px}
 .crop-app-shell .list-card-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.crop-app-shell .member-actions{display:flex;flex-wrap:wrap;gap:4px 14px}
+.crop-app-shell .member-history{margin-top:14px}
 .crop-app-shell .catalog-varieties{grid-column:2/-1;display:flex;gap:5px;flex-wrap:wrap;padding-top:2px}
 .crop-app-shell .detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 15px;padding-bottom:14px;border-bottom:1px solid #edf2ee}
 .crop-app-shell .detail-grid>div{min-width:0}

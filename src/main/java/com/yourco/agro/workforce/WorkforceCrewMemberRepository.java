@@ -10,7 +10,9 @@ import java.util.List;
 interface WorkforceCrewMemberRepository extends JpaRepository<WorkforceCrewMember, WorkforceCrewMember.Key> {
   String MEMBER_ROW = """
     select new com.yourco.agro.workforce.WorkforceCrewMemberRepository$MemberRow(m.crewId, m.userId)
-    from WorkforceCrewMember m where m.farmId = :farmId
+    from WorkforceCrewMember m
+    join FarmMembership f on f.farmId = m.farmId and f.userId = m.userId and f.status = 'ACTIVE'
+    where m.farmId = :farmId
     """;
 
   @Query(MEMBER_ROW + " order by m.userId")
@@ -22,7 +24,7 @@ interface WorkforceCrewMemberRepository extends JpaRepository<WorkforceCrewMembe
   @Query("select m.userId from WorkforceCrewMember m where m.farmId = :farmId and m.crewId <> :crewId")
   List<Long> findUserIdsInOtherCrews(@Param("farmId") Long farmId, @Param("crewId") Long crewId);
 
-  @Query("select m.userId from FarmMembership m where m.farmId = :farmId")
+  @Query("select m.userId from FarmMembership m where m.farmId = :farmId and m.status = 'ACTIVE'")
   List<Long> findFarmMemberIds(@Param("farmId") Long farmId);
 
   @Modifying(flushAutomatically = true)

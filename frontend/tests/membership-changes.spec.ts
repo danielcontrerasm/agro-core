@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockEventHistory } from './support/event-history';
 
-const change = (id: number, userName: string, previousRole: string | null, role: string) =>
-  ({ id, userId: id, userName, previousRole, role, changedByName: 'Andrea', changedAt: '2026-11-26T02:30:00Z' });
+const change = (id: number, userName: string, previousRole: string | null, role: string, action = 'ASSIGN') =>
+  ({ id, userId: id, userName, action, previousRole, role, changedByName: 'Andrea', changedAt: '2026-11-26T02:30:00Z' });
 
 async function openTeam(page: Page, role: string, changes: (beforeId: string | null) => { status?: number; json: unknown }) {
   await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
@@ -23,7 +23,7 @@ async function openTeam(page: Page, role: string, changes: (beforeId: string | n
 test('an administrator sees who changed each permission and when', async ({ page }) => {
   await openTeam(page, 'ADMIN', beforeId => ({
     json: beforeId === '8'
-      ? { entries: [change(7, 'Rosa', null, 'WORKER')], nextBeforeId: null }
+      ? { entries: [change(7, 'Rosa', null, 'WORKER'), change(6, 'Mario', 'WORKER', 'WORKER', 'REVOKE')], nextBeforeId: null }
       : { entries: [change(9, 'Elena', 'WORKER', 'SUPERVISOR'), change(8, 'Luis', 'ADMIN', 'AGRONOMIST')], nextBeforeId: 8 },
   }));
   await page.getByRole('button', { name: 'Ver historial' }).click();
@@ -34,6 +34,7 @@ test('an administrator sees who changed each permission and when', async ({ page
   await expect(elena).toContainText('25/11/2026, 9:30');
   await page.getByRole('button', { name: 'Cargar cambios anteriores' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Rosa' })).toContainText('Recibió acceso como Trabajador');
+  await expect(page.getByRole('row').filter({ hasText: 'Mario' })).toContainText('Acceso revocado');
   await expect(elena).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cargar cambios anteriores' })).toHaveCount(0);
 });

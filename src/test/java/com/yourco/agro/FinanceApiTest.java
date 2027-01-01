@@ -59,7 +59,7 @@ class FinanceApiTest {
         (1, 'Admin', 'admin@example.com', 'hash'), (2, 'Supervisor', 'supervisor@example.com', 'hash'),
         (3, 'Otro admin', 'other@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'ADMIN'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'ADMIN'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN')");
   }
 
   @Test

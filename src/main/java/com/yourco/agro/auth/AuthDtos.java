@@ -26,11 +26,13 @@ public class AuthDtos {
   public record User(Long id, String name, String email) {}
   public record Membership(Long farmId, String farmName, Role role) {}
   public record Profile(User user, List<Membership> memberships) {}
-  public record Member(Long userId, String name, String email, Role role) {}
+  public enum MemberStatus { ACTIVE, SUSPENDED, REVOKED }
+  public enum MemberAction { ASSIGN, SUSPEND, RESTORE, REVOKE }
+  public record Member(Long userId, String name, String email, Role role, MemberStatus status) {}
 
   /** previousRole is null when the person had no access to the farm. */
-  public record MemberChange(Long id, Long userId, String userName, Role previousRole, Role role, String changedByName,
-                             Instant changedAt) {}
+  public record MemberChange(Long id, Long userId, String userName, MemberAction action, Role previousRole, Role role,
+                             String changedByName, Instant changedAt) {}
 
   /** nextBeforeId asks for the older changes and is null on the last page. */
   public record MemberChangePage(List<MemberChange> entries, Long nextBeforeId) {}

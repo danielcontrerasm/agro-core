@@ -24,6 +24,9 @@ public class FarmMembershipChange {
   @Column(name = "user_id", nullable = false)
   private Long userId;
 
+  @Column(name = "action", nullable = false, length = 10)
+  private String action;
+
   @Column(name = "previous_role", length = 20)
   private String previousRole;
 
@@ -39,9 +42,10 @@ public class FarmMembershipChange {
   protected FarmMembershipChange() {
   }
 
-  FarmMembershipChange(Long farmId, Long userId, String previousRole, String role, Long changedByUserId) {
+  FarmMembershipChange(Long farmId, Long userId, String action, String previousRole, String role, Long changedByUserId) {
     this.farmId = farmId;
     this.userId = userId;
+    this.action = action;
     this.previousRole = previousRole;
     this.role = role;
     this.changedByUserId = changedByUserId;
@@ -52,6 +56,8 @@ public class FarmMembershipChange {
   public Long getFarmId() { return farmId; }
 
   public Long getUserId() { return userId; }
+
+  public String getAction() { return action; }
 
   public String getPreviousRole() { return previousRole; }
 

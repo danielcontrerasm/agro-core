@@ -56,8 +56,7 @@ class AuthIntegrationTest {
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
       return JpaTestConfig.database(
         "auth-schema.sql",
-        "db/migration/V2__users_and_memberships.sql",
-        "db/migration/V70__farm_membership_changes.sql"
+        "db/migration/V2__users_and_memberships.sql"
       );
     }
 
@@ -100,8 +99,8 @@ class AuthIntegrationTest {
     queries.execute("INSERT INTO field_event VALUES (14, 12, NULL), (24, NULL, 23)");
     users.register(new AuthDtos.RegisterRequest("Worker", "worker@example.com", "worker-password"));
     users.register(new AuthDtos.RegisterRequest("Admin", "admin@example.com", "admin-password"));
-    queries.execute("INSERT INTO farm_membership SELECT 10, id, 'WORKER' FROM app_user WHERE email = 'worker@example.com'");
-    queries.execute("INSERT INTO farm_membership SELECT 10, id, 'ADMIN' FROM app_user WHERE email = 'admin@example.com'");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) SELECT 10, id, 'WORKER' FROM app_user WHERE email = 'worker@example.com'");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) SELECT 10, id, 'ADMIN' FROM app_user WHERE email = 'admin@example.com'");
   }
 
   @Test

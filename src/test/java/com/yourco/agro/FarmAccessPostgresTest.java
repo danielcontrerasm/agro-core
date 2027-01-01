@@ -58,6 +58,15 @@ class FarmAccessPostgresTest {
   /** Each one addresses the caller's farm and refers to a record of the farm under test. */
   private static final List<Call> MIXED_CALLS = mixedCalls();
 
+  /** Reads that answer with what the caller may see instead of rejecting the call. */
+  private static final List<String> UNSCOPED_READS = List.of("/farms", "/fields", "/blocks", "/rows", "/events", "/events/history", "/monitoring-records",
+      "/inspections", "/inspection-focuses", "/map/rows/disease", "/analytics/map", "/analytics/dashboard", "/analytics/water-usage",
+      "/tasks", "/sensors", "/alerts", "/irrigation", "/fertilization", "/planting", "/preventive-measures", "/preventive-assignments",
+      "/fields?farmId=@farm", "/events?farmId=@farm&blockId=#block", "/events?farmId=@farm&rowId=#row",
+      "/monitoring-records?farmId=@farm&fieldId=#field", "/monitoring-records?farmId=@farm&blockId=#block",
+      "/inspections?farmId=@farm&blockId=#block", "/inspection-focuses?farmId=@farm&blockId=#block",
+      "/planting-calendars/suggestions?farmId=@farm&cropId=#crop");
+
   @Autowired MockMvc mvc;
   @Autowired JpaSql queries;
   @Autowired UserService users;
@@ -140,14 +149,48 @@ class FarmAccessPostgresTest {
   @Test
   void listsWithoutAFarmOrWithMixedFiltersShowNothingFromAnotherFarm() throws Exception {
     var outsider = user(otherFarm.owner);
-    for (String target : List.of("/farms", "/fields", "/blocks", "/rows", "/events", "/events/history", "/monitoring-records",
-      "/inspections", "/inspection-focuses", "/map/rows/disease", "/analytics/map", "/analytics/dashboard", "/analytics/water-usage",
-      "/tasks", "/sensors", "/alerts", "/irrigation", "/fertilization", "/planting", "/preventive-measures", "/preventive-assignments",
-      "/fields?farmId=@farm", "/events?farmId=@farm&blockId=#block", "/events?farmId=@farm&rowId=#row",
-      "/monitoring-records?farmId=@farm&fieldId=#field", "/monitoring-records?farmId=@farm&blockId=#block",
-      "/inspections?farmId=@farm&blockId=#block", "/inspection-focuses?farmId=@farm&blockId=#block",
-      "/planting-calendars/suggestions?farmId=@farm&cropId=#crop")) {
+    for (String target : UNSCOPED_READS) {
       assertThat(attempt(get(target), outsider).getContentAsString()).as(target).doesNotContain(farm.name);
+    }
+  }
+
+  @Test
+  void memberWithoutActiveAccessCannotReachAnyRecord() throws Exception {
+    for (String status : List.of("SUSPENDED", "REVOKED")) {
+      var member = register();
+      farm.addMember(member.id(), "ADMIN");
+      queries.execute("UPDATE farm_membership SET status=? WHERE farm_id=? AND user_id=?", status, farm.id("farm"), member.id());
+      assertThat(CALLS.stream().map(call -> describe(call, attempt(call, member)))
+        .filter(result -> !result.endsWith(" 403"))).as(status).isEmpty();
+      for (String target : UNSCOPED_READS) {
+        if (target.contains("@")) continue;
+        assertThat(attempt(get(target), member).getContentAsString()).as(status + " " + target).doesNotContain(farm.name);
+      }
+    }
+  }
+
+  @Test
+  void suspendedMemberReceivesNoNewWorkAndKeepsTheAssignedOne() throws Exception {
+    var member = register();
+    farm.addMember(member.id(), "WORKER");
+    queries.execute("INSERT INTO workforce_crew_member(farm_id, crew_id, user_id) VALUES (?, ?, ?)",
+      farm.id("farm"), farm.id("crew"), member.id());
+    queries.execute("UPDATE farm_task SET assignee_id=? WHERE id=?", member.id(), farm.id("task"));
+    queries.execute("UPDATE farm_membership SET status='SUSPENDED' WHERE farm_id=? AND user_id=?", farm.id("farm"), member.id());
+
+    // An existing resowing would reject a second one before looking at its assignee.
+    queries.execute("DELETE FROM planting_resowing WHERE id=?", farm.id("resowing"));
+
+    var owner = user(farm.owner);
+    assertThat(attempt(get("/tasks/assignees?farmId=#farm"), owner).getContentAsString())
+      .contains("\"userId\":" + farm.owner).doesNotContain("\"userId\":" + member.id());
+    assertThat(attempt(get("/workforce?farmId=#farm&date=#today"), owner).getContentAsString()).contains("\"memberIds\":[]");
+    assertThat(attempt(get("/tasks?farmId=#farm"), owner).getContentAsString()).contains("\"id\":\"" + farm.id("task") + "\"");
+    for (var call : CALLS) {
+      boolean assignsWork = call.body() != null && call.body().contains("#member") && !call.target().contains("/tasks/#task");
+      if (!assignsWork) continue;
+      var toMember = new Call(call.role(), call.method(), call.target(), call.body().replace("#member", member.id().toString()));
+      assertThat(attempt(toMember, owner).getStatus()).as(call.target()).isEqualTo(400);
     }
   }
 
@@ -229,7 +272,11 @@ class FarmAccessPostgresTest {
       call(Role.ADMIN, "DELETE", "/farms/#farm"),
       get(Role.SUPERVISOR, "/farms/#farm/members"),
       call(Role.ADMIN, "PUT", "/farms/#farm/members", "{\"email\":\"nobody@example.com\",\"role\":\"ADMIN\"}"),
+      get(Role.SUPERVISOR, "/farms/#farm/members?includeSuspended=true"),
       get(Role.ADMIN, "/farms/#farm/members/changes"),
+      call(Role.ADMIN, "POST", "/farms/#farm/members/#member/suspend"),
+      call(Role.ADMIN, "POST", "/farms/#farm/members/#member/restore"),
+      call(Role.ADMIN, "POST", "/farms/#farm/members/#member/revoke"),
       get("/fields?farmId=#farm"),
       get("/fields/#field"),
       call(Role.SUPERVISOR, "POST", "/fields", "{\"farmId\":#farm,\"name\":\"QA\",\"polygon\":#polygon}"),

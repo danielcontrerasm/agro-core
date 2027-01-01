@@ -1,4 +1,4 @@
-import type { Profile, Farm, Field, Block, Row, Member, MemberChange, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
+import type { Profile, Farm, Field, Block, Row, Member, MemberAccessAction, MemberChange, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
@@ -146,6 +146,8 @@ export const api = {
   create: <T,>(resource: string, payload: unknown) => request<T>(`/${resource}`, 'POST', payload),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
+  team: (farmId: number) => request<Member[]>(`/farms/${farmId}/members?includeSuspended=true`),
+  changeMemberAccess: (farmId: number, userId: number, action: MemberAccessAction) => request<Member>(`/farms/${farmId}/members/${userId}/${action}`, 'POST'),
   memberChanges: (farmId: number, beforeId?: number) => request<{ entries: MemberChange[]; nextBeforeId: number | null }>(
     `/farms/${farmId}/members/changes${beforeId ? `?beforeId=${beforeId}` : ''}`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),

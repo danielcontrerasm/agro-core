@@ -9,7 +9,10 @@ import { Panel } from './ui';
 const momentLabel = (instant: string) =>
   new Date(instant).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: farmBusinessTimeZone });
 
-function describe({ previousRole, role }: MemberChange) {
+const accessLabels = { SUSPEND: 'Acceso suspendido', RESTORE: 'Acceso restaurado', REVOKE: 'Acceso revocado' };
+
+function describe({ action, previousRole, role }: MemberChange) {
+  if (action !== 'ASSIGN') return accessLabels[action];
   return previousRole ? `${roleLabels[previousRole]} → ${roleLabels[role]}` : `Recibió acceso como ${roleLabels[role]}`;
 }
 
@@ -44,7 +47,7 @@ export default function MembershipChanges({ farmId, revision }: { farmId: number
     } catch { setError('No se pudieron cargar los cambios anteriores.'); } finally { setLoading(false); }
   }
 
-  return <Panel title="Historial de permisos" action={<button className="button secondary small" aria-expanded={isOpen} onClick={() => setIsOpen(shown => !shown)}><History size={15} />{isOpen ? 'Ocultar historial' : 'Ver historial'}</button>}>
+  return <Panel className="member-history" title="Historial de permisos" action={<button className="button secondary small" aria-expanded={isOpen} onClick={() => setIsOpen(shown => !shown)}><History size={15} />{isOpen ? 'Ocultar historial' : 'Ver historial'}</button>}>
     {!isOpen ? <p className="muted">Consulta quién cambió los permisos de cada persona y cuándo.</p> : <>
       {changes.length > 0 && <div className="table-wrap"><table><thead><tr><th>Persona</th><th>Cambio</th><th>Quién lo hizo</th><th>Fecha en Colombia</th></tr></thead><tbody>
         {changes.map(change => <tr key={change.id}><td>{change.userName}</td><td>{describe(change)}</td><td>{change.changedByName}</td><td>{momentLabel(change.changedAt)}</td></tr>)}
