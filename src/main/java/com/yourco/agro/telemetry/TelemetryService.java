@@ -1,6 +1,7 @@
 package com.yourco.agro.telemetry;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.farm.repo.BlockRepository;
 import com.yourco.agro.farm.repo.FarmRepository;
 import jakarta.transaction.Transactional;
@@ -43,11 +44,20 @@ public class TelemetryService {
     var device = new SensorDevice();
     device.setFarm(farms.findById(request.farmId).orElseThrow());
     if (request.blockId != null) {
-      access.require(access.blockFarm(request.blockId), true);
-      device.setBlock(blocks.findById(request.blockId).orElseThrow());
+      device.setBlock(requireFarmBlock(request.farmId, request.blockId));
     }
     device.setName(request.name); device.setDeviceKey(request.deviceKey);
     return devices.save(device);
+  }
+
+  /** A device or rule shows its block to every member of the farm, so the block has to be of the same farm. */
+  private Block requireFarmBlock(long farmId, long blockId) {
+    long blockFarmId = access.blockFarm(blockId);
+    access.require(blockFarmId, true);
+    if (blockFarmId != farmId) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El bloque no pertenece a la finca");
+    }
+    return blocks.findById(blockId).orElseThrow();
   }
 
   public List<SensorDevice> listDevices(Long farmId) {
@@ -87,7 +97,7 @@ public class TelemetryService {
     if (!List.of("LT", "LTE", "GT", "GTE").contains(request.operator)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid alert operator");
     if (!List.of("INFO", "WARNING", "CRITICAL").contains(request.severity)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid alert severity");
     var rule = new AlertRule(); rule.setFarm(farms.findById(request.farmId).orElseThrow()); rule.setMetric(request.metric);
-    if (request.blockId != null) { access.require(access.blockFarm(request.blockId), true); rule.setBlock(blocks.findById(request.blockId).orElseThrow()); }
+    if (request.blockId != null) rule.setBlock(requireFarmBlock(request.farmId, request.blockId));
     rule.setOperator(request.operator); rule.setThreshold(request.threshold); rule.setSeverity(request.severity); rule.setMessage(request.message);
     return rules.save(rule);
   }

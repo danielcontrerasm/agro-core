@@ -82,7 +82,7 @@ MODULES = {
     },
     "acceso": {
         "code": ["auth", "config"],
-        "tests": ["Auth*", "Membership*", "SecurityConfig*", "SmokeTest"],
+        "tests": ["Auth*", "FarmAccess*", "Membership*", "SecurityConfig*", "SmokeTest", "ValidationConfig*"],
         "walkthroughs": ["acceso", "configuracion"],
         "guides": ["docs/access-and-settings.md", "docs/system-requirements.md"],
         "tasks": ["ACC"],
