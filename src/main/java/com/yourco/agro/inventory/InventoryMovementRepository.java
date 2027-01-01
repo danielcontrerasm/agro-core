@@ -15,7 +15,7 @@ interface InventoryMovementRepository extends JpaRepository<InventoryMovement, L
   String MOVEMENT_VIEW = """
     select new com.yourco.agro.inventory.InventoryMovementRepository$MovementView(
       m.id, m.lotId, m.direction, m.quantity, m.balanceAfter, m.referenceLabel, m.notes, m.createdAt,
-      m.createdByUserId, u.name, m.appliedOn, m.unitCostCop, m.costCop)
+      m.createdByUserId, u.name, m.appliedOn, m.unitCostCop, m.costCop, m.adjustmentReason)
     from InventoryMovement m join AppUser u on u.id = m.createdByUserId
     where m.farmId = :farmId
     """;
@@ -34,6 +34,6 @@ interface InventoryMovementRepository extends JpaRepository<InventoryMovement, L
 
   record MovementView(Long id, Long lotId, String direction, BigDecimal quantity, BigDecimal balanceAfter,
                       String reference, String notes, Instant createdAt, Long createdByUserId, String createdBy,
-                      LocalDate appliedOn, BigDecimal unitCostCop, BigDecimal costCop) {
+                      LocalDate appliedOn, BigDecimal unitCostCop, BigDecimal costCop, String adjustmentReason) {
   }
 }

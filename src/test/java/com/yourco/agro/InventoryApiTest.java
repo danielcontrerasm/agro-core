@@ -49,7 +49,8 @@ class InventoryApiTest {
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory() throws IOException {
       return JpaTestConfig.database("auth-schema.sql", "db/migration/V2__users_and_memberships.sql", "db/migration/V25__inventory.sql",
-        "db/migration/V26__farm_finances.sql", "db/migration/V30__inventory_application_costs.sql");
+        "db/migration/V26__farm_finances.sql", "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V66__inventory_adjustment_reasons.sql");
     }
   }
 

@@ -1,5 +1,6 @@
 package com.yourco.agro.finances;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -33,7 +34,9 @@ public final class FinanceDtos {
                             @NotNull @Valid EntryData entry) {}
 
   public record UpdateEntry(@NotNull @Positive Long farmId, @NotNull @PositiveOrZero Long version,
-                            @NotNull @Valid EntryData entry) {}
+                            @NotNull @Valid EntryData entry,
+                            @Schema(description = "Motivo de la corrección. Si falta, la corrección se guarda sin motivo", nullable = true)
+                            @Size(max = 1000) String reason) {}
 
   public record SaveBudget(@NotNull @Positive Long farmId, @NotBlank String month,
                            @NotNull @PositiveOrZero @Digits(integer = 12, fraction = 2) BigDecimal amount) {}
@@ -41,6 +44,10 @@ public final class FinanceDtos {
   public record Entry(long id, long farmId, LocalDate entryDate, EntryType type, Category category,
                       BigDecimal amount, String description, Long fieldId, String fieldName, Long blockId,
                       String blockCode, long version, String sourceType, Long sourceId) {}
+
+  public record Correction(long id, Instant correctedAt, long correctedByUserId, String correctedByName,
+                           @Schema(description = "Nulo si el cliente no lo envió", nullable = true) String reason,
+                           FinancialEntrySnapshot before, FinancialEntrySnapshot after) {}
 
   public record Budget(BigDecimal amount, Instant updatedAt) {}
 

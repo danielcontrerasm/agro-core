@@ -58,6 +58,7 @@ class FertilizationApiTest {
         "db/migration/V25__inventory.sql",
         "db/migration/V26__farm_finances.sql",
         "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V66__inventory_adjustment_reasons.sql",
         "db/migration/V31__fertilization_application_inventory.sql",
         "db/migration/V36_1__inventory_product_names.sql",
         "db/migration/V36_2__fertilization_inventory_product.sql",

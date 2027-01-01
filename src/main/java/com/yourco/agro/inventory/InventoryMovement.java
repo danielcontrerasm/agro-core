@@ -60,6 +60,9 @@ public class InventoryMovement {
   @Column(name = "cost_cop", precision = 14, scale = 2)
   private BigDecimal costCop;
 
+  @Column(name = "adjustment_reason", length = 1000)
+  private String adjustmentReason;
+
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
 
@@ -101,4 +104,7 @@ public class InventoryMovement {
 
   public BigDecimal getCostCop() { return costCop; }
   public void setCostCop(BigDecimal costCop) { this.costCop = costCop; }
+
+  public String getAdjustmentReason() { return adjustmentReason; }
+  public void setAdjustmentReason(String adjustmentReason) { this.adjustmentReason = adjustmentReason; }
 }

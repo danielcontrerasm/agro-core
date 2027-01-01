@@ -31,13 +31,15 @@ public class FinanceService {
   private static final BigDecimal AMOUNT_LIMIT = new BigDecimal("1000000000000");
 
   private final FarmFinancialEntryRepository entries;
+  private final FarmFinancialEntryCorrectionRepository corrections;
   private final FarmMonthlyBudgetRepository budgets;
   private final FarmAccess access;
   private final FarmRepository farms;
 
-  public FinanceService(FarmFinancialEntryRepository entries, FarmMonthlyBudgetRepository budgets, FarmAccess access,
-                        FarmRepository farms) {
+  public FinanceService(FarmFinancialEntryRepository entries, FarmFinancialEntryCorrectionRepository corrections,
+                        FarmMonthlyBudgetRepository budgets, FarmAccess access, FarmRepository farms) {
     this.entries = entries;
+    this.corrections = corrections;
     this.budgets = budgets;
     this.access = access;
     this.farms = farms;
@@ -189,14 +191,36 @@ public class FinanceService {
   public Entry updateEntry(long id, UpdateEntry request) {
     long farmId = request.farmId();
     access.requireAdmin(farmId);
+    if (request.reason() != null && request.reason().isBlank()) throw badRequest("Indica el motivo de la corrección.");
     var entry = request.entry();
     var fieldId = validateEntry(farmId, entry);
+    // The update only succeeds on the requested version, so these are the values it replaces.
+    var previous = entry(farmId, id);
+    if (previous.sourceType() != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Los gastos generados por aplicaciones conservan su costo registrado y su origen.");
     int updated = entries.updateManualEntry(farmId, id, request.version(), fieldId, entry.blockId(), entry.entryDate(),
       entry.type().name(), entry.category().name(), entry.amount(), entry.description().trim(), access.userId());
-    var saved = entry(farmId, id);
-    if (saved.sourceType() != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Los gastos generados por aplicaciones conservan su costo registrado y su origen.");
     if (updated == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "El movimiento cambió. Cierra el formulario y actualiza el periodo antes de editarlo de nuevo.");
+    var saved = entry(farmId, id);
+    recordCorrection(previous, saved, request.reason());
     return saved;
+  }
+
+  private void recordCorrection(Entry previous, Entry saved, String reason) {
+    var previousValues = FinancialEntrySnapshot.of(previous);
+    var newValues = FinancialEntrySnapshot.of(saved);
+    if (newValues.equals(previousValues)) return;
+    corrections.save(new FarmFinancialEntryCorrection(saved, previousValues, newValues, reason == null ? null : reason.strip(),
+      access.userId()));
+  }
+
+  @Transactional(readOnly = true)
+  public List<Correction> findCorrections(long farmId, long id) {
+    access.requireAdmin(farmId);
+    var entry = entry(farmId, id);
+    if (!"FERTILIZATION_APPLICATION".equals(entry.sourceType())) return corrections.findByEntry(id);
+    var currentValues = FinancialEntrySnapshot.of(entry);
+    return corrections.findByFertilizationApplication(entry.sourceId()).stream()
+      .map(change -> change.toCorrection(currentValues)).toList();
   }
 
   @Transactional

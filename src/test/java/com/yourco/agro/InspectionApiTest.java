@@ -48,6 +48,7 @@ class InspectionApiTest {
         "db/migration/V22__phytosanitary_catalog_and_inspection_area.sql",
         "db/migration/V25__inventory.sql", "db/migration/V26__farm_finances.sql",
         "db/migration/V29__inspection_treatment_followups.sql", "db/migration/V30__inventory_application_costs.sql",
+        "db/migration/V66__inventory_adjustment_reasons.sql",
         "db/migration/V32__treatment_application_inventory.sql",
         "db/migration/V40__inspection_review_history.sql", "inspection-visit-schema.sql"
       );

@@ -47,6 +47,18 @@ export interface FinanceEntry extends FinanceEntryData {
   sourceId?: number | null;
 }
 
+export type FinanceEntryValues = FinanceEntryData & Pick<FinanceEntry, 'fieldName' | 'blockCode'>;
+
+export interface FinanceCorrection {
+  id: number;
+  correctedAt: string;
+  correctedByUserId: number;
+  correctedByName: string;
+  reason: string | null;
+  before: FinanceEntryValues;
+  after: FinanceEntryValues;
+}
+
 export interface FinanceBudget {
   amount: number;
   updatedAt: string;
@@ -75,6 +87,7 @@ export const financeApi = {
     return result;
   },
   createEntry: (payload: { farmId: number; operationId: string; entry: FinanceEntryData }) => request<FinanceEntry>('/finances/entries', 'POST', payload),
-  updateEntry: (id: number, payload: { farmId: number; version: number; entry: FinanceEntryData }) => request<FinanceEntry>(`/finances/entries/${id}`, 'PATCH', payload),
+  updateEntry: (id: number, payload: { farmId: number; version: number; entry: FinanceEntryData; reason: string }) => request<FinanceEntry>(`/finances/entries/${id}`, 'PATCH', payload),
+  corrections: (farmId: number, id: number) => request<FinanceCorrection[]>(`/finances/entries/${id}/corrections?farmId=${farmId}`),
   saveBudget: (payload: { farmId: number; month: string; amount: number }) => request<FinanceBudget>('/finances/budget', 'PUT', payload),
 };
