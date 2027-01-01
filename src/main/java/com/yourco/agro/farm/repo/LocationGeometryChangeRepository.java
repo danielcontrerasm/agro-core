@@ -8,8 +8,12 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface LocationGeometryChangeRepository extends JpaRepository<LocationGeometryChange, Long> {
+  @Query("select max(c.farmId) from LocationGeometryChange c where c.locationType = :locationType and c.locationId = :locationId")
+  Optional<Long> findFarmId(@Param("locationType") LocationType locationType, @Param("locationId") Long locationId);
+
   @Query("""
     select new com.yourco.agro.farm.dto.LocationGeometryDtos$Change(c.id, c.previousGeom, c.geom, c.reason, author.name, c.changedAt)
     from LocationGeometryChange c join AppUser author on author.id = c.changedByUserId

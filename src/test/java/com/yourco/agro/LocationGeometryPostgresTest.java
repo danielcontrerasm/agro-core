@@ -142,18 +142,49 @@ class LocationGeometryPostgresTest {
 
   @Test
   void aBlockCannotLeaveOutARecordedFertilizationZone() throws Exception {
-    long analysisId = queries.insert("INSERT INTO soil_analysis(created_by, block_id, sampled_on, details) VALUES (?, ?, DATE '2026-01-10', '{}')", supervisor.id(), neighborId);
-    long planId = queries.insert("""
-      INSERT INTO fertilization_plan(block_id, analysis_id, details, total_quantity, status, created_by) VALUES (?, ?, '{}', 10, 'APPROVED', ?)
-      """, neighborId, analysisId, supervisor.id());
-    long eventId = queries.insert("""
-      INSERT INTO field_event(event_type, occurred_at, created_by_user_id, block_id) VALUES ('FERTILIZER_APPLICATION', now(), ?, ?)
-      """, supervisor.id(), neighborId);
-    queries.execute("INSERT INTO fertilization_application(plan_id, event_id, quantity, details, created_by) VALUES (?, ?, 5, ?, ?)", planId, eventId,
-      "{\"coverageGeometry\":{\"type\":\"Polygon\",\"coordinates\":" + closedBox(-74.994, 4.001, -74.991, 4.004) + "}}", supervisor.id());
+    insertApplication(insertPlan(neighborId), neighborId, closedBox(-74.994, 4.001, -74.991, 4.004), "now()");
 
     reject("blocks", neighborId, box(-74.995, 4.005, -74.99, 4.01), 409, "El nuevo contorno deja fuera una zona de fertilización registrada en el mapa.");
     reshape("blocks", neighborId, box(-74.995, 4, -74.99, 4.009), 0).andExpect(status().isOk());
+  }
+
+  @Test
+  void theCoverageOfPastApplicationsKeepsTheOutlineTheyHad() throws Exception {
+    reshape("blocks", neighborId, box(-74.993, 4, -74.99, 4.01), 0).andExpect(status().isOk());
+    long coveredPlanId = insertPlan(neighborId);
+    insertApplication(coveredPlanId, neighborId, closedBox(-74.993, 4, -74.99, 4.01), "now()");
+    long partialPlanId = insertPlan(neighborId);
+    insertApplication(partialPlanId, neighborId, closedBox(-74.992, 4, -74.99, 4.01), "now()");
+    var covered = coverage(coveredPlanId);
+    var partial = coverage(partialPlanId);
+    assertThat(covered.get("pendingHectares").asDouble()).isZero();
+    assertThat(covered.get("usesPreviousOutline").asBoolean()).isFalse();
+    assertThat(partial.get("pendingHectares").asDouble()).isPositive();
+    queries.execute("UPDATE fertilization_application SET created_at = created_at - interval '1 hour' WHERE plan_id IN (?, ?)", coveredPlanId, partialPlanId);
+    // The first change already belongs to the outline that the applications used.
+    queries.execute("UPDATE location_geometry_change SET changed_at = changed_at - interval '2 hours' WHERE location_id = ?", neighborId);
+
+    // Growing and then shrinking the block changes neither result.
+    String grown = box(-74.995, 4, -74.99, 4.01);
+    String shrunk = box(-74.9931, 4, -74.99, 4.01);
+    long revision = 1;
+    for (String outline : List.of(grown, shrunk)) {
+      reshape("blocks", neighborId, outline, revision++).andExpect(status().isOk());
+      for (var before : List.of(covered, partial)) {
+        var after = coverage(before.get("planId").asLong());
+        assertThat(after.get("usesPreviousOutline").asBoolean()).isTrue();
+        for (String value : List.of("blockHectares", "coveredHectares", "pendingHectares", "coveredGeometry", "pendingGeometry")) {
+          assertThat(after.get(value)).as(value).isEqualTo(before.get(value));
+        }
+      }
+    }
+
+    // Work recorded over the new outline, or a plan without work, uses the current one.
+    double currentHectares = coverage(insertPlan(neighborId)).get("blockHectares").asDouble();
+    assertThat(currentHectares).isGreaterThan(covered.get("blockHectares").asDouble());
+    insertApplication(partialPlanId, neighborId, closedBox(-74.993, 4, -74.992, 4.01), "now() + interval '1 hour'");
+    assertThat(coverage(partialPlanId).get("blockHectares").asDouble()).isEqualTo(currentHectares);
+    assertThat(coverage(partialPlanId).get("usesPreviousOutline").asBoolean()).isFalse();
   }
 
   @Test
@@ -192,6 +223,9 @@ class LocationGeometryPostgresTest {
 
     assertThat(queries.value("SELECT location_name FROM location_geometry_change WHERE location_type = 'ROW' AND location_id = ?",
       String.class, rowId)).isEqualTo("S-1");
+    assertThat(history(worker, "rows", rowId).at("/0/reason").asText()).isEqualTo("Medición con GPS");
+    mvc.perform(get("/api/v1/rows/" + rowId + "/geometry-changes").with(login(stranger))).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/blocks/" + rowId + "0000/geometry-changes").with(login(worker))).andExpect(status().isNotFound());
   }
 
   @ParameterizedTest
@@ -201,6 +235,26 @@ class LocationGeometryPostgresTest {
   void reshapeRejectsMissingValues(String body) throws Exception {
     mvc.perform(put("/api/v1/blocks/" + blockId + "/geometry").with(login(supervisor)).with(csrf())
       .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+  }
+
+  private long insertPlan(long blockId) {
+    long analysisId = queries.insert("INSERT INTO soil_analysis(created_by, block_id, sampled_on, details) VALUES (?, ?, DATE '2026-01-10', '{}')", supervisor.id(), blockId);
+    return queries.insert("""
+      INSERT INTO fertilization_plan(block_id, analysis_id, details, total_quantity, status, created_by) VALUES (?, ?, '{}', 10, 'APPROVED', ?)
+      """, blockId, analysisId, supervisor.id());
+  }
+
+  private void insertApplication(long planId, long blockId, String zone, String createdAt) {
+    long eventId = queries.insert("""
+      INSERT INTO field_event(event_type, occurred_at, created_by_user_id, block_id) VALUES ('FERTILIZER_APPLICATION', now(), ?, ?)
+      """, supervisor.id(), blockId);
+    queries.execute("INSERT INTO fertilization_application(plan_id, event_id, quantity, details, created_by, created_at) VALUES (?, ?, 5, ?, ?, " + createdAt + ")",
+      planId, eventId, "{\"coverageGeometry\":{\"type\":\"Polygon\",\"coordinates\":" + zone + "}}", supervisor.id());
+  }
+
+  private JsonNode coverage(long planId) throws Exception {
+    return json.readTree(mvc.perform(get("/api/v1/fertilization/plans/" + planId + "/coverage").with(login(worker)))
+      .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
   }
 
   private AuthDtos.User createUser(String name) {

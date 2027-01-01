@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.function.LongFunction;
 
 /**
  * Changes the outline of a field, block or row. Stored areas, lengths and records stay as they are.
@@ -106,18 +107,21 @@ public class LocationReshapeService {
   }
 
   public List<Change> listFieldChanges(long fieldId) {
-    access.require(access.fieldFarm(fieldId), false);
-    return changes.findChanges(LocationType.FIELD, fieldId);
+    return listChanges(LocationType.FIELD, fieldId, access::fieldFarm);
   }
 
   public List<Change> listBlockChanges(long blockId) {
-    access.require(access.blockFarm(blockId), false);
-    return changes.findChanges(LocationType.BLOCK, blockId);
+    return listChanges(LocationType.BLOCK, blockId, access::blockFarm);
   }
 
   public List<Change> listRowChanges(long rowId) {
-    access.require(access.rowFarm(rowId), false);
-    return changes.findChanges(LocationType.ROW, rowId);
+    return listChanges(LocationType.ROW, rowId, access::rowFarm);
+  }
+
+  // The changes keep their farm, so they can still be read after the place is deleted.
+  private List<Change> listChanges(LocationType type, long locationId, LongFunction<Long> findFarm) {
+    access.require(changes.findFarmId(type, locationId).orElseGet(() -> findFarm.apply(locationId)), false);
+    return changes.findChanges(type, locationId);
   }
 
   private void requireNeighbors(Block block, Polygon outline) {
@@ -129,7 +133,7 @@ public class LocationReshapeService {
     }
   }
 
-  // The coverage of past applications is calculated over the block outline, so it must still contain their zones.
+  // Recorded fertilization zones stay inside the block where the work was done.
   private void requireContents(Block block, Polygon outline) {
     for (var row : rows.findByBlock_Id(block.getId())) {
       if (LocationGeometry.leavesOutMore(outline, block.getGeom(), row.getGeom())) {

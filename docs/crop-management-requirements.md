@@ -207,7 +207,9 @@ Crop and variety catalogs and regional calendars are managed from **Configuraci�
 In **Catálogo agrícola**, an administrator, supervisor or agronomist can change the
 name of a crop or variety and deactivate it. The code never changes. Each change
 keeps the previous and new values, its author and its date. Blocks, cycles and
-material lots already saved keep the name they had. An inactive crop or variety is
+material lots already saved keep the name they had. The harvest forecast and the
+nutrient profiles recognize the previous and new names as the same crop, so create
+another entry for a different crop instead of renaming one. An inactive crop or variety is
 not offered in new blocks, cycles or calendar rules, and the API rejects it with 400.
 An open cycle can still receive material of its own crop. An edit made over an
 outdated copy returns 409.
@@ -227,7 +229,7 @@ New blocks are checked against the field and its blocks:
 - The outline needs one ring that does not cross itself. Otherwise the API returns 400.
 - A block that leaves its field returns 400. A block that overlaps another block of
   the field returns 409 and names it. Blocks can share a border, with a tolerance
-  of about two centimeters.
+  of about 17 centimeters that covers coordinates rounded to six decimals.
 - A code already used by another block of the field returns 409. Row codes follow
   the same rule inside their block. Upper and lower case and outer spaces do not
   make a code different.
@@ -244,14 +246,19 @@ The form edits the coordinates and asks for a reason:
 - The same outline rules apply. A block cannot leave its field or overlap another
   block, and a row cannot leave its block. A field cannot leave out its blocks, nor a
   block its rows.
-- The map calculates fertilization coverage over the current outline. A block
-  therefore cannot leave out a zone already recorded by an application.
+- The coverage of a fertilization plan uses the outline that the block had at its
+  last application, and the plan says so when the outline changed later. A plan or
+  occurrence without applications uses the current outline. A block cannot leave out
+  a zone already recorded by an application.
+- Recorded inspection focuses keep their point, even if it ends outside the new
+  outline or line. The next visit must mark them over the new location.
 - A place that was already outside or overlapping can be corrected in steps. A change
   is rejected only if it increases the part that is outside or overlapping.
 - An edit made over an outdated copy returns 409. Sending the saved outline again
   adds no change.
 
-The changes remain stored if the place is later deleted. Demo places have no
+The changes remain stored if the place is later deleted, and the members of the farm
+can still read them through the API with the id of the place. Demo places have no
 coordinates, so the demo does not offer this action.
 
 | Method | Endpoint | Purpose |

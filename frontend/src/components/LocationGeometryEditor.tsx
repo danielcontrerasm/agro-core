@@ -47,7 +47,7 @@ export default function LocationGeometryEditor({ target, onClose }: { target: Lo
 
   return <Modal title={title} onClose={() => !busy && onClose()}><form className="form-stack" onSubmit={submit}>
     <p><strong>{name}</strong></p>
-    <Notice>Solo cambia la ubicación en el mapa. {measure ? `Se conservan ${measure} y los registros guardados.` : 'Los registros guardados se conservan.'}{resource === 'blocks' && ' La cobertura de fertilización del mapa se calcula con el nuevo contorno.'}</Notice>
+    <Notice>Solo cambia la ubicación en el mapa. {measure ? `Se conservan ${measure} y los registros guardados.` : 'Los registros guardados se conservan.'}{resource === 'blocks' && ' La cobertura de fertilización de las aplicaciones anteriores conserva el contorno que tenían.'}{resource !== 'fields' && ' Los focos de inspección conservan su punto y pueden quedar fuera; en la próxima visita, márcalos sobre la nueva ubicación.'}</Notice>
     <label>Coordenadas {resource === 'rows' ? 'de la línea' : 'del polígono'}<textarea name="coordinates" rows={6} required defaultValue={JSON.stringify(place.geom?.coordinates)} /><small>Formato JSON en orden [longitud, latitud].</small></label>
     <label>Motivo<textarea name="reason" required maxLength={2000} rows={2} /></label>
     {changes.length > 0 && <div className="instructions"><h4>Cambios del contorno</h4><ul>{changes.map(change => <li key={change.id}>
