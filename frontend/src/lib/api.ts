@@ -1,4 +1,4 @@
-import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
+import type { Profile, Farm, Field, Block, Row, Member, MemberAccessAction, MemberChange, DiseaseLayer, AnalyticsLayer, DashboardAnalytics, Task } from './types';
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
@@ -127,6 +127,10 @@ export const api = {
   me: () => request<Profile>('/auth/me'),
   login: async (email: string, password: string) => { const profile = await request<Profile>('/auth/login', 'POST', { email, password }); csrf = undefined; return profile; },
   register: (name: string, email: string, password: string) => request('/auth/register', 'POST', { name, email, password }),
+  // The server renews the session and its CSRF token.
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    await request<void>('/auth/password', 'PUT', { currentPassword, newPassword }); csrf = undefined;
+  },
   logout: async () => { await request('/auth/logout', 'POST'); csrf = undefined; },
   farms: () => request<Farm[]>('/farms'), fields: () => request<Field[]>('/fields'),
   blocks: () => request<Block[]>('/blocks'), rows: () => request<Row[]>('/rows'),
@@ -154,6 +158,10 @@ export const api = {
   geometryChanges: (resource: LocationResource, id: number) => request<GeometryChange[]>(`/${resource}/${id}/geometry-changes`),
   remove: (resource: string, id: number) => request(`/${resource}/${id}`, 'DELETE'),
   members: (farmId: number) => request<Member[]>(`/farms/${farmId}/members`),
+  team: (farmId: number) => request<Member[]>(`/farms/${farmId}/members?includeSuspended=true`),
+  changeMemberAccess: (farmId: number, userId: number, action: MemberAccessAction) => request<Member>(`/farms/${farmId}/members/${userId}/${action}`, 'POST'),
+  memberChanges: (farmId: number, beforeId?: number) => request<{ entries: MemberChange[]; nextBeforeId: number | null }>(
+    `/farms/${farmId}/members/changes${beforeId ? `?beforeId=${beforeId}` : ''}`),
   assign: (farmId: number, email: string, role: string) => request<Member>(`/farms/${farmId}/members`, 'PUT', { email, role }),
   disease: (farmId: number) => request<DiseaseLayer>(`/map/rows/disease?farmId=${farmId}`),
   analyticsMap: (farmId: number, layer = 'conditions') => request<AnalyticsLayer>(`/analytics/map?farmId=${farmId}&layer=${layer}`),

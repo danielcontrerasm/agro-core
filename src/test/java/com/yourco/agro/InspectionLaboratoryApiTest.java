@@ -88,7 +88,7 @@ class InspectionLaboratoryApiTest {
         (1, 'Operario', 'worker@example.com', 'hash'), (2, 'Supervisora', 'supervisor@example.com', 'hash'),
         (3, 'Otra finca', 'foreign@example.com', 'hash'), (4, 'Administradora', 'admin@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN'), (10, 4, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (20, 3, 'ADMIN'), (10, 4, 'ADMIN')");
     queries.execute("""
       INSERT INTO phytosanitary_inspection (id, block_id, problem_code, inspected_at, inspected_plants,
         affected_plants, affected_area_ha, symptoms, severity_percent, severity_method, next_visit, created_by_user_id)

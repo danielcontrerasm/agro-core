@@ -74,7 +74,7 @@ class IrrigationApiTest {
     queries.execute("INSERT INTO farm VALUES(10,'North'),(20,'South')"); queries.execute("INSERT INTO field VALUES(11,10),(21,20)");
     queries.execute("INSERT INTO block(id,field_id,area_ha) VALUES(12,11,28),(15,11,18),(22,21,10)");
     queries.execute("INSERT INTO app_user(id,name,email,password_hash) VALUES(1,'Worker','worker@test.local','hash'),(2,'Manager','manager@test.local','hash'),(3,'Other','other@test.local','hash')");
-    queries.execute("INSERT INTO farm_membership VALUES(10,1,'WORKER'),(10,2,'ADMIN'),(10,3,'WORKER')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES(10,1,'WORKER'),(10,2,'ADMIN'),(10,3,'WORKER')");
     queries.execute("INSERT INTO sensor_device(id,farm_id,block_id,name,device_key) VALUES(31,10,12,'Moisture','sensor-1'),(32,20,22,'Foreign','sensor-2')");
   }
   private ResultActions postAs(String path,Object payload,long user) throws Exception { return mvc.perform(post("/api/v1/irrigation/"+path).with(authentication(login(user))).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))); }
@@ -499,7 +499,7 @@ class IrrigationApiTest {
     // Boxed Long ids above 127 are distinct objects, so the farm checks must compare values.
     queries.execute("INSERT INTO farm VALUES(500,'Large ids')"); queries.execute("INSERT INTO field VALUES(501,500)");
     queries.execute("INSERT INTO block(id,field_id,area_ha) VALUES(502,501,30),(503,501,30)");
-    queries.execute("INSERT INTO farm_membership VALUES(500,2,'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES(500,2,'ADMIN')");
     queries.execute("INSERT INTO sensor_device(id,farm_id,block_id,name,device_key) VALUES(504,500,503,'Moisture large','sensor-500')");
     created("infrastructure",Map.of("farmId",500,"blockId",502,"assetType","PUMP","code","P-500","status","ACTIVE"),2);
     var first=new HashMap<>(sector()); first.put("blockId",502);

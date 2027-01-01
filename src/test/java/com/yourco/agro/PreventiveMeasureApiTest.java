@@ -72,7 +72,7 @@ class PreventiveMeasureApiTest {
     queries.execute("INSERT INTO field VALUES (11, 10), (21, 20)");
     queries.execute("INSERT INTO block(id, field_id, code) VALUES (12, 11, 'A'), (22, 21, 'B')");
     queries.execute("INSERT INTO app_user(id, name, email, password_hash) VALUES (1, 'Worker', 'worker@example.com', 'hash'), (2, 'Manager', 'manager@example.com', 'hash')");
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN'), (20, 2, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN'), (20, 2, 'ADMIN')");
   }
 
   @Test

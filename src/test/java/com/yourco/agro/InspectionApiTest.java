@@ -74,7 +74,7 @@ class InspectionApiTest {
     queries.execute("INSERT INTO block(id, field_id, area_ha) VALUES (12, 11, 28), (15, 11, 18), (22, 21, 10)");
     queries.execute("INSERT INTO row_line VALUES (13, 12), (16, 15), (23, 22)");
     queries.execute("INSERT INTO app_user(id, name, email, password_hash) VALUES (1, 'Worker', 'worker@example.com', 'hash'), (2, 'Manager', 'manager@example.com', 'hash')");
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'ADMIN')");
   }
 
   private Map<String, Object> payload() {

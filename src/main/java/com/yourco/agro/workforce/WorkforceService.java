@@ -97,7 +97,7 @@ public class WorkforceService {
       throw uniqueViolation(exception, "Ya existe una cuadrilla con ese nombre.");
     }
     requireUpdated(updated, "La cuadrilla cambió. Actualiza los datos antes de volver a editarla.");
-    crewMembers.deleteCrewMembers(farmId, id);
+    crewMembers.deleteActiveCrewMembers(farmId, id);
     addCrewMembers(farmId, id, memberIds);
     return new Crew(id, name, memberIds, request.version() + 1);
   }

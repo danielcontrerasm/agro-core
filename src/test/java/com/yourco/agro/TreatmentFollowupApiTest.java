@@ -94,7 +94,7 @@ class TreatmentFollowupApiTest {
         (1, 'Operario', 'worker@example.com', 'hash'), (2, 'Supervisora', 'supervisor@example.com', 'hash'),
         (3, 'Agrónoma', 'agronomist@example.com', 'hash'), (4, 'Otro administrador', 'foreign@example.com', 'hash')
       """);
-    queries.execute("INSERT INTO farm_membership VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (10, 3, 'ADMIN'), (20, 4, 'ADMIN')");
+    queries.execute("INSERT INTO farm_membership(farm_id, user_id, role) VALUES (10, 1, 'WORKER'), (10, 2, 'SUPERVISOR'), (10, 3, 'ADMIN'), (20, 4, 'ADMIN')");
     queries.execute("""
       INSERT INTO inventory_product(id, farm_id, code, name, category, unit, minimum) VALUES
         (101, 10, 'QA', 'Insumo QA', 'Fitosanitario', 'kg', 0),

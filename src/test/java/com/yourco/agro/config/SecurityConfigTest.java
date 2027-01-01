@@ -2,6 +2,7 @@ package com.yourco.agro.config;
 
 import com.yourco.agro.auth.AuthController;
 import com.yourco.agro.auth.UserService;
+import com.yourco.agro.auth.UserSessions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -15,7 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(AuthController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, UserSessions.class})
 class SecurityConfigTest {
   @Autowired MockMvc mvc;
   @MockBean UserService users;

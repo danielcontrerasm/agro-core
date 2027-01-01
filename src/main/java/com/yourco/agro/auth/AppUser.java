@@ -31,6 +31,8 @@ public class AppUser {
     this.passwordHash = passwordHash;
   }
 
+  Long id() { return id; }
+
   String passwordHash() { return passwordHash; }
 
   AuthDtos.User toDto() { return new AuthDtos.User(id, name, email); }
