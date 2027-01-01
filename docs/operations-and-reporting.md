@@ -95,6 +95,23 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 
 Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días.
 
+**Carga con varios años de historial**
+
+Medición del 31 de diciembre de 2026 con una finca sintética de 40 bloques. Cada bloque suma por año 24 cosechas, 24 inspecciones, 52 lecturas de humedad, un ciclo con tres jornadas de siembra, dos análisis de suelo, seis planes de fertilización y 12 aplicaciones.
+
+| Consulta | Consultas SQL | Mediana con 1 año | Mediana con 5 años | Respuesta con 1 año | Respuesta con 5 años |
+| --- | --- | --- | --- | --- | --- |
+| `/planting` | 11 | 60 ms | 69 ms | 77 kB | 381 kB |
+| `/fertilization` | 12 | 70 ms | 223 ms | 325 kB | 1.633 kB |
+| `/inspections` | 2 | 39 ms | 120 ms | 657 kB | 3.290 kB |
+| `/monitoring-records` | 47 | 153 ms | 247 ms | 1.842 kB | 9.218 kB |
+| `/analytics/map` | 11 | 72 ms | 208 ms | 87 kB | 87 kB |
+
+- El número de consultas no crece con los años. En `/monitoring-records` depende de los bloques y campos que aparecen en los registros, porque se cargan uno por uno.
+- Los tamaños son del JSON sin comprimir. Con gzip, `/monitoring-records` baja a unos 259 kB, aunque el servidor y el navegador procesan el JSON completo.
+- Los tiempos son la mediana de cinco solicitudes con MockMvc y PostGIS 16 en un portátil Apple M3 que ejecutaba otras pruebas a la vez. Incluyen SQL y JSON, no la red. Sirven para comparar, no como tiempos de producción.
+- [La prueba](../src/test/java/com/yourco/agro/AnalyticsLoadPostgresTest.java) repite la medición, escribe los valores en su salida y falla si una consulta supera su límite.
+
 ![Mockup · Resumen y comparación de indicadores](<mockups/16_Reportes_y_analitica.png>)
 
 **Funciones probadas**
