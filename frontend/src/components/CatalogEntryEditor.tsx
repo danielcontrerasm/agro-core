@@ -55,7 +55,7 @@ export default function CatalogEntryEditor({ crop, variety, onSaved, onClose }: 
 
   const entryChanges = changes.filter(change => change.varietyId === varietyId);
   return <Modal title={variety ? 'Editar variedad' : 'Editar cultivo'} onClose={() => !busy && onClose()}><form className="form-stack" onSubmit={submit}>
-    <Notice>Los bloques, ciclos y materiales guardados conservan el nombre que tenían. Al desactivar, la opción deja de aparecer en los registros nuevos y los ciclos abiertos continúan.</Notice>
+    <Notice>Cambia el nombre solo si es {variety ? 'la misma variedad' : 'el mismo cultivo'}: los perfiles nutricionales{variety ? '' : ' y la proyección de cosecha'} unen el nombre anterior y el nuevo. Los bloques, ciclos y materiales guardados conservan el nombre que tenían. Al desactivar, la opción deja de aparecer en los registros nuevos y los ciclos abiertos continúan.</Notice>
     <label>Código interno<input value={entry.code} disabled /></label>
     <label>Nombre visible<input name="name" required maxLength={150} defaultValue={entry.name} /></label>
     <label>Estado<select name="state" defaultValue={entry.active ? 'active' : 'inactive'}><option value="active">Activo</option><option value="inactive">Inactivo</option></select></label>

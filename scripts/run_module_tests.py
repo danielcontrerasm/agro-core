@@ -75,7 +75,7 @@ MODULES = {
     },
     "campos": {
         "code": ["farm", "geo", "catalog"],
-        "tests": ["FarmLocation*", "CropCatalog*", "LocationGeometry*", "GeometryJson*", "AgriculturalApiTest"],
+        "tests": ["FarmLocation*", "CropCatalog*", "CropNames*", "LocationGeometry*", "GeometryJson*", "AgriculturalApiTest"],
         "walkthroughs": ["campos", "centro-agronomico"],
         "guides": ["docs/crop-management-requirements.md"],
         "tasks": ["FIN"],

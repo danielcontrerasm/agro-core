@@ -1,13 +1,19 @@
 package com.yourco.agro.monitoring;
 
 import com.yourco.agro.auth.FarmAccess;
+import com.yourco.agro.catalog.CropCatalogChangeRepository;
+import com.yourco.agro.catalog.CropNames;
 import com.yourco.agro.farm.FarmBusinessDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static java.time.DayOfWeek.MONDAY;
@@ -19,12 +25,14 @@ public class HarvestForecastService {
   private final FarmAccess access;
   private final CropMonitoringRecordRepository records;
   private final HarvestForecastRepository forecasts;
+  private final CropCatalogChangeRepository cropChanges;
 
   public HarvestForecastService(FarmAccess access, CropMonitoringRecordRepository records,
-                                HarvestForecastRepository forecasts) {
+                                HarvestForecastRepository forecasts, CropCatalogChangeRepository cropChanges) {
     this.access = access;
     this.records = records;
     this.forecasts = forecasts;
+    this.cropChanges = cropChanges;
   }
 
   @Transactional(readOnly = true)
@@ -38,9 +46,11 @@ public class HarvestForecastService {
   public Set<HarvestSeries> findSeriesHarvestedLastWeek() {
     var currentMonday = FarmBusinessDate.today().with(previousOrSame(MONDAY));
     var series = new LinkedHashSet<HarvestSeries>();
+    Map<Long, CropNames> namesByFarm = new HashMap<>();
     for (var row : records.findHarvestSeries(currentMonday.minusWeeks(1), currentMonday.minusDays(1))) {
+      var names = namesByFarm.computeIfAbsent(row.getFarmId(), this::findNames);
       // Several spellings of the same crop belong to one series.
-      HarvestCrop.find(row.getCrop())
+      findCrop(row.getCrop(), names)
         .filter(crop -> ProductionRecordRules.YIELD_UNITS.contains(row.getYieldUnit()))
         .ifPresent(crop -> series.add(new HarvestSeries(row.getFarmId(), crop, row.getYieldUnit())));
     }
@@ -56,7 +66,7 @@ public class HarvestForecastService {
   private HarvestForecastResponse calculate(HarvestSeries series) {
     var currentMonday = FarmBusinessDate.today().with(previousOrSame(MONDAY));
     var historyThrough = currentMonday.minusDays(1);
-    var dailyHarvest = records.findDailyHarvest(series.farmId(), series.crop().names, series.yieldUnit(),
+    var dailyHarvest = records.findDailyHarvest(series.farmId(), findSeriesNames(series), series.yieldUnit(),
       currentMonday.minusWeeks(HISTORY_WEEKS), historyThrough);
 
     var weeklyTotals = new HashMap<LocalDate, Double>();
@@ -66,5 +76,24 @@ public class HarvestForecastService {
     }
     return HarvestForecaster.forecast(series.farmId(), series.crop().label, series.yieldUnit(),
       historyThrough, weeklyTotals);
+  }
+
+  private CropNames findNames(long farmId) {
+    return new CropNames(cropChanges.findRenames(farmId));
+  }
+
+  /** A renamed crop stays in the series of its last known name. */
+  private static Optional<HarvestCrop> findCrop(String name, CropNames names) {
+    return HarvestCrop.find(name).or(() -> names.findOtherCropNames(name).stream()
+      .map(HarvestCrop::find).flatMap(Optional::stream).findFirst());
+  }
+
+  private List<String> findSeriesNames(HarvestSeries series) {
+    var names = findNames(series.farmId());
+    var seriesNames = new ArrayList<>(series.crop().names);
+    names.findRenamedCropNames().stream()
+      .filter(name -> !seriesNames.contains(name) && findCrop(name, names).filter(series.crop()::equals).isPresent())
+      .forEach(seriesNames::add);
+    return seriesNames;
   }
 }

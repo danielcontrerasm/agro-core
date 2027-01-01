@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
 import com.yourco.agro.farm.FarmBusinessDate;
+import com.yourco.agro.monitoring.HarvestForecastService;
 import com.yourco.agro.persistence.JpaSql;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +46,7 @@ class CropCatalogPostgresTest {
   @Autowired ObjectMapper json;
   @Autowired JpaSql queries;
   @Autowired UserService users;
+  @Autowired HarvestForecastService forecasts;
 
   private AuthDtos.User agronomist;
   private AuthDtos.User worker;
@@ -176,6 +181,56 @@ class CropCatalogPostgresTest {
   }
 
   @Test
+  void aRenamedCropKeepsItsHarvestsInTheForecastOfItsFarm() throws Exception {
+    long blockId = insertBlock();
+    long otherFarmId = queries.insert("INSERT INTO farm(name) VALUES ('Otra finca QA')");
+    try {
+      long otherFieldId = queries.insert("INSERT INTO field(farm_id, name, geom) SELECT ?, name, geom FROM field WHERE id = ?", otherFarmId, fieldId);
+      long otherBlockId = queries.insert("INSERT INTO block(field_id, code, geom) SELECT id, 'U-B', geom FROM field WHERE id = ?", otherFieldId);
+      var lastSunday = FarmBusinessDate.today().with(TemporalAdjusters.previous(DayOfWeek.SUNDAY));
+      insertHarvest(blockId, "Banano", lastSunday.minusWeeks(1));
+      send(agronomist, HttpMethod.PUT, cropPath(), change("Banano de exportación", true, 0)).andExpect(status().isOk());
+      send(agronomist, HttpMethod.PUT, cropPath(), change("Premium", true, 1)).andExpect(status().isOk());
+      insertHarvest(blockId, " premium ", lastSunday);
+      insertHarvest(otherBlockId, "Premium", lastSunday);
+
+      perform(worker, HttpMethod.GET, "/api/v1/analytics/harvest-forecasts?farmId=" + farmId + "&crop=Banano&yieldUnit=kg", null)
+        .andExpect(status().isOk()).andExpect(jsonPath("$.consecutiveWeeks").value(2));
+      perform(worker, HttpMethod.GET, "/api/v1/analytics/harvest-forecasts?farmId=" + farmId + "&crop=platano&yieldUnit=kg", null)
+        .andExpect(status().isOk()).andExpect(jsonPath("$.consecutiveWeeks").value(0));
+      assertThat(forecasts.findSeriesHarvestedLastWeek().toString())
+        .contains("farmId=" + farmId + ", crop=BANANA").doesNotContain("farmId=" + otherFarmId + ",");
+    } finally {
+      queries.execute("DELETE FROM farm WHERE id = ?", otherFarmId);
+    }
+  }
+
+  @Test
+  void aCropRenamedAsTheOtherForecastCropIsNotCountedTwice() throws Exception {
+    long blockId = insertBlock();
+    send(agronomist, HttpMethod.PUT, cropPath(), change("Plátano", true, 0)).andExpect(status().isOk());
+    insertHarvest(blockId, "Plátano", FarmBusinessDate.today().with(TemporalAdjusters.previous(DayOfWeek.SUNDAY)));
+
+    perform(worker, HttpMethod.GET, "/api/v1/analytics/harvest-forecasts?farmId=" + farmId + "&crop=Banano&yieldUnit=kg", null)
+      .andExpect(jsonPath("$.consecutiveWeeks").value(0));
+  }
+
+  @Test
+  void aRenamedCropOrVarietyKeepsItsNutrientProfile() throws Exception {
+    perform(agronomist, HttpMethod.POST, "/api/v1/fertilization/profiles", Map.of("farmId", farmId, "name", "Perfil QA", "crop", "Banano",
+      "variety", "Cavendish", "sampleType", "SOIL", "version", "v1", "source", "Laboratorio QA", "ranges",
+      List.of(Map.of("nutrient", "B", "unit", "MG_KG", "method", "Agua caliente", "lowerBound", 0.5, "upperBound", 1)))).andExpect(status().isCreated());
+    send(agronomist, HttpMethod.PUT, cropPath(), change("Banano de exportación", true, 0)).andExpect(status().isOk());
+    send(agronomist, HttpMethod.PUT, varietyPath(), change("Gran Enano", true, 0)).andExpect(status().isOk());
+    long renamedBlockId = insertBlock();
+    queries.execute("UPDATE block SET crop = 'Banano de exportación', variety = 'Gran Enano' WHERE id = ?", renamedBlockId);
+    long otherBlockId = queries.insert("INSERT INTO block(field_id, code, crop, variety, geom) SELECT id, 'U-B', 'Cacao', 'Gran Enano', geom FROM field WHERE id = ?", fieldId);
+
+    createAnalysis(renamedBlockId).andExpect(jsonPath("$.interpretations[0].status").value("LOW"));
+    createAnalysis(otherBlockId).andExpect(jsonPath("$.interpretations[0].status").value("UNKNOWN"));
+  }
+
+  @Test
   void onlyAgronomicRolesChangeTheCatalogAndOnlyMembersReadIt() throws Exception {
     for (var user : List.of(worker, stranger)) {
       send(user, HttpMethod.PUT, cropPath(), change("Ajeno", true, 0)).andExpect(status().isForbidden());
@@ -203,6 +258,19 @@ class CropCatalogPostgresTest {
       INSERT INTO block(field_id, code, crop, variety, crop_catalog_id, variety_id, geom)
       SELECT id, 'U-A', 'Banano', 'Cavendish', ?, ?, geom FROM field WHERE id = ?
       """, cropId, varietyId, fieldId);
+  }
+
+  private void insertHarvest(long blockId, String crop, LocalDate harvestedOn) {
+    queries.execute("""
+      INSERT INTO crop_monitoring_record(block_id, record_type, recorded_at, created_by_user_id, actual_harvest_date, crop, yield_unit, harvested_quantity)
+      VALUES (?, 'HARVEST', now(), ?, ?, ?, 'kg', 100)
+      """, blockId, agronomist.id(), harvestedOn, crop);
+  }
+
+  private ResultActions createAnalysis(long blockId) throws Exception {
+    return perform(agronomist, HttpMethod.POST, "/api/v1/fertilization/analyses", Map.of("blockId", blockId, "sampleType", "SOIL",
+      "sampledOn", FarmBusinessDate.today(), "laboratory", "Laboratorio QA", "reference", "QA-1", "depthCm", 20,
+      "results", List.of(Map.of("nutrient", "B", "value", 0.4, "unit", "MG_KG", "method", "Agua caliente")))).andExpect(status().isCreated());
   }
 
   private String cropPath() { return "crops/" + cropId; }
