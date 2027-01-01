@@ -1,5 +1,6 @@
 package com.yourco.agro.farm;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -9,6 +10,10 @@ public final class FarmBusinessDate {
   private static final ZoneId COLOMBIA = ZoneId.of("America/Bogota");
 
   private FarmBusinessDate() {}
+
+  public static Clock clock() {
+    return Clock.system(COLOMBIA);
+  }
 
   public static LocalDate from(Instant instant) {
     return instant.atZone(COLOMBIA).toLocalDate();
