@@ -90,6 +90,20 @@ class AuthPasswordPostgresTest {
   }
 
   @Test
+  void changePasswordAcceptsTheShortestAndTheLongestPassword() throws Exception {
+    var current = signIn(email, OLD_PASSWORD);
+    String shortest = "a".repeat(12);
+    String longest = "ñ".repeat(8) + "b".repeat(56);
+
+    assertThat(current.changePassword(OLD_PASSWORD, shortest).statusCode()).isEqualTo(204);
+    assertThat(current.changePassword(shortest, longest).statusCode()).isEqualTo(204);
+
+    assertThat(current.profileStatus()).isEqualTo(200);
+    assertThat(new Browser().login(email, longest).statusCode()).isEqualTo(200);
+    assertThat(new Browser().login(email, shortest).statusCode()).isEqualTo(401);
+  }
+
+  @Test
   void onlyOneOfTwoSimultaneousChangesIsApplied() throws Exception {
     var first = signIn(email, OLD_PASSWORD);
     var second = signIn(email, OLD_PASSWORD);
