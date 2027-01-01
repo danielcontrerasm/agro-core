@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BarChart3, Download, FileText, LayoutGrid, Plus, Receipt, Wallet } from 'lucide-react';
 import { useApp } from '../context';
+import { ApiError } from '../lib/api';
 import { number } from '../lib/domain';
 import { financeApi, financeCategories, financeCategoryLabels, financeSourceLabels, financeTypeLabels, formatCop } from '../lib/costs';
 import type { FinanceCategory, FinanceEntry, FinanceEntryData, FinanceEntryType, FinanceMonth } from '../lib/costs';
@@ -184,7 +185,11 @@ function EntryForm({ editor, initialDate, onSave, onClose }: { editor: EntryEdit
         : await financeApi.createEntry({ farmId, operationId: editor.operationId, entry });
       onSave(saved);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'No se pudo guardar el movimiento.');
+      // The server may have saved the entry even if its answer never arrived.
+      if (failure instanceof ApiError && failure.status === 0) {
+        setError(existing ? 'Se perdió la conexión. Actualiza el periodo y revisa el movimiento antes de corregirlo de nuevo.'
+          : 'Se perdió la conexión. Guarda de nuevo desde este formulario para confirmar si quedó registrado.');
+      } else setError(failure instanceof Error ? failure.message : 'No se pudo guardar el movimiento.');
     } finally { setBusy(false); }
   }
 

@@ -166,6 +166,7 @@ fecha futura que ya estuvieran guardadas.
 **Funciones cubiertas por pruebas**
 
 - Normalizar código, registrar lotes vencidos o próximos a vencer, distinguir saldo físico y disponible, alertar por mínimo, aceptar reintentos idénticos, rechazar reutilización con datos distintos y aplicar permisos. La prueba concurrente verifica que dos retiros simultáneos respeten el saldo. [Pruebas de API](../src/test/java/com/yourco/agro/InventoryApiTest.java)
+- En PostgreSQL, cuatro envíos simultáneos del mismo retiro guardan uno solo, los retiros simultáneos se detienen en el saldo del lote y la suma de movimientos coincide con el saldo. El agrónomo y el trabajador consultan los movimientos sin costos. [Pruebas en PostgreSQL](../src/test/java/com/yourco/agro/InventoryPostgresTest.java)
 - Crear producto y lote, registrar entrada y salida, recargar para verificar saldo de 10 kg y consultar el lote de la salida en el historial. Queda por verificar en navegador la exportación y paginación. [Recorrido con la API local](../frontend/tests/farm-administration-live.spec.ts) · [Resultados](test-results.md) · [Pantallazos y video](qa-evidence/README.md#administración-de-finca)
 
 ![Mockup · Existencias, alertas y movimientos](<mockups/18_Inventario.png>)
@@ -182,6 +183,8 @@ fecha futura que ya estuvieran guardadas.
 **Funciones cubiertas por pruebas**
 
 - Calcular totales mensuales en COP, excluir movimientos de otro mes, obtener el margen por bloque y el gasto por categoría, crear o actualizar presupuesto, repetir un alta sin duplicados, editar con control de versión y rechazar permisos insuficientes, bloque ajeno y categoría incompatible. [Pruebas de API](../src/test/java/com/yourco/agro/FinanceApiTest.java)
+- En PostgreSQL, el mismo envío repetido o simultáneo cuenta un solo gasto, también cuando lo genera una aplicación. Ninguna consulta ni escritura de costos responde a supervisor, agrónomo, trabajador o persona ajena a la finca. [Pruebas en PostgreSQL](../src/test/java/com/yourco/agro/FinancePostgresTest.java)
+- Si se pierde la respuesta al registrar un movimiento, el formulario pide guardar de nuevo y reutiliza el identificador del envío para no duplicarlo. [Playwright con API simulada](../frontend/tests/farm-administration.spec.ts)
 - Registrar un gasto de jornal y un ingreso por venta, definir presupuesto mensual y comprobar ambos movimientos y el presupuesto tras recargar. Queda por verificar la exportación en navegador. [Recorrido con la API local](../frontend/tests/farm-administration-live.spec.ts) · [Resultados](test-results.md) · [Pantallazos y video](qa-evidence/README.md#administración-de-finca)
 
 ![Mockup · Presupuesto y rentabilidad por bloque](<mockups/19_Costos_y_rentabilidad.png>)
