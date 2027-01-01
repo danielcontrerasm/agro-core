@@ -16,6 +16,9 @@ import PhotoGallery from '../components/PhotoGallery';
 import LegacyObservationEditor from '../components/LegacyObservationEditor';
 import FarmMap from '../components/FarmMap';
 import FarmAlertsPanel from '../components/FarmAlertsPanel';
+import AiModelsPanel from '../components/AiModelsPanel';
+import { buildHarvestAlerts, buildMoistureAlerts } from '../lib/farmModels';
+import { useFarmModels } from '../useFarmModels';
 import Fertilization from './Fertilization';
 import Harvest from './Harvest';
 import Irrigation from './Irrigation';
@@ -87,6 +90,11 @@ function AgronomicCenter() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
+  const models = useFarmModels(version);
+  const predictions = [
+    ...buildHarvestAlerts(Array.isArray(models.harvest) ? models.harvest : []),
+    ...buildMoistureAlerts(Array.isArray(models.moisture) ? models.moisture : [], id => data.blocks.find(block => block.id === id)?.code ?? `Bloque ${id}`),
+  ];
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -147,7 +155,8 @@ function AgronomicCenter() {
         </>}
       </Panel>
     </div>
-    <FarmAlertsPanel selectedBlockId={selected} />
+    <FarmAlertsPanel selectedBlockId={selected} predictions={predictions} version={version} />
+    <AiModelsPanel models={models} selectedBlockId={selected} />
     <div className="insights-grid">{guides.map(guide => <Panel key={guide.title}>
       <span className={`stat-icon ${guide.color}`}><guide.icon size={24} /></span>
       <h3 className="insight-title">{guide.title}</h3><p className="insight-description">{guide.description}</p>

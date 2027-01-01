@@ -21,6 +21,7 @@ class HarvestForecasterTest {
     var response = forecast(totals);
     assertThat(response.consecutiveWeeks()).isEqualTo(3);
     assertThat(response.requiredWeeks()).isEqualTo(4);
+    assertThat(response.recentWeeklyAverage()).isNull();
     assertThat(response.weeks()).isEmpty();
 
     totals.remove(MONDAY.minusWeeks(1));
@@ -34,6 +35,7 @@ class HarvestForecasterTest {
     totals.put(MONDAY, 999.0);
     var response = forecast(totals);
     assertThat(response.historyThrough()).isEqualTo(LocalDate.of(2026, 12, 27));
+    assertThat(response.recentWeeklyAverage()).isEqualTo(15.0);
     assertThat(response.weeks()).hasSize(7);
     for (int i = 0; i < 7; i++) {
       var week = response.weeks().get(i);

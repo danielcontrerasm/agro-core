@@ -7,12 +7,14 @@ cada módulo. Incluye los términos de machine learning con ejemplos del propio 
 
 ## 1. Conclusiones
 
-1. **Las alertas y recomendaciones del centro de IA no usan hoy ningún modelo entrenado.** Salen
-   de reglas que comparan registros de la finca con límites configurados. El propio panel lo
-   advierte.
-2. **Solo un pronóstico trabaja con datos de la finca**: el selector de cosecha. Elige entre
-   cuatro cálculos estadísticos y guarda sus resultados.
-3. **Cuatro modelos se pueden probar en la aplicación, pero están aislados.** Ninguno guarda
+1. **La mayoría de las alertas del centro de IA salen de reglas.** Comparan registros de la finca
+   con límites configurados. Dos tipos usan una estimación y llevan la etiqueta «Predicción»: el
+   cambio de cosecha y la humedad que bajaría de su límite.
+2. **El selector de cosecha es el único pronóstico operativo con datos de la finca.** Elige entre
+   cuatro cálculos estadísticos y guarda sus resultados. El modelo de humedad también puede leer el
+   sensor de un sector, pero es experimental.
+3. **Los modelos se ven en el panel «Modelos de IA» del centro.** Sin datos muestran un ejemplo
+   rotulado y lo que falta. Cuatro se pueden probar en simuladores. Ninguno de estos guarda
    resultados ni modifica tareas, alertas o planes.
 4. **Dos comparaciones cambiaron decisiones.** S1 llevó a incluir el promedio estacional en el
    selector. EVA descartó las estadísticas municipales como base del pronóstico.
@@ -46,6 +48,12 @@ recomendaciones» aplica estas reglas ([código](../../frontend/src/lib/farmAler
 | Posible deficiencia | El último análisis del bloque tiene un nutriente bajo el rango de referencia | Nutriente y valor medido | Revisar | Revisar con el agrónomo y preparar un plan |
 | Humedad bajo el rango | La lectura o el sensor están por debajo del límite del sector | Última lectura y límite | Alta | Verificar en campo y programar un turno |
 | Déficit hídrico | El último balance del sector registra un déficit mayor que cero | Déficit en mm | Revisar | Comparar con la humedad y ajustar el turno |
+| Cambio de cosecha (predicción) | La próxima semana se aparta del promedio de las últimas cuatro más que el MAE y al menos un 10 %, con 8 semanas validadas | Cantidad prevista, promedio y error | Revisar | Confirmar en campo y revisar cuadrillas, cajas y transporte |
+| Humedad prevista bajo el límite (predicción) | El sector está dentro del límite y la estimación a 7 días cae por debajo más que el error del modelo | Estimación, límite y lectura | Revisar | Medir de nuevo en campo |
+
+La humedad solo se estima si el sector tiene un sensor con VWC y temperatura del suelo dentro de los
+rangos de entrenamiento. Usa la última lectura como si fuera la media semanal y no recibe ET₀, lluvia
+ni presión de vapor. El modelo **no está validado a campo abierto**.
 
 **Ejemplo sanitario.** El plan fija un umbral de 15 %. Una visita halla 9 plantas afectadas de
 50. La incidencia es 100 × 9 / 50 = 18 %, se cumple 18 ≥ 15 y aparece una alerta de prioridad
@@ -59,7 +67,7 @@ alta. No interviene ninguna predicción: el valor ya fue observado.
   B2», «32 m³ necesarios» y «11 % por debajo» están escritos en el
   [código](../../frontend/src/pages/Dashboard.tsx) y ningún modelo los calcula. Conviene
   rotularlos como ejemplo antes de enseñar la demostración. Con una finca conectada, la tarjeta
-  dice «Sin análisis automático disponible».
+  enlaza al centro agronómico.
 
 **Por qué las reglas son una buena base.** Son explicables, no requieren entrenamiento y el
 agrónomo controla el límite. Su limitación es que reaccionan cuando el problema ya se midió. Un
@@ -96,7 +104,8 @@ nutricional de la finca. Las guías del centro agronómico son texto informativo
 
 ## 5. Cómo podrían alimentar el centro de IA
 
-**Esto es una propuesta. Nada de esta tabla está construido.**
+**Construido:** la alerta de cosecha, el orden de visitas por margen (en la tarjeta del modelo) y una
+versión experimental de la alerta de humedad a 7 días. Lo demás es una propuesta.
 
 | Modelo | Alerta o recomendación posible | Condición para activarla |
 | --- | --- | --- |
@@ -113,9 +122,8 @@ Reglas comunes para cualquier alerta predictiva:
 4. Sugerir una revisión. Las dosis y los tratamientos requieren un plan revisado.
 5. Guardar la predicción y lo que ocurrió, para medir aciertos y falsas alarmas.
 
-**Orden recomendado.** Primero, comparar los pronósticos de cosecha ya guardados con lo cosechado,
-porque no requiere entrenar. Después, la alerta de caída de cosecha y el orden de visitas por
-margen. La foto y la humedad esperan datos nuevos.
+**Orden recomendado.** Lo siguiente es comparar los pronósticos de cosecha ya guardados con lo cosechado,
+porque no requiere entrenar. La foto y la humedad esperan datos nuevos.
 
 ## 6. Términos de machine learning en contexto
 

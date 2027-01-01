@@ -1,4 +1,4 @@
-import { farmDay } from './farm-business-date';
+import { farmDay } from './farm-business-date.ts';
 
 export const productionUnits = [
   { value: 'kg', label: 'Kilogramos (kg)' },
@@ -28,6 +28,7 @@ export type HarvestForecast = {
   historyThrough: string;
   consecutiveWeeks: number;
   requiredWeeks: number;
+  recentWeeklyAverage?: number | null;
   weeks: {
     weekStart: string;
     weekEnd: string;
@@ -37,6 +38,22 @@ export type HarvestForecast = {
     validationWeeks: number;
   }[];
 };
+
+export type HarvestSeries = Pick<HarvestForecast, 'crop' | 'yieldUnit'>;
+
+const forecastCropNames = { Banano: ['banana', 'banano'], Plátano: ['plantain', 'platano', 'plátano'] };
+export const forecastCrops = Object.keys(forecastCropNames);
+
+/** The crop and unit combinations that Harvest AI can project, in the order of the records. */
+export function findHarvestSeries(records: Pick<ProductionRecord, 'crop' | 'yieldUnit'>[]): HarvestSeries[] {
+  const series = new Map<string, HarvestSeries>();
+  for (const { crop: name, yieldUnit } of records) {
+    const normalized = name?.trim().toLowerCase() ?? '';
+    const crop = Object.entries(forecastCropNames).find(([, aliases]) => aliases.includes(normalized))?.[0];
+    if (crop && productionUnits.some(unit => unit.value === yieldUnit)) series.set(`${crop}:${yieldUnit}`, { crop, yieldUnit });
+  }
+  return [...series.values()];
+}
 
 export type ProductionRecord = {
   id: number;

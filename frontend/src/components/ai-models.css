@@ -1,0 +1,12 @@
+.ai-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; margin-top: 12px; }
+.ai-model { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 12px; font-size: 14px; }
+.ai-model p, .ai-model h4 { margin: 0; }
+.ai-model header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ai-model h4 { flex: 1; min-width: 150px; font-size: 15px; }
+.ai-model small { font-size: 12px; }
+.ai-model footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.ai-model-result, .ai-model-example { display: grid; gap: 6px; justify-items: start; padding: 12px; border-radius: 8px; background: #f0f7ee; }
+.ai-model-result ol { margin: 0; padding-left: 20px; }
+.ai-model-example { border: 1px dashed #9aa89a; background: transparent; }
+.ai-models-panel { margin: 12px 0; }
+.farm-alert-sources { display: grid; gap: 4px; margin: 8px 0; padding-left: 20px; font-size: 14px; }

@@ -3,14 +3,10 @@ import { ChartNoAxesCombined } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { number } from '../lib/domain';
-import { productionUnits, type HarvestForecast, type ProductionRecord, type ProductionUnit } from '../lib/production';
+import { findHarvestSeries, forecastCrops, productionUnits, type HarvestForecast, type HarvestSeries, type ProductionRecord, type ProductionUnit } from '../lib/production';
 import HarvestSimulationDialog from './HarvestSimulationDialog';
 import './harvest-forecast.css';
 
-const cropNames = {
-  Banano: ['banana', 'banano'],
-  Plátano: ['plantain', 'platano', 'plátano'],
-};
 const methods = {
   MOVING_AVERAGE: 'Promedio móvil',
   LAST_WEEK: 'Última semana',
@@ -20,22 +16,9 @@ const methods = {
 const shortDate = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('es-CO', { dateStyle: 'long', timeZone: 'UTC' });
 
-type Selection = Pick<HarvestForecast, 'crop' | 'yieldUnit'>;
-
-function initialSelection(records: ProductionRecord[]): Selection {
-  for (const record of records) {
-    const name = record.crop?.trim().toLowerCase() ?? '';
-    const [crop] = Object.entries(cropNames).find(([, aliases]) => aliases.includes(name)) ?? [];
-    if (crop && productionUnits.some(unit => unit.value === record.yieldUnit)) {
-      return { crop, yieldUnit: record.yieldUnit };
-    }
-  }
-  return { crop: 'Banano', yieldUnit: 'kg' };
-}
-
 export default function HarvestForecastPanel({ records }: { records: ProductionRecord[] }) {
   const { mode, farmId } = useApp();
-  const [{ crop, yieldUnit }, setSelection] = useState(() => initialSelection(records));
+  const [{ crop, yieldUnit }, setSelection] = useState<HarvestSeries>(() => findHarvestSeries(records)[0] ?? { crop: 'Banano', yieldUnit: 'kg' });
   const [showSimulation, setShowSimulation] = useState(false);
   return <section className="panel harvest-forecast" aria-labelledby="harvest-forecast-title">
     <div className="forecast-heading">
@@ -45,7 +28,7 @@ export default function HarvestForecastPanel({ records }: { records: ProductionR
       </div>
       {mode === 'live' && <div className="forecast-selectors">
         <label>Cultivo<select value={crop} onChange={event => setSelection({ crop: event.target.value, yieldUnit })}>
-          {Object.keys(cropNames).map(name => <option key={name}>{name}</option>)}
+          {forecastCrops.map(name => <option key={name}>{name}</option>)}
         </select></label>
         <label>Unidad de proyección<select value={yieldUnit} onChange={event => setSelection({ crop, yieldUnit: event.target.value as ProductionUnit })}>
           {productionUnits.map(unit => <option key={unit.value} value={unit.value}>{unit.label}</option>)}
@@ -62,7 +45,7 @@ export default function HarvestForecastPanel({ records }: { records: ProductionR
   </section>;
 }
 
-function ForecastQuery({ farmId, crop, yieldUnit, records }: Selection & { farmId: number; records: ProductionRecord[] }) {
+function ForecastQuery({ farmId, crop, yieldUnit, records }: HarvestSeries & { farmId: number; records: ProductionRecord[] }) {
   const [retry, setRetry] = useState(0);
   const [forecast, setForecast] = useState<HarvestForecast | 'error' | null>(null);
 

@@ -42,7 +42,7 @@ final class HarvestForecaster {
       }
     }
     return new HarvestForecastResponse(farmId, crop, yieldUnit, historyThrough, history.size(), WINDOW,
-      List.copyOf(weeks));
+      history.size() < WINDOW ? null : movingAverage(history), List.copyOf(weeks));
   }
 
   private static Week projectWeek(List<Double> history, int horizon, LocalDate monday) {

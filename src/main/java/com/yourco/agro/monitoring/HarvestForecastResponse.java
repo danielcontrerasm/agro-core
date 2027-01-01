@@ -14,6 +14,9 @@ public record HarvestForecastResponse(
   @Schema(description = "Semanas con registros consecutivos hasta historyThrough, máximo 104")
   int consecutiveWeeks,
   int requiredWeeks,
+  @Schema(description = "Promedio semanal de las últimas cuatro semanas cerradas en yieldUnit. Nulo si falta historial",
+    nullable = true)
+  Double recentWeeklyAverage,
   @Schema(description = "Siete semanas desde el lunes actual. Vacío si falta historial consecutivo")
   List<Week> weeks
 ) {
