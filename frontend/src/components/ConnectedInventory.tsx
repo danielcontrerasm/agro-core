@@ -44,6 +44,7 @@ export default function ConnectedInventory() {
   const [error, setError] = useState('');
   const [historyError, setHistoryError] = useState('');
   const [formError, setFormError] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -74,7 +75,15 @@ export default function ConnectedInventory() {
 
   function open(next: InventoryEditor) {
     setFormError('');
+    setSaveFailed(false);
     setEditor(next);
+  }
+
+  function close() {
+    if (busy) return;
+    setEditor(undefined);
+    // The server may have saved the record, or rejected it because the stock on screen is outdated.
+    if (saveFailed) setVersion(previous => previous + 1);
   }
 
   async function loadMore() {
@@ -116,7 +125,7 @@ export default function ConnectedInventory() {
         const reason = value('reason');
         if (!reason) { setFormError('Indica el motivo del ajuste.'); return; }
         await inventoryApi.createAdjustment({ farmId, lotId: editor.lot.id, requestId: editor.requestId,
-          direction: value('direction') as InventoryDirection, quantity: value('quantity'), reason });
+          direction: value('direction') as InventoryDirection, quantity: value('quantity'), expectedBalance: editor.lot.balance, reason });
         setTab('Movimientos');
         notify('Ajuste registrado.');
       } else {
@@ -130,6 +139,7 @@ export default function ConnectedInventory() {
       setLoading(true);
       setVersion(previous => previous + 1);
     } catch (failure) {
+      setSaveFailed(true);
       if (failure instanceof ApiError && failure.status === 0) {
         setFormError(editor.kind === 'movement' || editor.kind === 'adjustment'
           ? 'Se perdió la conexión. Reintenta el mismo movimiento para confirmar si quedó registrado.'
@@ -228,11 +238,11 @@ export default function ConnectedInventory() {
       </Panel>}
     </>}
 
-    {editor && <Modal title={formTitles[editor.kind]} onClose={() => { if (!busy) setEditor(undefined); }}>
+    {editor && <Modal title={formTitles[editor.kind]} onClose={close}>
       <form className="form-stack" onSubmit={save}>
         <InventoryFields editor={editor} products={products} lots={lots} />
         {formError && <p className="form-error" role="alert">{formError}</p>}
-        <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setEditor(undefined)}>Cancelar</button><button className="button" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button></div>
+        <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={close}>Cancelar</button><button className="button" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button></div>
       </form>
     </Modal>}
   </>;

@@ -54,6 +54,8 @@ public final class InventoryDtos {
     @NotNull UUID requestId,
     @NotNull Direction direction,
     @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 13, fraction = 6) BigDecimal quantity,
+    @Schema(description = "Saldo del lote con el que se calculó el ajuste. Si el saldo cambió, el ajuste se rechaza con 409")
+    @NotNull @DecimalMin("0") @Digits(integer = 13, fraction = 6) BigDecimal expectedBalance,
     @NotBlank @Size(max = 1000) String reason) {}
 
   public record Product(long id, String code, String name, String category, String unit,

@@ -31,12 +31,15 @@ export default function FinanceCorrections({ entry, onClose }: { entry: FinanceE
     {corrections === 'error' ? <p className="form-error" role="alert">No se pudieron cargar las correcciones.{' '}
       <button type="button" className="text-button" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
       : !corrections ? <p role="status">Cargando correcciones…</p>
-        : !corrections.length ? <p className="muted">Sin correcciones registradas. Los cambios anteriores a este historial no conservaron sus valores.</p>
-          : corrections.map(correction => <article className="activity-detail-section" key={correction.id}>
+        : <>
+          {!corrections.length && <p className="muted">Sin correcciones registradas.</p>}
+          {entry.version > corrections.length && <p className="muted">Otras ediciones de este movimiento no conservan sus valores. Son anteriores a este historial o no cambiaron sus datos.</p>}
+          {corrections.map(correction => <article className="activity-detail-section" key={correction.id}>
             <p><strong>{correction.correctedByName}</strong> · <time dateTime={correction.correctedAt}>{new Date(correction.correctedAt).toLocaleString('es-CO', { timeZone: farmBusinessTimeZone, dateStyle: 'medium', timeStyle: 'short' })}</time></p>
             <p>{correction.reason ?? 'Sin motivo registrado.'}</p>
             <ul>{fields.filter(field => field.display(correction.before) !== field.display(correction.after)).map(field =>
               <li key={field.label}><strong>{field.label}.</strong> Antes: {field.display(correction.before)}. Después: {field.display(correction.after)}.</li>)}</ul>
           </article>)}
+        </>}
   </Modal>;
 }

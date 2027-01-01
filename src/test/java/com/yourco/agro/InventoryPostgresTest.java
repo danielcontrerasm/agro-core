@@ -130,7 +130,7 @@ class InventoryPostgresTest {
 
   @Test
   void adjustmentRequiresAReasonAManagerAndEnoughStock() throws Exception {
-    for (String reason : List.of("", "   ", "x".repeat(1001))) {
+    for (String reason : List.of("", "   ", "\u2003", "\u3000\t", "x".repeat(1001))) {
       assertThat(send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "1", reason)).status()).isEqualTo(400);
     }
     assertThat(send("/adjustments", movement(UUID.randomUUID(), "OUT", "1")).status()).isEqualTo(400);
@@ -154,8 +154,74 @@ class InventoryPostgresTest {
     assertLedger(2, "9");
   }
 
+  @Test
+  void adjustmentBasedOnAnOutdatedBalanceIsRejected() throws Exception {
+    var count = adjustment(UUID.randomUUID(), "OUT", "4", "Conteo físico");
+    assertThat(send("/movements", movement(UUID.randomUUID(), "OUT", "4")).status()).isEqualTo(201);
+
+    var rejected = send("/adjustments", count);
+
+    assertThat(rejected.status()).isEqualTo(409);
+    assertThat(rejected.body().get("detail").asText()).contains("saldo del lote cambió");
+    assertLedger(2, "6");
+    for (String invalidBalance : List.of("-1", "0.0000001")) {
+      count.put("expectedBalance", invalidBalance);
+      assertThat(send("/adjustments", count).status()).isEqualTo(400);
+    }
+    count.remove("expectedBalance");
+    assertThat(send("/adjustments", count).status()).isEqualTo(400);
+    assertLedger(2, "6");
+  }
+
+  @Test
+  void retriedAdjustmentReturnsTheSavedOneAfterTheBalanceChanged() throws Exception {
+    var request = adjustment(UUID.randomUUID(), "OUT", "4", "Conteo físico");
+    var saved = send("/adjustments", request);
+    assertThat(send("/movements", movement(UUID.randomUUID(), "IN", "1")).status()).isEqualTo(201);
+
+    var retried = send("/adjustments", request);
+
+    assertThat(retried.status()).isEqualTo(201);
+    assertThat(retried.body().get("id")).isEqualTo(saved.body().get("id"));
+    assertLedger(3, "7");
+  }
+
+  @Test
+  void onlyOneOfSeveralSimultaneousAdjustmentsOfTheSameBalanceIsSaved() throws Exception {
+    var responses = together(() -> send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "2", "Conteo físico")));
+
+    assertThat(responses).extracting(Response::status).containsExactlyInAnyOrder(201, 409, 409, 409);
+    assertLedger(2, "8");
+  }
+
+  @Test
+  void adjustmentCanEmptyTheLot() throws Exception {
+    assertThat(send("/adjustments", adjustment(UUID.randomUUID(), "OUT", "10", "Derrame")).status()).isEqualTo(201);
+    assertLedger(2, "0");
+  }
+
+  @Test
+  void managersOfAnotherFarmCannotAdjustTheLot() throws Exception {
+    var outsider = users.register(new AuthDtos.RegisterRequest("Otra persona", UUID.randomUUID() + "@example.com", "test-password-123"));
+    long otherFarmId = queries.insert("INSERT INTO farm(name) VALUES ('Other stock QA')");
+    queries.execute("INSERT INTO farm_membership(farm_id,user_id,role) VALUES (?,?,'ADMIN')", otherFarmId, outsider.id());
+    try {
+      for (var target : Map.of(farmId, 403, otherFarmId, 404).entrySet()) {
+        var body = adjustment(UUID.randomUUID(), "OUT", "1", "Conteo");
+        body.put("farmId", target.getKey());
+        var request = post("/api/v1/inventory/adjustments").contentType("application/json").content(json.writeValueAsString(body));
+        assertThat(send(request, outsider).status()).isEqualTo(target.getValue());
+      }
+      assertLedger(1, "10");
+    } finally {
+      queries.execute("DELETE FROM farm WHERE id=?", otherFarmId);
+    }
+  }
+
+  /** An adjustment made while the screen shows the initial ten kilograms. */
   private Map<String, Object> adjustment(UUID requestId, String direction, String quantity, String reason) {
     var request = new HashMap<>(movement(requestId, direction, quantity));
+    request.put("expectedBalance", 10);
     request.put("reason", reason);
     return request;
   }

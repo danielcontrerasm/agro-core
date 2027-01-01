@@ -62,7 +62,7 @@ type NewMovement = Pick<InventoryMovement, 'direction' | 'lotId' | 'reference' |
   quantity: string;
   requestId: string;
 };
-type NewAdjustment = Pick<NewMovement, 'farmId' | 'lotId' | 'requestId' | 'direction' | 'quantity'> & { reason: string };
+type NewAdjustment = Pick<NewMovement, 'farmId' | 'lotId' | 'requestId' | 'direction' | 'quantity'> & { expectedBalance: number; reason: string };
 
 export const inventoryApi = {
   overview: (farmId: number) => request<InventoryOverview>(`/inventory?farmId=${farmId}`),

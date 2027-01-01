@@ -117,7 +117,14 @@ public class InventoryService {
   @Transactional
   public Movement createAdjustment(CreateAdjustment request) {
     access.require(request.farmId(), true);
+    // @NotBlank accepts Unicode spaces that strip() removes.
+    if (request.reason().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Indica el motivo del ajuste.");
     var lot = lockLot(request.farmId(), request.lotId());
+    // A retry of a saved adjustment finds the balance that the adjustment itself changed.
+    boolean isRetry = movements.findByRequest(request.farmId(), request.requestId()).isPresent();
+    if (!isRetry && lot.balance().compareTo(request.expectedBalance()) != 0) {
+      throw conflict("El saldo del lote cambió mientras preparabas el ajuste. Cierra el formulario y revisa el saldo actual antes de ajustarlo.");
+    }
     var movement = new CreateMovement(request.farmId(), request.lotId(), request.requestId(), request.direction(),
       request.quantity(), null, null);
     return writeMovement(movement, lot, null, request.reason().strip());

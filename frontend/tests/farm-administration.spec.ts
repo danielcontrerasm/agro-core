@@ -63,6 +63,70 @@ test('an expense whose response was lost is retried with the same identifier', a
   expect(operations[1]).toBe(operations[0]);
 });
 
+test('closing an unconfirmed expense form reloads the month', async ({ page }) => {
+  const saved: unknown[] = [];
+  await openLive(page, 'ADMIN', 'costs', async (route, path) => {
+    if (path === '/finances') await json(route, financeMonth(new URL(route.request().url()).searchParams.get('month')!, saved));
+    else if (path === '/finances/entries') { saved.push(jornal); await route.abort('connectionreset'); }
+    else if (path === '/finances/entries/7') {
+      saved[0] = { ...jornal, description: 'Jornal corregido', version: 1 };
+      await route.abort('connectionreset');
+    } else return false;
+    return true;
+  });
+
+  await page.getByRole('button', { name: 'Registrar movimiento' }).click();
+  const form = page.getByRole('dialog', { name: 'Registrar movimiento' });
+  await form.getByLabel('Valor (COP)').fill('125000');
+  await form.getByLabel('Descripción').fill('Jornal de poda');
+  await form.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(form.getByRole('alert')).toBeVisible();
+  await form.getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Editar Jornal de poda' }).click();
+
+  const editor = page.getByRole('dialog', { name: 'Editar movimiento' });
+  await editor.getByLabel('Descripción').fill('Jornal corregido');
+  await editor.getByLabel('Motivo de la corrección').fill('Factura revisada');
+  await editor.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(editor.getByRole('alert')).toContainText('Cierra este formulario');
+  await editor.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(page.getByRole('button', { name: 'Editar Jornal corregido' })).toBeVisible();
+});
+
+test('an edit without changes is not sent and the history tells when versions are missing', async ({ page }) => {
+  let writes = 0;
+  const entry = { ...jornal, version: 3 };
+  const unrecorded = { ...jornal, id: 9, description: 'Transporte', version: 1 };
+  const complete = { ...jornal, id: 10, description: 'Flete', version: 1 };
+  const change = { id: 1, correctedAt: '2026-11-07T12:00:00Z', correctedByUserId: 42, correctedByName: 'Ana Prueba', reason: 'Factura revisada', before: { ...jornal, amount: 1000 }, after: jornal };
+  await openLive(page, 'ADMIN', 'costs', async (route, path) => {
+    if (path === '/finances') await json(route, financeMonth(new URL(route.request().url()).searchParams.get('month')!, [entry, unrecorded, complete]));
+    else if (path === '/finances/entries/7') { writes++; await json(route, entry); }
+    else if (path === '/finances/entries/9/corrections') await json(route, []);
+    else if (/^\/finances\/entries\/\d+\/corrections$/.test(path)) await json(route, [change]);
+    else return false;
+    return true;
+  });
+
+  await page.getByRole('button', { name: 'Editar Jornal de poda' }).click();
+  const editor = page.getByRole('dialog', { name: 'Editar movimiento' });
+  await editor.getByLabel('Motivo de la corrección').fill('Revisión');
+  await editor.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(editor.getByRole('alert')).toHaveText('No hay cambios para guardar.');
+  expect(writes).toBe(0);
+  await editor.getByRole('button', { name: 'Cancelar' }).click();
+
+  const history = page.getByRole('dialog', { name: 'Correcciones del movimiento' });
+  const missing = 'no conservan sus valores';
+  for (const [description, corrections, isIncomplete] of [['Jornal de poda', 1, true], ['Transporte', 0, true], ['Flete', 1, false]] as const) {
+    await page.getByRole('button', { name: `Ver correcciones de ${description}` }).click();
+    await expect(history.getByRole('status')).toHaveCount(0);
+    await expect(history.getByRole('article')).toHaveCount(corrections);
+    await expect(history.getByText(missing)).toHaveCount(isIncomplete ? 1 : 0);
+    await history.getByRole('button', { name: 'Cerrar' }).click();
+  }
+});
+
 test('correcting an expense asks for a reason and its history shows the previous values', async ({ page }, testInfo) => {
   let saved = { ...jornal };
   const writes: unknown[] = [];
@@ -160,7 +224,7 @@ test('a stock adjustment asks for a reason and the history keeps it after a lost
 
   expect(received).toHaveLength(2);
   expect(received[1]).toEqual(received[0]);
-  expect(received[0]).toMatchObject({ farmId: farm.id, lotId: 31, direction: 'OUT', quantity: '2.5', reason: 'Conteo físico' });
+  expect(received[0]).toMatchObject({ farmId: farm.id, lotId: 31, direction: 'OUT', quantity: '2.5', expectedBalance: 10, reason: 'Conteo físico' });
   const row = page.getByRole('row').filter({ hasText: 'Ajuste · Salida' });
   await expect(row).toContainText('Conteo físico');
   await expect(row).toContainText('Ana Prueba');
@@ -168,16 +232,48 @@ test('a stock adjustment asks for a reason and the history keeps it after a lost
   await page.screenshot({ path: testInfo.outputPath('stock-lots.png'), fullPage: true });
 });
 
-test('a worker reads the stock history without costs or adjustments', async ({ page }) => {
+test('an adjustment over an outdated balance is rejected and closing the form shows the current one', async ({ page }) => {
+  let isRejected = false;
+  await openLive(page, 'SUPERVISOR', 'inventory', async (route, path) => {
+    if (path === '/inventory/adjustments') {
+      isRejected = true;
+      await json(route, { detail: 'El saldo del lote cambió.' }, 409);
+    } else if (path === '/inventory') await json(route, stock(isRejected ? 6 : 10, []));
+    else return false;
+    return true;
+  });
+
+  await page.getByRole('button', { name: 'Lotes', exact: true }).click();
+  await page.getByRole('button', { name: 'Ajustar existencias del lote LOTE-1' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ajustar existencias' });
+  await dialog.getByLabel('Tipo de ajuste').selectOption('OUT');
+  await dialog.getByLabel('Cantidad').fill('4');
+  await dialog.getByLabel('Motivo del ajuste').fill('Conteo físico');
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('El saldo del lote cambió.');
+  await dialog.getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Ajustar existencias del lote LOTE-1' }).click();
+  await expect(dialog).toContainText('Saldo actual 6 kg');
+});
+
+test('a worker reads the stock history and its reasons without costs or actions', async ({ page }) => {
+  const movement = { lotId: 31, direction: 'OUT', reference: null, notes: null, createdAt: '2026-11-07T12:00:00Z', createdByUserId: 42, createdBy: 'Ana Prueba' };
   await openLive(page, 'WORKER', 'inventory', async (route, path) => {
     if (path !== '/inventory') return false;
-    await json(route, stock(10, []));
+    await json(route, stock(10, [
+      { ...movement, id: 2, quantity: 1, balanceAfter: 10, appliedOn: null, adjustmentReason: 'Derrame' },
+      { ...movement, id: 1, quantity: 2, balanceAfter: 11, appliedOn: '2026-11-06', adjustmentReason: null },
+    ]));
     return true;
   });
   await page.getByRole('button', { name: 'Lotes', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'LOTE-1' })).toContainText('10 kg');
   await expect(page.getByRole('button', { name: /Ajustar existencias/ })).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: 'Costo unitario' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Movimientos', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Ajuste · Salida' })).toContainText('Derrame');
+  await expect(page.getByRole('row').filter({ hasText: 'Aplicado el' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Costo de aplicación' })).toHaveCount(0);
 });
 
 for (const role of ['SUPERVISOR', 'AGRONOMIST', 'WORKER']) {

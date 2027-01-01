@@ -108,6 +108,25 @@ class FinancePostgresTest {
   }
 
   @Test
+  void simultaneousRetriesOfOneTreatmentChargeTheProductOnce() throws Exception {
+    var visit = send(post("/api/v1/inspections"), Map.of("blockId", blockId, "problemCode", "SIGATOKA",
+      "inspectedAt", "2025-10-31T13:00:00Z", "inspectedPlants", 20, "affectedPlants", 4, "affectedAreaHa", 1,
+      "symptoms", "Observación QA", "severityPercent", 10, "severityMethod", "Evaluación visual", "nextVisit", "2025-11-10"));
+    assertThat(visit.status()).isBetween(200, 201);
+    long lotId = stockedLot();
+    var treatment = Map.<String, Object>of("occurredAt", "2025-10-31T14:00:00Z", "description", "Tratamiento QA",
+      "inventoryLotId", lotId, "quantity", 4, "operationId", UUID.randomUUID());
+    String path = "/api/v1/inspections/" + visit.body().get("id").asLong() + "/treatments";
+
+    var responses = together(() -> send(post(path), treatment), () -> send(post(path), treatment));
+
+    assertThat(responses).extracting(Response::status).containsOnly(200);
+    assertThat(responses.get(0).body().get("id")).isEqualTo(responses.get(1).body().get("id"));
+    assertThat(monthExpenses()).isEqualByComparingTo("1000");
+    assertThat(queries.value("SELECT balance FROM inventory_lot WHERE id=?", BigDecimal.class, lotId)).isEqualByComparingTo("6");
+  }
+
+  @Test
   void everyFinanceRequestRequiresAnAdministratorOfTheFarm() throws Exception {
     var created = send(post(ENTRIES), Map.of("farmId", farmId, "operationId", UUID.randomUUID(), "entry", expense("100", "Jornal")));
     long entryId = created.body().get("id").asLong();
@@ -197,6 +216,12 @@ class FinancePostgresTest {
     queries.execute("INSERT INTO farm_membership(farm_id,user_id,role) VALUES (?,?,'ADMIN')", otherFarmId, outsider.id());
     var foreign = send(get(ENTRIES + "/" + entryId + "/corrections").param("farmId", String.valueOf(otherFarmId)), outsider);
     assertThat(foreign.status()).isEqualTo(404);
+    var body = new HashMap<>(correction(0, "1", "Otra finca"));
+    body.put("farmId", otherFarmId);
+    body.put("entry", Map.of("entryDate", APPLIED_ON, "type", "EXPENSE", "category", "LABOR", "amount", 1, "description", "Ajeno"));
+    var rewritten = send(patch(ENTRIES + "/" + entryId).contentType("application/json").content(json.writeValueAsString(body)), outsider);
+    assertThat(rewritten.status()).isEqualTo(404);
+    assertThat(monthExpenses()).isEqualByComparingTo("125000");
   }
 
   @Test
