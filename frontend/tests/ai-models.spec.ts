@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 const farm = { id: 21, name: 'Finca de prueba' };
 const block = { id: 5, code: 'B5', crop: 'Banano', field: { id: 2, name: 'Norte', farm } };
 
+const tile = (page: Page, name: string) => page.getByRole('group', { name: 'Modelos de IA' }).getByRole('button', { name });
+
 async function openCenter(page: Page, responses: Record<string, unknown>, failing: string[] = []) {
   await page.clock.setFixedTime(new Date('2026-12-30T15:00:00Z'));
   await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
@@ -21,7 +23,11 @@ async function openCenter(page: Page, responses: Record<string, unknown>, failin
 
 test('an empty farm shows every model with a labeled example and what it needs', async ({ page }, testInfo) => {
   await openCenter(page, {});
-  for (const name of ['Harvest AI · Cosecha', 'Sanidad AI · Prioridad por Sigatoka', 'Water AI · Humedad del suelo']) {
+  const tiles = page.getByRole('group', { name: 'Modelos de IA' });
+  await expect(tiles.getByRole('button')).toHaveCount(4);
+  await expect(tiles).toBeInViewport();
+  for (const [tile, name] of [['Cosecha', 'Harvest AI · Cosecha'], ['Sigatoka', 'Sanidad AI · Prioridad por Sigatoka'], ['Humedad', 'Water AI · Humedad del suelo']]) {
+    await tiles.getByRole('button', { name: tile }).click();
     const card = page.getByRole('article', { name });
     await expect(card).toContainText('Esperando datos');
     await expect(card).toContainText('Ejemplo');
@@ -30,6 +36,7 @@ test('an empty farm shows every model with a labeled example and what it needs',
   }
   await expect(page.getByText('Sin alertas activas')).toBeVisible();
   await expect(page.getByText('Predicción', { exact: true })).toHaveCount(0);
+  await tiles.getByRole('button', { name: 'Foto de hoja' }).click();
   await page.getByRole('button', { name: 'Revisar foto de hoja' }).click();
   await expect(page.getByRole('dialog', { name: 'Sanidad AI · Foto de hoja' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -50,16 +57,24 @@ test('farm records replace the examples and raise predictive alerts', async ({ p
   await expect(page.getByText('Menos cosecha de banano la próxima semana')).toBeVisible();
   await expect(page.getByText('Predicción', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('article', { name: /Harvest AI/ })).toContainText('Banano: 750 kg');
+  await tile(page, 'Sigatoka').click();
   await expect(page.getByRole('article', { name: /Prioridad por Sigatoka/ })).toContainText('7 puntos sobre el umbral de 15 %');
+  await tile(page, 'Humedad').click();
   await expect(page.getByRole('article', { name: /Water AI/ })).toContainText('Goteo norte');
   await expect(page.getByText('Esperando datos')).toHaveCount(0);
+  await expect(page.locator('.ai-hero-counts dd')).toHaveText(['0', '1', '1']);
+  await expect(page.getByRole('button', { name: 'Actualizar análisis' })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+  await page.getByLabel('Bloque', { exact: true }).selectOption('B5');
+  await expect(page.getByText('Menos cosecha de banano la próxima semana')).toHaveCount(0);
+  await page.getByLabel('Bloque', { exact: true }).selectOption('0');
   await page.screenshot({ path: testInfo.outputPath('data.png'), fullPage: true });
 });
 
 test('a model whose source fails does not hide the others', async ({ page }) => {
   await openCenter(page, {}, ['/monitoring-records']);
   await expect(page.getByRole('article', { name: /Harvest AI/ })).toContainText('No se pudieron consultar');
+  await tile(page, 'Humedad').click();
   await expect(page.getByRole('article', { name: /Water AI/ })).toContainText('Esperando datos');
   await expect(page.getByText('Sin alertas activas')).toBeVisible();
 });
