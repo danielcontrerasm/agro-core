@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static com.yourco.agro.finances.FinanceDtos.*;
 
@@ -38,6 +39,11 @@ public class FinanceController {
   @PatchMapping("/entries/{id}")
   public Entry updateEntry(@PathVariable long id, @Valid @RequestBody UpdateEntry request) {
     return finances.updateEntry(id, request);
+  }
+
+  @GetMapping("/entries/{id}/corrections")
+  public List<Correction> corrections(@PathVariable long id, @RequestParam Long farmId) {
+    return finances.findCorrections(farmId, id);
   }
 
   @PutMapping("/budget")

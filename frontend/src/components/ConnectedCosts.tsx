@@ -6,6 +6,7 @@ import { number } from '../lib/domain';
 import { financeApi, financeCategories, financeCategoryLabels, financeSourceLabels, financeTypeLabels, formatCop } from '../lib/costs';
 import type { FinanceCategory, FinanceEntry, FinanceEntryData, FinanceEntryType, FinanceMonth } from '../lib/costs';
 import { AdminHeading, AdminTable, AdminTabs, downloadCsv, Metrics } from './AdministrationUI';
+import FinanceCorrections from './FinanceCorrections';
 import { Badge, Empty, LinkButton, Loading, Modal, Panel } from './ui';
 
 const tabs = [
@@ -43,6 +44,7 @@ function FinanceWorkspace() {
   const [tab, setTab] = useState('Resumen');
   const [result, setResult] = useState<{ month: string; data?: FinanceMonth; error?: string }>();
   const [editor, setEditor] = useState<EntryEditor>();
+  const [reviewed, setReviewed] = useState<FinanceEntry>();
   const [budgetOpen, setBudgetOpen] = useState(false);
   const data = result?.month === month ? result.data : undefined;
   const error = result?.month === month ? result.error : undefined;
@@ -127,8 +129,9 @@ function FinanceWorkspace() {
           {showEntries && <Panel title={tab === 'Resumen' ? 'Últimos movimientos' : tab}>
             {entries.length ? <AdminTable headers={['Descripción', 'Fecha', 'Tipo', 'Categoría', 'Ubicación', 'Valor (COP)']}
               rows={(tab === 'Resumen' ? entries.slice(0, 6) : entries).map(entry => ({ key: entry.id, cells: [
-                entry.sourceType ? <>{entry.description}<small>{financeSourceLabels[entry.sourceType]} #{entry.sourceId}</small></>
-                  : <button type="button" className="text-button" onClick={() => setEditor({ entry })} aria-label={`Editar ${entry.description}`}>{entry.description}</button>,
+                <>{entry.sourceType ? <>{entry.description}<small>{financeSourceLabels[entry.sourceType]} #{entry.sourceId}</small></>
+                  : <button type="button" className="text-button" onClick={() => setEditor({ entry })} aria-label={`Editar ${entry.description}`}>{entry.description}</button>}
+                  {entry.version > 0 && <small><button type="button" className="text-button" onClick={() => setReviewed(entry)} aria-label={`Ver correcciones de ${entry.description}`}>Ver correcciones</button></small>}</>,
                 entry.entryDate, financeTypeLabels[entry.type], financeCategoryLabels[entry.category], [entry.fieldName, entry.blockCode].filter(Boolean).join(' · ') || 'Sin ubicación vinculada',
                 formatCop(entry.amount),
               ] }))} /> : <p className="admin-empty-copy">Sin movimientos para este mes y filtro.</p>}
@@ -136,6 +139,7 @@ function FinanceWorkspace() {
         </div>
       </>}
     {editor && <EntryForm editor={editor} initialDate={date.startsWith(month) ? date : `${month}-01`} onSave={afterEntry} onClose={() => setEditor(undefined)} />}
+    {reviewed && <FinanceCorrections entry={reviewed} onClose={() => setReviewed(undefined)} />}
     {budgetOpen && data && <BudgetForm month={month} amount={data.budget?.amount} onSave={() => {
       setBudgetOpen(false); refresh(); notify('Presupuesto guardado.');
     }} onClose={() => setBudgetOpen(false)} />}
@@ -170,6 +174,7 @@ function EntryForm({ editor, initialDate, onSave, onClose }: { editor: EntryEdit
   const [description, setDescription] = useState(existing?.description ?? '');
   const [fieldId, setFieldId] = useState(existing?.fieldId ?? 0);
   const [blockId, setBlockId] = useState(existing?.blockId ?? 0);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const blocks = data.blocks.filter(block => block.field.id === fieldId);
@@ -177,11 +182,12 @@ function EntryForm({ editor, initialDate, onSave, onClose }: { editor: EntryEdit
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if (existing && !reason.trim()) { setError('Indica el motivo de la corrección.'); return; }
     setBusy(true); setError('');
     const entry: FinanceEntryData = { entryDate, type, category, amount: Number(amount), description: description.trim(), fieldId: fieldId || null, blockId: blockId || null };
     try {
       const saved = 'entry' in editor
-        ? await financeApi.updateEntry(editor.entry.id, { farmId, version: editor.entry.version, entry })
+        ? await financeApi.updateEntry(editor.entry.id, { farmId, version: editor.entry.version, entry, reason: reason.trim() })
         : await financeApi.createEntry({ farmId, operationId: editor.operationId, entry });
       onSave(saved);
     } catch (failure) {
@@ -215,6 +221,7 @@ function EntryForm({ editor, initialDate, onSave, onClose }: { editor: EntryEdit
           <option value={0}>Sin bloque</option>{blocks.map(block => <option key={block.id} value={block.id}>{block.code}</option>)}
         </select></label>
       </div>
+      {existing && <label>Motivo de la corrección<textarea required maxLength={1000} rows={2} value={reason} onChange={event => setReason(event.target.value)} placeholder="Queda en el historial con tu nombre y los valores anteriores." /></label>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Cancelar</button>
         <button className="button" disabled={busy || !description.trim()}>{busy ? 'Guardando…' : 'Guardar movimiento'}</button></div>

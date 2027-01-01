@@ -6,6 +6,7 @@ import com.yourco.agro.auth.AuthDtos;
 import com.yourco.agro.auth.UserService;
 import com.yourco.agro.fertilization.FertilizationDtos.Analysis;
 import com.yourco.agro.fertilization.FertilizationDtos.Application;
+import com.yourco.agro.fertilization.FertilizationDtos.ApplicationCorrectionRequest;
 import com.yourco.agro.fertilization.FertilizationDtos.Decision;
 import com.yourco.agro.fertilization.FertilizationDtos.DoseUnit;
 import com.yourco.agro.fertilization.FertilizationDtos.Nutrient;
@@ -30,6 +31,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -115,6 +117,7 @@ class FinancePostgresTest {
       for (var request : List.of(
         get("/api/v1/finances").param("month", "2025-10"),
         get("/api/v1/finances/report"),
+        get(ENTRIES + "/" + entryId + "/corrections"),
         post(ENTRIES).content(json.writeValueAsString(Map.of("farmId", farmId, "operationId", UUID.randomUUID(), "entry", expense("90", "Jornal")))),
         patch(ENTRIES + "/" + entryId).content(json.writeValueAsString(Map.of("farmId", farmId, "version", 0, "entry", expense("90", "Jornal")))),
         put("/api/v1/finances/budget").content(json.writeValueAsString(Map.of("farmId", farmId, "month", "2025-10", "amount", 10))))) {
@@ -123,6 +126,110 @@ class FinancePostgresTest {
       }
     }
     assertThat(monthExpenses()).isEqualByComparingTo("100");
+  }
+
+  @Test
+  void correctionKeepsAuthorDateReasonAndPreviousValuesAcrossMonths() throws Exception {
+    long entryId = createdExpense();
+    var startedAt = Instant.now().minusSeconds(1);
+    var changed = Map.of("entryDate", "2025-11-02", "type", "EXPENSE", "category", "LABOR", "amount", "110000.50", "description", "Jornal de poda");
+
+    var response = send(patch(ENTRIES + "/" + entryId), Map.of("farmId", farmId, "version", 0, "entry", changed, "reason", "  Factura revisada  "));
+
+    assertThat(response.status()).isEqualTo(200);
+    assertThat(response.body().get("version").asLong()).isEqualTo(1);
+    var corrections = corrections(entryId, admin).body();
+    assertThat(corrections).hasSize(1);
+    var correction = corrections.get(0);
+    assertThat(correction.get("correctedByName").asText()).isEqualTo("Administradora");
+    assertThat(Instant.parse(correction.get("correctedAt").asText())).isBetween(startedAt, Instant.now());
+    assertThat(correction.get("reason").asText()).isEqualTo("Factura revisada");
+    var before = correction.get("before");
+    assertThat(before.get("entryDate").asText()).isEqualTo("2025-10-31");
+    assertThat(before.get("category").asText()).isEqualTo("FERTILIZERS");
+    assertThat(before.get("amount").decimalValue()).isEqualByComparingTo("125000");
+    assertThat(before.get("description").asText()).isEqualTo("Jornal");
+    assertThat(before.get("blockCode").asText()).isEqualTo("A");
+    var after = correction.get("after");
+    assertThat(after.get("entryDate").asText()).isEqualTo("2025-11-02");
+    assertThat(after.get("amount").decimalValue()).isEqualByComparingTo("110000.50");
+    assertThat(after.get("blockId").isNull()).isTrue();
+  }
+
+  @Test
+  void clientsWithoutAReasonStillCorrectAndUnchangedValuesLeaveNoCorrection() throws Exception {
+    long entryId = createdExpense();
+
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(0, "125000.00", null)).status()).isEqualTo(200);
+    assertThat(corrections(entryId, admin).body()).isEmpty();
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(1, "90000", "  ")).status()).isEqualTo(400);
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(1, "90000", "x".repeat(1001))).status()).isEqualTo(400);
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(1, "90000", null)).status()).isEqualTo(200);
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(2, "80000", "Descuento")).status()).isEqualTo(200);
+
+    var corrections = corrections(entryId, admin).body();
+    assertThat(corrections).hasSize(2);
+    assertThat(corrections.get(0).get("before").get("amount").decimalValue()).isEqualByComparingTo("90000");
+    assertThat(corrections.get(1).get("reason").isNull()).isTrue();
+  }
+
+  @Test
+  void onlyOneOfTwoSimultaneousCorrectionsIsSavedWithItsHistory() throws Exception {
+    long entryId = createdExpense();
+
+    var responses = together(() -> send(patch(ENTRIES + "/" + entryId), correction(0, "90000", "Primera")),
+      () -> send(patch(ENTRIES + "/" + entryId), correction(0, "80000", "Segunda")));
+
+    assertThat(responses).extracting(Response::status).containsExactlyInAnyOrder(200, 409);
+    boolean isFirstSaved = responses.get(0).status() == 200;
+    assertThat(monthExpenses()).isEqualByComparingTo(isFirstSaved ? "90000" : "80000");
+    var corrections = corrections(entryId, admin).body();
+    assertThat(corrections).hasSize(1);
+    assertThat(corrections.get(0).get("reason").asText()).isEqualTo(isFirstSaved ? "Primera" : "Segunda");
+    assertThat(corrections.get(0).get("before").get("amount").decimalValue()).isEqualByComparingTo("125000");
+  }
+
+  @Test
+  void correctionHistoryOfAnotherFarmIsNotFound() throws Exception {
+    long entryId = createdExpense();
+    var outsider = users.register(new AuthDtos.RegisterRequest("Otra persona", UUID.randomUUID() + "@example.com", "test-password-123"));
+    long otherFarmId = queries.insert("INSERT INTO farm(name) VALUES ('Other finances QA')");
+    queries.execute("INSERT INTO farm_membership(farm_id,user_id,role) VALUES (?,?,'ADMIN')", otherFarmId, outsider.id());
+    var foreign = send(get(ENTRIES + "/" + entryId + "/corrections").param("farmId", String.valueOf(otherFarmId)), outsider);
+    assertThat(foreign.status()).isEqualTo(404);
+  }
+
+  @Test
+  void expenseOfACorrectedApplicationShowsThatCorrection() throws Exception {
+    long planId = approvedPlan();
+    var applied = fertilization.apply(planId, application(stockedLot()));
+    long applicationId = ((Number) applied.get("id")).longValue();
+    long entryId = ((Number) applied.get("financialEntryId")).longValue();
+    fertilization.correctApplication(applicationId, new ApplicationCorrectionRequest(UUID.randomUUID(), 0L, new BigDecimal("3"), "Bitácora revisada"));
+
+    var corrections = corrections(entryId, admin).body();
+
+    assertThat(corrections).hasSize(1);
+    assertThat(corrections.get(0).get("correctedByName").asText()).isEqualTo("Administradora");
+    assertThat(corrections.get(0).get("reason").asText()).isEqualTo("Bitácora revisada");
+    assertThat(corrections.get(0).get("before").get("amount").decimalValue()).isEqualByComparingTo("1000");
+    assertThat(corrections.get(0).get("after").get("amount").decimalValue()).isEqualByComparingTo("750");
+    assertThat(send(patch(ENTRIES + "/" + entryId), correction(1, "1", "No permitido")).status()).isEqualTo(409);
+  }
+
+  private long createdExpense() throws Exception {
+    return send(post(ENTRIES), Map.of("farmId", farmId, "operationId", UUID.randomUUID(), "entry", expense("125000", "Jornal")))
+      .body().get("id").asLong();
+  }
+
+  private Map<String, Object> correction(long version, String amount, String reason) {
+    var body = new HashMap<String, Object>(Map.of("farmId", farmId, "version", version, "entry", expense(amount, "Jornal")));
+    if (reason != null) body.put("reason", reason);
+    return body;
+  }
+
+  private Response corrections(long entryId, AuthDtos.User user) throws Exception {
+    return send(get(ENTRIES + "/" + entryId + "/corrections").param("farmId", String.valueOf(farmId)), user);
   }
 
   private AuthDtos.User member(String role) {
