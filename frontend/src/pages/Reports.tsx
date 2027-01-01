@@ -1,24 +1,30 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Bug, CalendarClock, ClipboardList, Download, Droplets, LayoutGrid, MapPin, Percent, Receipt, Scale, Wallet, Wheat } from 'lucide-react';
+import { BarChart3, Bug, CalendarClock, ClipboardList, Download, Droplets, LayoutGrid, MapPin, MapPinned, Percent, Printer, Receipt, Scale, Wallet, Wheat } from 'lucide-react';
 import { useApp } from '../context';
 import { AdminTable, AdminTabs, ChartBars, colors, downloadCsv, Metrics } from '../components/AdministrationUI';
 import { Badge, Empty, LinkButton, Loading, Notice, Panel } from '../components/ui';
+import BlockSheetReport from '../components/BlockSheetReport';
 import WaterUsagePanel from '../components/WaterUsagePanel';
 import { api } from '../lib/api';
+import { demoBlockSheet } from '../lib/block-sheet';
 import { financeCategoryLabels, formatCop } from '../lib/costs';
 import { readDemo } from '../lib/demo';
 import { number } from '../lib/domain';
+import { farmDateText } from '../lib/farm-business-date';
+import { readFertilizationDemo } from '../lib/fertilization';
 import { unitName } from '../lib/harvest-totals';
 import { addDays, change, demoFarmReport, demoFinanceReport, periodError, reportToday, type FarmReport, type FinanceReport, type HealthTotals, type ReportFilters } from '../lib/farm-report';
 import { demoInspections, inspectionDemoKey, loadSanitaryProblemsDemo } from '../lib/inspections';
 import { readIrrigationDemo } from '../lib/irrigation';
+import { readPlantingDemo } from '../lib/planting';
 import { qualityGrades, readProductionDemo } from '../lib/production';
+import { comparison, dateLabel, percentText, perHectare, quantity } from '../lib/report-format';
 import type { FarmData } from '../lib/types';
 import { OperationsHistory } from './Operations';
 
-export type ReportTab = 'Resumen' | 'Producción' | 'Agua' | 'Sanidad' | 'Costos' | 'Historial';
+export type ReportTab = 'Resumen' | 'Ficha de bloque' | 'Producción' | 'Agua' | 'Sanidad' | 'Costos' | 'Historial';
 const tabs: { label: ReportTab; icon: typeof LayoutGrid }[] = [
-  { label: 'Resumen', icon: LayoutGrid }, { label: 'Producción', icon: Wheat }, { label: 'Agua', icon: Droplets },
+  { label: 'Resumen', icon: LayoutGrid }, { label: 'Ficha de bloque', icon: MapPinned }, { label: 'Producción', icon: Wheat }, { label: 'Agua', icon: Droplets },
   { label: 'Sanidad', icon: Bug }, { label: 'Costos', icon: Wallet }, { label: 'Historial', icon: ClipboardList },
 ];
 const presets = [{ days: 30, label: 'Últimos 30 días' }, { days: 90, label: 'Últimos 90 días' }, { days: 180, label: 'Últimos 180 días' }, { days: 365, label: 'Último año' }];
@@ -26,17 +32,8 @@ const estimateColors = [{ name: 'Estimado', color: colors[1] }, { name: 'Cosecha
 const balanceColors = [{ name: 'Gastos', color: colors[1] }, { name: 'Ingresos', color: colors[0] }];
 
 const lastDays = (days: number) => { const until = reportToday(); return { from: addDays(until, 1 - days), until }; };
-const percentText = (value: number | null) => value == null ? 'Sin dato' : `${number(value, 1)}%`;
-const quantity = (value: number, unit: string | null) => `${number(value, 1)} ${unitName(unit)}`;
-const perHectare = (value: number | null, unit: string | null) => value == null ? 'Sin dato' : `${number(value, 1)} ${unitName(unit)}/ha`;
 const gradeLabel = (grade: string | null) => qualityGrades.find(item => item.value === grade)?.label ?? 'Sin clasificar';
-const dateLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' });
 const monthLabel = (month: string) => `${new Date(`${month}-15T12:00:00`).toLocaleDateString('es-CO', { month: 'short' })} ${month.slice(2, 4)}`;
-
-function comparison(current: number | null, previous: number | null) {
-  const value = change(current, previous);
-  return value == null ? 'Sin datos anteriores para comparar' : `${value > 0 ? '+' : ''}${number(value, 1)}% frente al periodo anterior`;
-}
 
 /** Keeps only the answer to the latest request. A null key means that there is nothing to request. */
 function useReport<T>(key: string | null, farmData: FarmData, load: () => T | Promise<T>) {
@@ -65,8 +62,10 @@ export default function Reports({ initialTab = 'Resumen' }: { initialTab?: Repor
   const invalidPeriod = periodError(filters.from, filters.until);
   const preset = presets.find(({ days }) => { const range = lastDays(days); return range.from === filters.from && range.until === filters.until; });
   const scopeKey = `${mode}-${farmId}-${JSON.stringify(filters)}`;
-  const needsFarmReport = ['Resumen', 'Producción', 'Sanidad'].includes(visibleTab);
-  const needsFinances = admin && ['Resumen', 'Costos'].includes(visibleTab);
+  const sheetTab = visibleTab === 'Ficha de bloque';
+  const needsSheet = sheetTab && filters.blockId > 0;
+  const needsFarmReport = ['Resumen', 'Producción', 'Sanidad'].includes(visibleTab) || needsSheet;
+  const needsFinances = admin && (['Resumen', 'Costos'].includes(visibleTab) || needsSheet);
 
   const farm = useReport(invalidPeriod || !needsFarmReport ? null : scopeKey, data, () => mode === 'demo'
     ? demoFarmReport({ data, harvests: readProductionDemo(), inspections: readDemo(inspectionDemoKey, demoInspections()),
@@ -75,13 +74,36 @@ export default function Reports({ initialTab = 'Resumen' }: { initialTab?: Repor
   const finances = useReport(invalidPeriod || !needsFinances ? null : scopeKey, data, () => mode === 'demo'
     ? demoFinanceReport(farmId, data.blocks, filters) : api.financeReport(farmId, filters));
 
+  const sheet = useReport(invalidPeriod || !needsSheet ? null : `${mode}-${farmId}-${filters.blockId}`, data, () => mode === 'demo'
+    ? demoBlockSheet({ data, planting: readPlantingDemo(), inspections: readDemo(inspectionDemoKey, demoInspections()),
+      irrigation: readIrrigationDemo(), fertilization: readFertilizationDemo() }, filters.blockId)
+    : api.blockSheet(farmId, filters.blockId));
+
   const update = (values: Partial<ReportFilters>) => setFilters(current => ({ ...current, ...values }));
   const fileName = (name: string) => `agrovision-${mode === 'demo' ? 'demo-' : ''}${name}-${filters.from}-${filters.until}.csv`;
-  const failure = (needsFarmReport && farm.error) || (needsFinances && visibleTab === 'Costos' && finances.error);
-  const pending = (needsFarmReport && !farm.data) || (needsFinances && !finances.data && !finances.error);
+  const failure = (needsSheet && sheet.error) || (needsFarmReport && farm.error) || (needsFinances && visibleTab === 'Costos' && finances.error);
+  const pending = (needsSheet && !sheet.data) || (needsFarmReport && !farm.data) || (needsFinances && !finances.data && !finances.error);
+
+  const [waterReady, setWaterReady] = useState(false);
+  const printable = !invalidPeriod && (visibleTab === 'Agua' ? waterReady : !failure && !pending && (!sheetTab || needsSheet));
+  const blockCode = data.blocks.find(block => block.id === filters.blockId)?.code;
+  const fieldName = data.fields.find(field => field.id === filters.fieldId)?.name;
+  function print() {
+    // The browser proposes the document title as the name of the PDF.
+    const title = document.title;
+    window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
+    document.title = fileName([visibleTab, blockCode].filter(Boolean).join('-').replaceAll(' ', '-')).replace('.csv', '');
+    window.print();
+  }
 
   return <div className="farm-administration reports-page">
-    <div className="page-heading"><div><h1>Reportes y analítica</h1><p>Compara producción, agua, sanidad y costos con el periodo anterior y exporta el detalle.</p></div></div>
+    <div className="page-heading"><div><h1>Reportes y analítica</h1><p>Compara producción, agua, sanidad y costos con el periodo anterior y exporta el detalle.</p></div>
+      {visibleTab !== 'Historial' && <button className="button secondary" disabled={!printable} onClick={print}><Printer size={16} />Imprimir o guardar PDF</button>}</div>
+    {visibleTab !== 'Historial' && <header className="report-print-heading">
+      <h1>{data.farms[0]?.name} · {visibleTab}</h1>
+      <p>{filters.from && dateLabel(filters.from)} a {filters.until && dateLabel(filters.until)} · {blockCode ? `Bloque: ${blockCode}` : fieldName ? `Campo: ${fieldName}` : 'Toda la finca'}</p>
+      <p>Generado el {farmDateText(new Date().toISOString(), { dateStyle: 'long', timeStyle: 'short' })}, hora de Colombia{mode === 'demo' ? ' · Datos de demostración' : ''}</p>
+    </header>}
     <AdminTabs tabs={tabs.filter(item => admin || item.label !== 'Costos')} value={visibleTab} onSelect={value => setTab(value as ReportTab)} />
     {visibleTab !== 'Historial' && <div className="record-filters" role="group" aria-label="Filtros del reporte">
       <label>Periodo<select value={preset?.days ?? ''} onChange={event => update(lastDays(Number(event.target.value)))}>
@@ -100,11 +122,13 @@ export default function Reports({ initialTab = 'Resumen' }: { initialTab?: Repor
     </div>}
     {visibleTab === 'Historial' ? <OperationsHistory page="reports" />
       : invalidPeriod ? <p className="form-error" role="alert">{invalidPeriod}</p>
-        : visibleTab === 'Agua' ? <WaterUsagePanel filters={filters} />
-          : failure ? <Panel><p className="form-error" role="alert">{failure}</p><LinkButton onClick={() => { farm.retry(); finances.retry(); }}>Reintentar</LinkButton></Panel>
+        : visibleTab === 'Agua' ? <WaterUsagePanel filters={filters} onReady={setWaterReady} />
+          : sheetTab && !needsSheet ? <Panel><Empty title="Elige un bloque" description="Selecciónalo en el filtro Bloque para ver su ficha. El periodo se aplica a producción, agua, sanidad y labores." /></Panel>
+          : failure ? <Panel><p className="form-error" role="alert">{failure}</p><LinkButton onClick={() => { sheet.retry(); farm.retry(); finances.retry(); }}>Reintentar</LinkButton></Panel>
             : pending ? <Loading />
               : visibleTab === 'Costos' ? finances.data && <CostReport report={finances.data} fileName={fileName('costos')} />
-                : farm.data && (visibleTab === 'Producción' ? <ProductionReport report={farm.data} fileName={unit => fileName(`produccion-${unit.replaceAll(' ', '-')}`)} />
+                : farm.data && (sheetTab ? sheet.data && <BlockSheetReport sheet={sheet.data} report={farm.data} finances={finances.data} financeError={admin ? finances.error : undefined} />
+                  : visibleTab === 'Producción' ? <ProductionReport report={farm.data} fileName={unit => fileName(`produccion-${unit.replaceAll(' ', '-')}`)} />
                   : visibleTab === 'Sanidad' ? <HealthReport report={farm.data} fileName={fileName('sanidad')} />
                     : <Summary report={farm.data} finances={finances.data} financeError={admin ? finances.error : undefined} fileName={fileName('resumen')} />)}
   </div>;
@@ -255,7 +279,7 @@ function HealthReport({ report, fileName }: { report: FarmReport; fileName: stri
       { label: 'Visitas vencidas', value: number(overdueVisits.length), note: 'Pendientes a la fecha de hoy', icon: CalendarClock, tone: overdueVisits.length ? 'red' : 'green' },
     ]} />
     <Notice>La incidencia es el total de plantas afectadas sobre el total de inspeccionadas. Se excluyen las inspecciones anuladas y las sospechas descartadas.</Notice>
-    <Panel title="Visitas vencidas">
+    <Panel title="Visitas vencidas" className="report-overdue">
       {overdueVisits.length ? <AdminTable headers={['Bloque', 'Problema', 'Fecha prevista', 'Atraso', 'Seguimiento']} rows={overdueVisits.map(visit => ({ key: visit.inspectionId, cells: [
         visit.blockCode, visit.problemName, dateLabel(visit.dueDate), <Badge tone="red">{number(visit.daysOverdue)} {visit.daysOverdue === 1 ? 'día' : 'días'}</Badge>,
         <button className="text-button" onClick={() => openInspection(visit.inspectionId)}>Abrir inspección</button>,

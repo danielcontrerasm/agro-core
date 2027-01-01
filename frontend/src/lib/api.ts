@@ -9,6 +9,7 @@ import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUn
 import type { WaterUsageReport } from './analytics';
 import { eventHistoryQuery, type EventFilters, type EventPage } from './event-history';
 import { reportQuery, type FarmReport, type FinanceReport, type ReportFilters } from './farm-report';
+import type { BlockSheet } from './block-sheet';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
@@ -155,6 +156,11 @@ export const api = {
     requireReport(await request<FarmReport>(`/analytics/farm-report?${reportQuery(farmId, filters)}`), farmId, filters),
   financeReport: async (farmId: number, filters: ReportFilters) =>
     requireReport(await request<FinanceReport>(`/finances/report?${reportQuery(farmId, filters)}`), farmId, filters),
+  blockSheet: async (farmId: number, blockId: number) => {
+    const sheet = await request<BlockSheet>(`/analytics/block-sheet?farmId=${farmId}&blockId=${blockId}`);
+    if (sheet?.farmId !== farmId || sheet.block?.blockId !== blockId) throw new Error('El servidor no devolvió la ficha del bloque solicitado.');
+    return sheet;
+  },
   sensorDevices: (farmId: number) => request('/sensors?farmId=' + farmId),
   alerts: (farmId: number, status = 'OPEN') => request('/alerts?farmId=' + farmId + '&status=' + status),
   media: (eventId: number) => request<{ id: number; kind: string; s3Key: string; contentType?: string }[]>(`/media?eventId=${eventId}`),

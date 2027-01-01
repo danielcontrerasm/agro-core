@@ -11,7 +11,7 @@ import { Badge, Empty, Loading, Notice, Panel } from './ui';
 
 const reportPercent = (value: number | null) => value == null ? 'Sin plan' : `${number(value, 1)}%`;
 
-export default function WaterUsagePanel({ filters }: { filters: ReportFilters }) {
+export default function WaterUsagePanel({ filters, onReady }: { filters: ReportFilters; onReady: (ready: boolean) => void }) {
   const { mode, farmId, data, notify } = useApp();
   const { from, until, fieldId, blockId } = filters;
   const [selectedSector, setSelectedSector] = useState(0);
@@ -34,6 +34,8 @@ export default function WaterUsagePanel({ filters }: { filters: ReportFilters })
     void load();
     return () => { active = false; };
   }, [data.blocks, farmId, from, mode, until]);
+  const ready = !loading && Boolean(report);
+  useEffect(() => { onReady(ready); return () => onReady(false); }, [ready, onReady]);
   const scopedSectors = useMemo(() => {
     const blockIds = new Set(blocksInScope(data.blocks, { fieldId, blockId }).map(block => block.id));
     return report?.sectors.filter(sector => blockIds.has(sector.blockId)) ?? [];
