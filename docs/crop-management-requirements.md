@@ -11,7 +11,7 @@ regional calendars, agronomist access, and the Agronomic Center.
 The planting workflow supports the main operations from cycle creation to
 establishment checks and phenology. Browser coverage includes receiving material,
 approving a plan, recording partial executions and checking a sample after establishment.
-Automation, catalog lifecycle, permissions and unified audit history remain open.
+Automation, agronomic reference attributes, permissions and unified audit history remain open.
 
 ## Status legend
 
@@ -26,8 +26,8 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 
 | Capability | Status | Current coverage | Remaining gap |
 | --- | --- | --- | --- |
-| Crop master catalog | Implemented | Farm-scoped crop records, codes, names, active state, and catalog UI. | Richer agronomic reference attributes and complete lifecycle editing/archive. |
-| Crop varieties | In progress | Varieties are associated with parent crops and selectable in planting workflows. | Seed/source, maturity, resistance, supplier data, and full lifecycle management. |
+| Crop master catalog | Implemented | Farm-scoped crop records, codes, names, active state, change history, and catalog UI to create, edit and deactivate. | Richer agronomic reference attributes. |
+| Crop varieties | In progress | Varieties are associated with parent crops and selectable in planting workflows. They can be edited and deactivated, with their changes kept. | Seed/source, maturity, resistance, supplier data, and approval. |
 | Planting cycles | In progress | The cycle summary compares approved and recorded area and plant counts, includes the first and last execution dates, and shows the latest establishment sample. | Subarea overlap checks, automatic stage transitions, and replant links. |
 | Site/lote evaluation | Implemented | Assessment creation, review, approval, and rejection are available in the cycle workflow. | More rule-based risk validation and richer assessment history. |
 | Planting material | Implemented | Approval reserves the target population from the accepted lot. Field executions consume material and closing the cycle releases outstanding reservations. | Complete lot-document lifecycle and stronger catalog validation. |
@@ -43,7 +43,7 @@ Automation, catalog lifecycle, permissions and unified audit history remain open
 | ID | Requirement | Status | Implemented evidence | Gap or next work |
 | --- | --- | --- | --- | --- |
 | CM-01 | Store farm-scoped crop master records with code, name, and active state. | Implemented | `V14__crop_variety_catalog.sql`, `CropCatalogController`, `CropCatalogService`, and catalog UI. | Add richer agronomic attributes and shared reference-data support. |
-| CM-02 | Store varieties and associate each variety with its parent crop. | In progress | Crop/variety persistence and API/UI association exist. | Add maturity, resistance, source, supplier, edit, archive, and approval lifecycle. |
+| CM-02 | Store varieties and associate each variety with its parent crop. | In progress | Crop/variety persistence, API/UI association, editing, deactivation and change history exist. | Add maturity, resistance, source, supplier, and approval lifecycle. |
 | CM-03 | Associate blocks, planting cycles, and material lots with crop and variety records. | Implemented | Catalog identifiers are wired into block, cycle, and material-lot workflows. | Gradually make catalog references mandatory for legacy-compatible records. |
 | CM-04 | Record a crop cycle by block with crop, variety, dates, area, expected harvest, and growth stage. | In progress | The cycle view shows the planting window and expected harvest, approved area and population, actuals from each execution, outstanding balances and the most recent establishment sample. | Validate coverage geometry and add automatic stage changes and replant links. |
 | CM-05 | Evaluate a lot/site before planting, including risks and technical approval. | Implemented | Site-assessment creation, review, approval, and rejection are available from cycle details. | Add rule-based risk validation and more complete assessment history. |
@@ -204,6 +204,14 @@ execution or verification with the same data returns the existing resowing. A di
 completed step returns HTTP 409.
 
 Crop and variety catalogs and regional calendars are managed from **Configuración**.
+In **Catálogo agrícola**, an administrator, supervisor or agronomist can change the
+name of a crop or variety and deactivate it. The code never changes. Each change
+keeps the previous and new values, its author and its date. Blocks, cycles and
+material lots already saved keep the name they had. An inactive crop or variety is
+not offered in new blocks, cycles or calendar rules, and the API rejects it with 400.
+An open cycle can still receive material of its own crop. An edit made over an
+outdated copy returns 409.
+
 **Ver calendario** opens the regional calendar directly from the cycle workspace.
 The main crop-management API groups are `/api/v1/catalog/crops`,
 `/api/v1/planting`, and `/api/v1/planting-calendars`.
@@ -266,6 +274,9 @@ farm access; write routes also require CSRF protection.
 | GET | `/api/v1/catalog/crops?farmId={farmId}` | List the farm's crops and varieties. |
 | POST | `/api/v1/catalog/crops` | Create a farm crop. |
 | POST | `/api/v1/catalog/crops/{cropId}/varieties` | Create a variety under a crop. |
+| PUT | `/api/v1/catalog/crops/{cropId}` | Change the name or state of a crop. Requires the `revision` read from the list. |
+| PUT | `/api/v1/catalog/crops/{cropId}/varieties/{varietyId}` | Change the name or state of a variety, with the same rule. |
+| GET | `/api/v1/catalog/crops/{cropId}/changes` | List the changes of a crop and its varieties, newest first. |
 
 ### Planting workflow
 
@@ -307,8 +318,7 @@ farm access; write routes also require CSRF protection.
 The planting controller currently returns workflow data from the farm-level list
 route. There are no separate GET-by-id, update, or delete routes yet for cycles,
 material lots, planting plans, executions, establishment checks, or stage
-observations. Crop and variety records also have create/list routes only; full
-catalog lifecycle endpoints are part of the in-progress work.
+observations.
 
 ## Persistence and verification
 
@@ -359,7 +369,7 @@ script in `scripts/qa-modulos/`. [QA execution guide](../frontend/tests/manual-a
 
 ## Planned next work
 
-1. Complete crop and variety catalog lifecycle and agronomic reference attributes.
+1. Add agronomic reference attributes to the crop and variety catalog.
 2. Automate stage transitions and calendar-driven preparation, planting, and resowing tasks.
 3. Add delegated and time-bound agronomist permissions. Match field and row
    management controls to the backend's administrator and supervisor permissions.

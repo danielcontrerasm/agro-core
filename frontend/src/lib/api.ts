@@ -2,7 +2,7 @@ import type { Profile, Farm, Field, Block, Row, Member, DiseaseLayer, AnalyticsL
 import type { Inspection, NewInspection, InspectionReview, InspectionReviewEntry, SanitaryProblem, InspectionTreatment, InspectionEvidence, NewTreatment, NewEvidence } from './inspections';
 import { photoQuery } from './photos';
 import type { Photo, PhotoTarget } from './photos';
-import type { CropCatalog, CropVariety } from './catalog';
+import type { CatalogChange, CatalogUpdate, CropCatalog, CropVariety } from './catalog';
 import type { CalendarRule, CalendarSuggestion, CalendarRequest } from './calendar';
 import type { PreventiveMeasureTemplate, PreventiveAssignment, PreventiveEvidence, PreventiveAssignmentStatus, PreventiveAssigneeChange } from './preventive';
 import type { HarvestCorrection, HarvestForecast, ProductionRecord, ProductionUnit } from './production';
@@ -130,6 +130,9 @@ export const api = {
   cropCatalog: (farmId: number) => request<CropCatalog[]>(`/catalog/crops?farmId=${farmId}`),
   createCrop: (payload: unknown) => request<CropCatalog>('/catalog/crops', 'POST', payload),
   createVariety: (cropId: number, payload: unknown) => request<CropVariety>(`/catalog/crops/${cropId}/varieties`, 'POST', payload),
+  updateCatalogEntry: (cropId: number, varietyId: number | null, payload: CatalogUpdate & { revision: number }) =>
+    request<CropCatalog | CropVariety>(`/catalog/crops/${cropId}${varietyId == null ? '' : `/varieties/${varietyId}`}`, 'PUT', payload),
+  catalogChanges: (cropId: number) => request<CatalogChange[]>(`/catalog/crops/${cropId}/changes`),
   plantingCalendars: (farmId: number) => request<CalendarRule[]>(`/planting-calendars?farmId=${farmId}`),
   plantingCalendarSuggestions: (farmId: number, cropId: number, varietyId?: number) => request<CalendarSuggestion[]>(`/planting-calendars/suggestions?farmId=${farmId}&cropId=${cropId}${varietyId ? `&varietyId=${varietyId}` : ''}`),
   createPlantingCalendar: (payload: CalendarRequest) => request<CalendarRule>('/planting-calendars', 'POST', payload),

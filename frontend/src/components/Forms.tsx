@@ -6,7 +6,7 @@ import { useApp } from '../context';
 import { activityLabels, eventLabels, localDate } from '../lib/domain';
 import type { Member } from '../lib/types';
 import { api } from '../lib/api';
-import { readCatalogForFarm, type CropCatalog } from '../lib/catalog';
+import { readCatalogForFarm, selectActiveCatalog, type CropCatalog } from '../lib/catalog';
 
 export function ResourceForm({ resource, onClose }: { resource: 'farms' | 'fields' | 'blocks' | 'rows'; onClose: () => void }) {
   const { data, farmId, create, mode, notify } = useApp();
@@ -26,7 +26,7 @@ export function ResourceForm({ resource, onClose }: { resource: 'farms' | 'field
     let active = true;
     setCatalogLoading(mode === 'live');
     const loadingCatalog = mode === 'live' ? api.cropCatalog(farmId) : Promise.resolve(readCatalogForFarm(farmId));
-    loadingCatalog.then(value => { if (active) setCatalog(value); })
+    loadingCatalog.then(value => { if (active) setCatalog(selectActiveCatalog(value)); })
       .catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'No se pudo cargar el catálogo agrícola.'); })
       .finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; };

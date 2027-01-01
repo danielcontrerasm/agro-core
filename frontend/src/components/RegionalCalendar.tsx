@@ -4,7 +4,7 @@ import { CalendarDays, Check, PauseCircle, Plus } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
 import { readCalendarsForFarm, readCalendarsDemo, saveCalendarsDemo, type CalendarRequest, type CalendarRule } from '../lib/calendar';
-import { readCatalogForFarm } from '../lib/catalog';
+import { readCatalogForFarm, selectActiveCatalog } from '../lib/catalog';
 import { Badge, Loading, Modal, Notice, Panel } from './ui';
 import type { CropCatalog } from '../lib/catalog';
 
@@ -33,10 +33,10 @@ export default function RegionalCalendar() {
     try {
       if (mode === 'live') {
         const [savedRules, savedCatalog] = await Promise.all([api.plantingCalendars(farmId), api.cropCatalog(farmId)]);
-        if (isActive()) { setRules(savedRules); setCatalog(savedCatalog); }
+        if (isActive()) { setRules(savedRules); setCatalog(selectActiveCatalog(savedCatalog)); }
       } else {
         const savedCatalog = readCatalogForFarm(farmId);
-        setRules(readCalendarsForFarm(farmId)); setCatalog(savedCatalog);
+        setRules(readCalendarsForFarm(farmId)); setCatalog(selectActiveCatalog(savedCatalog));
       }
     } catch (failure) {
       if (isActive()) {

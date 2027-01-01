@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context';
 import { api, ApiError } from '../lib/api';
-import { readCatalogForFarm, type CropCatalog } from '../lib/catalog';
+import { readCatalogForFarm, selectActiveCatalog, type CropCatalog } from '../lib/catalog';
 import { demoSuggestions, readCalendarsForFarm, type CalendarSuggestion } from '../lib/calendar';
 import {
   plantingKey,
@@ -149,7 +149,7 @@ export default function Planting() {
   const { mode, farmId, data, profile, role, notify } = app;
   const canManage = role !== 'WORKER';
   const [planting, setPlanting] = useState<PlantingData>(() => mode === 'demo' ? readPlantingDemo() : emptyPlanting);
-  const [catalog, setCatalog] = useState<CropCatalog[]>(() => mode === 'demo' ? readCatalogForFarm(farmId) : []);
+  const [catalog, setCatalog] = useState<CropCatalog[]>(() => mode === 'demo' ? selectActiveCatalog(readCatalogForFarm(farmId)) : []);
   const [members, setMembers] = useState<PlantingAssignee[]>([]);
   const [loading, setLoading] = useState(mode === 'live');
   const [loadError, setLoadError] = useState('');
@@ -268,13 +268,13 @@ export default function Planting() {
         const [savedPlanting, savedCatalog, savedMembers] = await Promise.all([api.planting(farmId), api.cropCatalog(farmId), people]);
         if (!isActive()) return;
         setPlanting(savedPlanting);
-        setCatalog(savedCatalog);
+        setCatalog(selectActiveCatalog(savedCatalog));
         setMembers(savedMembers);
         setSelectedCycleId(current => savedPlanting.cycles.some(cycle => cycle.id === current) ? current : savedPlanting.cycles[0]?.id);
       } else {
         const saved = readPlantingDemo();
         setPlanting(saved);
-        setCatalog(readCatalogForFarm(farmId));
+        setCatalog(selectActiveCatalog(readCatalogForFarm(farmId)));
         setMembers([
           { userId: profile.user.id, name: profile.user.name },
           { userId: 2, name: 'María González' },
