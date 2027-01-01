@@ -163,6 +163,22 @@ class FarmLocationPostgresTest {
   }
 
   @Test
+  void createBlockAcceptsDiagonalBordersRoundedToSixDecimals() throws Exception {
+    queries.execute("DELETE FROM block WHERE id = ?", blockId);
+    String diagonalField = "POLYGON((-75 4,-74.993 4.003,-74.993 4.01,-75 4.01,-75 4))";
+    queries.execute("UPDATE field SET geom = ST_GeomFromText('" + diagonalField + "', 4326) WHERE id = ?", fieldId);
+
+    // The border passes through 4.001714286 at this longitude.
+    createBlock("METRO", "[[[-75,4],[-74.996,4.001704],[-74.996,4.01],[-75,4.01]]]").andExpect(status().isBadRequest());
+    createBlock("BORDE", "[[[-75,4],[-74.996,4.001714],[-74.996,4.01],[-75,4.01]]]").andExpect(status().isOk());
+
+    queries.execute("UPDATE field SET geom = ST_MakeEnvelope(-75, 4, -74.993, 4.01, 4326) WHERE id = ?", fieldId);
+    queries.execute("UPDATE block SET geom = ST_GeomFromText('" + diagonalField + "', 4326) WHERE field_id = ?", fieldId);
+    createBlock("ENCIMA", "[[[-75,4],[-74.993,4],[-74.993,4.003],[-74.997,4.001296]]]").andExpect(status().isConflict());
+    createBlock("VECINO", "[[[-75,4],[-74.993,4],[-74.993,4.003],[-74.997,4.001286]]]").andExpect(status().isOk());
+  }
+
+  @Test
   void createBlockAcceptsANeighborOfAnOldSelfCrossingBlock() throws Exception {
     queries.execute("UPDATE block SET geom = ST_GeomFromText('POLYGON((-75 4,-74.996 4.01,-74.996 4,-75 4.01,-75 4))', 4326) WHERE id = ?", blockId);
 
@@ -194,7 +210,7 @@ class FarmLocationPostgresTest {
     insertRow();
 
     for (String code : List.of("S-1", "s-1 ")) {
-      create("rows", "{\"blockId\":%d,\"rowCode\":\"%s\",\"line\":{\"coordinates\":[[-75,4],[-74.99,4.01]]}}".formatted(blockId, code))
+      create("rows", rowBody(code))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.detail").value("Ya existe un surco con ese código en el bloque."));
     }
@@ -216,6 +232,51 @@ class FarmLocationPostgresTest {
       executor.shutdownNow();
     }
     assertThat(blockCount()).isEqualTo(2);
+  }
+
+  @Test
+  void simultaneousRowsWithTheSameCodeAreCreatedOnce() throws Exception {
+    var barrier = new CyclicBarrier(2);
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      var requests = List.of("S-1", " s-1").stream().<Callable<Integer>>map(code -> () -> {
+        barrier.await();
+        return create("rows", rowBody(code)).andReturn().getResponse().getStatus();
+      }).toList();
+      var statuses = executor.invokeAll(requests).stream().map(FarmLocationPostgresTest::result).sorted().toList();
+      assertThat(statuses).containsExactly(200, 409);
+    } finally {
+      executor.shutdownNow();
+    }
+    assertThat(queries.value("SELECT count(*) FROM row_line WHERE block_id = ?", Long.class, blockId)).isOne();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"WORKER", "AGRONOMIST", "OTHER_FARM"})
+  void onlyManagersOfTheFarmCreateAndDeleteLocations(String role) throws Exception {
+    long rowId = insertRow();
+    long otherFarmId = queries.insert("INSERT INTO farm(name) VALUES ('Otra finca QA')");
+    try {
+      if (role.equals("OTHER_FARM")) {
+        queries.execute("UPDATE farm_membership SET farm_id = ? WHERE user_id = ?", otherFarmId, userId);
+      } else {
+        queries.execute("UPDATE farm_membership SET role = ? WHERE user_id = ?", role, userId);
+      }
+
+      createBlock("NUEVO", square(-74.995, 4, -74.99, 4.01)).andExpect(status().isForbidden());
+      create("rows", rowBody("S-2")).andExpect(status().isForbidden());
+      for (String location : List.of("rows/" + rowId, "blocks/" + blockId, "fields/" + fieldId)) {
+        mvc.perform(delete("/api/v1/" + location).with(authentication(manager)).with(csrf())).andExpect(status().isForbidden());
+      }
+      assertThat(blockCount()).isOne();
+      assertThat(queries.value("SELECT count(*) FROM row_line WHERE block_id = ?", Long.class, blockId)).isOne();
+    } finally {
+      queries.execute("DELETE FROM farm WHERE id = ?", otherFarmId);
+    }
+  }
+
+  private String rowBody(String code) {
+    return "{\"blockId\":%d,\"rowCode\":\"%s\",\"line\":{\"coordinates\":[[-75,4],[-74.99,4.01]]}}".formatted(blockId, code);
   }
 
   private static int result(Future<Integer> request) {

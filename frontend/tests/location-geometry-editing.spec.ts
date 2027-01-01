@@ -99,3 +99,25 @@ for (const role of ['WORKER', 'AGRONOMIST'] as const) {
     await expect(page.getByRole('button', { name: /Editar contorno/ })).toHaveCount(0);
   });
 }
+
+test('the demo keeps rows with activities and rejects repeated codes', async ({ page }) => {
+  await page.goto('/#plants');
+  const dialog = page.getByRole('dialog');
+  await page.getByLabel('Filtrar surcos por bloque').selectOption({ label: 'Bloque B' });
+  await page.getByRole('button', { name: 'Eliminar R-113', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Eliminar registro', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('La ubicación tiene registros históricos y debe conservarse.');
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('button', { name: 'Eliminar R-102', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Eliminar registro', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Eliminar R-102', exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Nuevo surco', exact: true }).click();
+  await dialog.locator('[name=name]').fill(' r-113 ');
+  await dialog.locator('[name=blockId]').selectOption({ label: 'Bloque B' });
+  for (const measure of ['lengthM', 'plantSpacingM', 'plantsEstimated']) await dialog.locator(`[name=${measure}]`).fill('10');
+  await dialog.locator('[name=coordinates]').fill('[[-74.1,10.5],[-74.11,10.51]]');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Ya existe un surco con ese código en el bloque.');
+});

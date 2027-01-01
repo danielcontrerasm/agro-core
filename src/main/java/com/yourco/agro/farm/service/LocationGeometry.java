@@ -11,8 +11,8 @@ import java.util.List;
 
 /** Reads the shape of a field, block or row and compares it with its parent and neighbors. */
 final class LocationGeometry {
-  // About two centimeters, like the inspection focuses. Shared borders rarely match to the last decimal.
-  private static final double BORDER_TOLERANCE_DEGREES = 2e-7;
+  // About 17 centimeters. Two outlines rounded to six decimals can be up to 1.42e-6 degrees apart on the same border.
+  private static final double BORDER_TOLERANCE_DEGREES = 1.5e-6;
   private static final GeoMapper MAPPER = new GeoMapper();
 
   private LocationGeometry() {}

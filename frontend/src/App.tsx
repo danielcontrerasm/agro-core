@@ -196,6 +196,9 @@ export default function App() {
       catch { throw new Error('El registro se guardó, pero no se pudo actualizar la vista. Cierra este formulario y pulsa Actualizar; no repitas la creación.'); }
       return saved.id;
     }
+    const sameCode = (saved: unknown, sent: unknown) => String(saved).trim().toLowerCase() === String(sent).trim().toLowerCase();
+    if (resource === 'blocks' && allData.blocks.some(block => block.field.id === Number(payload.fieldId) && sameCode(block.code, payload.code))) throw new Error('Ya existe un bloque con ese código en el campo.');
+    if (resource === 'rows' && allData.rows.some(row => row.block.id === Number(payload.blockId) && sameCode(row.rowCode, payload.rowCode))) throw new Error('Ya existe un surco con ese código en el bloque.');
     const collection = resource as keyof FarmData;
     const id = Math.max(0, ...allData[collection].map(item => item.id)) + 1;
     let record: Record<string, unknown> = { ...payload, id };
@@ -232,6 +235,7 @@ export default function App() {
       catch { throw new Error('El registro se eliminó, pero no se pudo actualizar la vista. Pulsa Actualizar para consultar el estado actual.'); }
       return;
     }
+    if (resource === 'rows' && allData.events.some(event => event.row?.id === id)) throw new Error('La ubicación tiene registros históricos y debe conservarse.');
     const deletedEventIds = allData.events.filter(event => {
       const block = event.block ?? event.row?.block;
       return resource === 'events' ? event.id === id : resource === 'rows' ? event.row?.id === id
