@@ -1,5 +1,6 @@
 package com.yourco.agro;
 
+import com.yourco.agro.analytics.AnalyticsService;
 import com.yourco.agro.analytics.FarmReportDtos.*;
 import com.yourco.agro.analytics.FarmReportService;
 import com.yourco.agro.auth.AuthDtos;
@@ -16,8 +17,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
@@ -29,6 +32,7 @@ class FarmReportPostgresTest {
   private static final LocalDate UNTIL = LocalDate.of(2026, 10, 31);
 
   @Autowired FarmReportService reports;
+  @Autowired AnalyticsService analytics;
   @Autowired UserService users;
   @Autowired JpaSql queries;
 
@@ -137,6 +141,58 @@ class FarmReportPostgresTest {
   }
 
   @Test
+  void dashboardMapAndReportAddTheSameRecords() {
+    harvest(northBlockId, "2026-10-01", 40, 40, 0, " KG ");
+    harvest(northBlockId, "2026-10-31", 2, 0, 0, "kg");
+    harvest(southBlockId, "2026-10-05", 30, 0, 0, "kg");
+    harvest(southBlockId, "2026-10-05", 5, 0, 0, "cajas");
+    harvest(null, "2026-10-06", 100, 0, 0, "kg");
+    // Without a harvest date. 20:00 on October 31 in Colombia.
+    queries.execute("UPDATE crop_monitoring_record SET actual_harvest_date=NULL, recorded_at=TIMESTAMPTZ '2026-11-01T01:00:00Z' WHERE harvested_quantity=2");
+    irrigation(northBlockId, "2026-10-01T05:00:00Z", 7, "METER");
+    irrigation(southBlockId, "2026-11-01T04:59:59Z", 3, "FLOW");
+
+    var report = report(null);
+    var dashboard = analytics.dashboard(farmId);
+    var water = (Map<?, ?>) analytics.waterUsage(farmId, FROM, UNTIL).get("summary");
+
+    assertThat(dashboard.get("harvestByUnit")).asList().extracting("unit", "harvestedQuantity")
+      .containsExactly(tuple("cajas", 5.0), tuple("kg", 172.0));
+    assertThat(report.production().units()).extracting(UnitProduction::unit, row -> row.current().harvested())
+      .containsExactly(tuple("kg", 172.0), tuple("cajas", 5.0));
+    // The harvest of the whole field has no block, so the map leaves it out and the report shows it apart.
+    assertThat(mapHarvest("kg")).isEqualTo(72.0);
+    assertThat(report.production().blocks()).filteredOn(row -> row.blockId() != null && "kg".equals(row.unit()))
+      .extracting(row -> row.totals().harvested()).containsExactly(42.0, 30.0);
+    assertThat(report.water().appliedVolumeM3()).isEqualByComparingTo("10");
+    assertThat((BigDecimal) water.get("actualVolumeM3")).isEqualByComparingTo("10");
+    assertThat((BigDecimal) dashboard.get("water_volume")).isEqualByComparingTo("7");
+    assertThat((BigDecimal) dashboard.get("estimatedWaterVolumeM3")).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void everySectionStartsAndEndsAtTheColombianMidnight() {
+    for (var instant : List.of("2026-10-01T04:59:59.999Z", "2026-10-01T05:00:00Z", "2026-11-01T04:59:59.999Z", "2026-11-01T05:00:00Z")) {
+      event("HARVEST_EVENT", instant);
+      inspection(northBlockId, instant, 10, 1, "SUSPECTED", UNTIL, null);
+      irrigation(northBlockId, instant, 1, "METER");
+      harvest(northBlockId, "2026-10-15", 1, 0, 0, "kg");
+      queries.execute("UPDATE crop_monitoring_record SET actual_harvest_date=NULL, recorded_at=CAST(? AS TIMESTAMPTZ) WHERE actual_harvest_date IS NOT NULL", instant);
+    }
+
+    var report = report(null);
+    var water = (Map<?, ?>) analytics.waterUsage(farmId, FROM, UNTIL).get("summary");
+
+    assertThat(report.activity()).isEqualTo(new Activity(4, 0, 0, 2));
+    assertThat(report.previousActivity()).isEqualTo(new Activity(2, 0, 0, 1));
+    assertThat(report.production().units().get(0).current().harvested()).isEqualTo(2);
+    assertThat(report.health().current().inspections()).isEqualTo(2);
+    assertThat(report.water().appliedVolumeM3()).isEqualByComparingTo("2");
+    assertThat((BigDecimal) water.get("actualVolumeM3")).isEqualByComparingTo("2");
+    assertThat(report.months().get(5).production()).containsExactly(new MonthProduction("kg", 2));
+  }
+
+  @Test
   void aUserOutsideTheFarmIsRejected() {
     signIn();
     assertThatThrownBy(() -> report(null)).isInstanceOf(ResponseStatusException.class).hasMessageContaining("403");
@@ -179,6 +235,30 @@ class FarmReportPostgresTest {
       INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id)
       VALUES (CAST(? AS event_type),CAST(? AS TIMESTAMPTZ),?,?)
       """, type, occurredAt, userId, northBlockId);
+  }
+
+  private double mapHarvest(String unit) {
+    return ((List<?>) analytics.map(farmId, null).get("features")).stream()
+      .map(feature -> (Map<?, ?>) ((Map<?, ?>) feature).get("properties"))
+      .flatMap(block -> ((List<?>) block.get("harvestByUnit")).stream()).map(row -> (Map<?, ?>) row)
+      .filter(row -> unit.equals(row.get("unit"))).mapToDouble(row -> (Double) row.get("harvestedQuantity")).sum();
+  }
+
+  /** The event of the execution is a soil sample so that it does not take part in the activity counts. */
+  private void irrigation(long blockId, String startedAt, double volumeM3, String volumeMode) {
+    long sectorId = queries.insert("INSERT INTO irrigation_sector(block_id,details,created_by) VALUES (?,'{\"name\":\"Sector QA\"}',?)", blockId, userId);
+    long planId = queries.insert("""
+      INSERT INTO irrigation_plan(sector_id,details,scheduled_on,created_by)
+      VALUES (?,'{"scheduledOn":"2026-10-15","volumeM3":7}','2026-10-15',?)
+      """, sectorId, userId);
+    long eventId = queries.insert("""
+      INSERT INTO field_event(event_type,occurred_at,created_by_user_id,block_id)
+      VALUES ('SOIL_SAMPLE',CAST(? AS TIMESTAMPTZ),?,?)
+      """, startedAt, userId, blockId);
+    queries.execute("""
+      INSERT INTO irrigation_execution(plan_id,started_at,ended_at,duration_minutes,volume_m3,volume_mode,details,event_id,created_by)
+      VALUES (?,CAST(? AS TIMESTAMPTZ),CAST(? AS TIMESTAMPTZ)+interval '1 hour',60,?,?,'{}',?,?)
+      """, planId, startedAt, startedAt, volumeM3, volumeMode, eventId, userId);
   }
 
   private long inspection(long blockId, String inspectedAt, int inspected, int affected, String status, LocalDate nextVisit, Long parentId) {

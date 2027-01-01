@@ -87,7 +87,11 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 - Cumplimiento del estimado: `(cosechado + rechazado) / estimado`, solo con registros que tienen estimado.
 - Rechazo: `rechazado / (cosechado + rechazado)`.
 - Rendimiento: cosechado en el periodo dividido entre el área de los bloques cosechados. Excluye las cosechas de campo completo y los bloques sin área.
-- Los conteos de cosechas e inspecciones suman los registros estructurados y los eventos de campo de la misma actividad.
+- Los conteos de cosechas e inspecciones suman los registros estructurados y los eventos de campo de la misma actividad. El tablero cuenta solo los registros estructurados de cosecha, así que su conteo puede ser menor. Las cantidades sí coinciden.
+- El tablero, el reporte y la demostración suman los pesos en kg y dejan aparte cajas, racimos y unidades. La API del mapa conserva cada unidad registrada y omite las cosechas de campo completo, que no pertenecen a un bloque.
+- El agua aplicada suma las ejecuciones por su fecha de inicio, aunque su plan sea de otro periodo.
+- Los días empiezan y terminan a medianoche en Colombia en el tablero, los reportes y el historial, sea cual sea la zona horaria del dispositivo.
+- El CSV contiene lo que muestran los filtros. En Producción, también el filtro de unidad.
 
 Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días.
 
@@ -95,7 +99,7 @@ Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/financ
 
 **Funciones probadas**
 
-- Consultar cada pestaña, filtrar por bloque, exportar producción, rechazar un periodo inválido y ocultar costos a un trabajador. Las pruebas de servidor cubren conversión de pesos, fechas de Colombia, visitas vencidas, presupuesto y permisos. [Reportes en Playwright](../frontend/tests/reports.spec.ts) · [Reporte de finca en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportPostgresTest.java) · [API de costos](../src/test/java/com/yourco/agro/FinanceApiTest.java)
+- Consultar cada pestaña, filtrar por bloque, exportar producción, rechazar un periodo inválido y ocultar costos a un trabajador. Las pruebas de servidor cubren conversión de pesos, fechas de Colombia, visitas vencidas, presupuesto y permisos. [Reportes en Playwright](../frontend/tests/reports.spec.ts) · [Totales, fechas y CSV con API simulada](../frontend/tests/report-consistency.spec.ts) · [Reporte de finca en PostgreSQL](../src/test/java/com/yourco/agro/FarmReportPostgresTest.java) · [API de costos](../src/test/java/com/yourco/agro/FinanceApiTest.java)
 - Elegir el evento de riego, comprobar que queda una fila, descargar el CSV y validar únicamente la fila filtrada y el encabezado. La suite general aprobó el filtrado y la exportación en escritorio y móvil el 25 de noviembre. En el recorrido independiente de las 15:58, el encabezado cambió y la prueba se detuvo antes del filtro. La prueba actual busca **Reportes y analítica**. [Prueba por módulo](../frontend/qa/modules/reportes.spec.ts) · [Suite general](../frontend/tests/app.spec.ts) · [Resultados, capturas y video](qa-evidence/README.md#reportes)
 - Reconocer el panel de consumo, aplicar filtro por sector y descargar el CSV. La prueba PostgreSQL verifica la comparación planificado/aplicado, el origen del volumen y los datos del balance. La unitaria comprueba el escape de comillas y de prefijos de fórmula. [Consumo en Playwright](../frontend/tests/irrigation.spec.ts) · [Analítica de riego en PostgreSQL](../src/test/java/com/yourco/agro/IrrigationPostgresTest.java) · [Formato CSV](../frontend/src/lib/domain.test.ts)
 

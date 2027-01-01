@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { csvCell, eventLabels, number, statusLabels } from '../lib/domain';
 import { demoAnalytics, readDemo, saveDemo } from '../lib/demo';
 import type { AnalyticsLayer, EventType, FieldEvent, Page } from '../lib/types';
+import { farmDateText, farmDayRange } from '../lib/farm-business-date';
 import { useEventHistory } from '../useEventHistory';
 import { Badge, Empty, Loading, Modal, Notice, Panel } from '../components/ui';
 import { EventForm } from '../components/Forms';
@@ -171,7 +172,7 @@ export function OperationsHistory({ page }: { page: Page }) {
   const history = useEventHistory({
     eventTypes: type !== 'all' ? [type as EventType] : page === 'disease' ? ['SCOUTING_OBSERVATION', 'TREATMENT_APPLICATION'] : module && [module.type],
     blockId: block === 'all' ? undefined : Number(block), search,
-    from: from && new Date(`${from}T00:00:00`).toISOString(), to: to && new Date(`${to}T23:59:59.999`).toISOString(),
+    ...farmDayRange(from, to),
   });
   const filtered = history.events;
   const total = history.total == null ? '—' : number(history.total);
@@ -185,7 +186,7 @@ export function OperationsHistory({ page }: { page: Page }) {
   }
 
   function downloadCsv(exported: FieldEvent[]) {
-    const records = [['Actividad', 'Fecha', 'Bloque', 'Surco', 'Autor ID', 'Notas'], ...exported.map(event => [eventLabels[event.eventType], new Date(event.occurredAt).toLocaleString('es-CO'), event.block?.code ?? event.row?.block.code, event.row?.rowCode, event.createdByUserId, event.notes])];
+    const records = [['Actividad', 'Fecha', 'Bloque', 'Surco', 'Autor ID', 'Notas'], ...exported.map(event => [eventLabels[event.eventType], farmDateText(event.occurredAt), event.block?.code ?? event.row?.block.code, event.row?.rowCode, event.createdByUserId, event.notes])];
     const content = '\uFEFF' + records.map(record => record.map(csvCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = `agrovision-${mode === 'demo' ? 'demo-' : ''}${page}.csv`; document.body.appendChild(anchor); anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -207,8 +208,8 @@ export function OperationsHistory({ page }: { page: Page }) {
       </Panel>;
     })}</div> : <Panel><Empty title="Sin trabajo programado" description="Aquí aparecen las tareas de esta actividad asignadas en la finca." /></Panel> : <>
     <div className="record-filters">{!module && <label>Actividad<select value={type} onChange={event => setType(event.target.value)}><option value="all">Todas las actividades</option>{Object.entries(eventLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}<label>Bloque<select value={block} onChange={event => setBlock(event.target.value)}><option value="all">Todos los bloques</option>{data.blocks.map(item => <option key={item.id} value={item.id}>{item.code}</option>)}</select></label><label>Desde<input type="date" value={from} onChange={event => setFrom(event.target.value)} max={to || undefined} /></label><label>Hasta<input type="date" value={to} onChange={event => setTo(event.target.value)} min={from || undefined} /></label>{(type !== 'all' || block !== 'all' || from || to) && <button className="text-button" onClick={() => { setType('all'); setBlock('all'); setFrom(''); setTo(''); }}>Limpiar</button>}</div>
-    <Panel><div className="table-wrap"><table><thead><tr><th>Actividad</th><th>Ubicación</th><th>Fecha y hora</th><th>Notas</th><th>Detalle</th></tr></thead><tbody>{filtered.map(event => <tr key={event.id}><td><span className="table-title"><EventIcon event={event} />{eventLabels[event.eventType]}</span></td><td>{event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}<small className="table-subtitle">{event.row?.rowCode ?? 'Todo el bloque'}</small></td><td className="nowrap">{new Date(event.occurredAt).toLocaleDateString('es-CO')}<small className="table-subtitle">{new Date(event.occurredAt).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</small></td><td className="notes-cell">{event.notes || 'Sin notas'}</td><td><button className="icon-button" aria-label={`Ver actividad ${event.id}`} onClick={() => setSelected(event)}><Eye size={18} /></button></td></tr>)}</tbody></table>{history.error ? <Empty title="No se pudo cargar el historial" description={history.error} action={<button className="button secondary" onClick={history.retry}>Reintentar</button>} />
-      : history.loading ? <Loading /> : !filtered.length && <Empty title="Cada registro es una semilla" description="No hay actividades con estos filtros. Registra la primera o cambia la búsqueda." />}</div><div className="table-pagination"><span>{history.hasMore ? `Mostrando ${filtered.length} de ${total}` : total} registros{mode === 'demo' ? ' de demostración' : ''}</span>{history.hasMore && <button className="button secondary small" disabled={history.loadingMore} onClick={() => void history.loadMore()}>{history.loadingMore ? 'Cargando…' : 'Cargar más'}</button>}<span>Fechas en la zona horaria de tu dispositivo</span></div></Panel>
+    <Panel><div className="table-wrap"><table><thead><tr><th>Actividad</th><th>Ubicación</th><th>Fecha y hora</th><th>Notas</th><th>Detalle</th></tr></thead><tbody>{filtered.map(event => <tr key={event.id}><td><span className="table-title"><EventIcon event={event} />{eventLabels[event.eventType]}</span></td><td>{event.block?.code ?? event.row?.block.code ?? 'Sin bloque'}<small className="table-subtitle">{event.row?.rowCode ?? 'Todo el bloque'}</small></td><td className="nowrap">{farmDateText(event.occurredAt, { day: 'numeric', month: 'numeric', year: 'numeric' })}<small className="table-subtitle">{farmDateText(event.occurredAt, { hour: '2-digit', minute: '2-digit' })}</small></td><td className="notes-cell">{event.notes || 'Sin notas'}</td><td><button className="icon-button" aria-label={`Ver actividad ${event.id}`} onClick={() => setSelected(event)}><Eye size={18} /></button></td></tr>)}</tbody></table>{history.error ? <Empty title="No se pudo cargar el historial" description={history.error} action={<button className="button secondary" onClick={history.retry}>Reintentar</button>} />
+      : history.loading ? <Loading /> : !filtered.length && <Empty title="Cada registro es una semilla" description="No hay actividades con estos filtros. Registra la primera o cambia la búsqueda." />}</div><div className="table-pagination"><span>{history.hasMore ? `Mostrando ${filtered.length} de ${total}` : total} registros{mode === 'demo' ? ' de demostración' : ''}</span>{history.hasMore && <button className="button secondary small" disabled={history.loadingMore} onClick={() => void history.loadMore()}>{history.loadingMore ? 'Cargando…' : 'Cargar más'}</button>}<span>Fechas y horas de Colombia</span></div></Panel>
     {module && <p className="page-note">Este historial muestra los eventos de campo y sus notas. Consulta los registros estructurados en el módulo de la actividad.</p>}
     </>}
     {form && <EventForm key={page} initialType={module?.type} onClose={() => setForm(false)} />}
@@ -251,7 +252,6 @@ function EventDetail({ event, historicalObservation, onChange, onClose }: {
   }
 
   const block = event.block ?? event.row?.block;
-  const date = new Date(event.occurredAt);
 
   return <Modal title="Detalle de actividad" onClose={() => !busy && onClose()} wide>
     <div className="event-detail">
@@ -259,7 +259,7 @@ function EventDetail({ event, historicalObservation, onChange, onClose }: {
         <EventIcon event={event} />
         <div>
           <h3>{eventLabels[event.eventType]}</h3>
-          <p>{date.toLocaleString('es-CO', { dateStyle: 'long', timeStyle: 'short' })}</p>
+          <p>{farmDateText(event.occurredAt, { dateStyle: 'long', timeStyle: 'short' })}</p>
         </div>
       </div>
       <dl className="detail-list">

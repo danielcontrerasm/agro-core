@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Layers, MapPin, Leaf, Droplets, FlaskConical, ArrowRight, Wrench, RefreshCw, Maximize2, Radio, Sprout, TriangleAlert } from 'lucide-react';
 import { useApp } from '../context';
 import { api } from '../lib/api';
-import { farmMetrics, localDate, number } from '../lib/domain';
+import { farmMetrics, number } from '../lib/domain';
+import { farmDay } from '../lib/farm-business-date';
 import { demoAnalytics, readDemo } from '../lib/demo';
 import { demoInspections, healthLabels, inspectionDemoKey, withInspectionHealth } from '../lib/inspections';
 import type { AnalyticsLayer, DiseaseLayer } from '../lib/types';
@@ -140,7 +141,7 @@ export default function Maps() {
   const aboveRangeSectors = moistureSectors.filter(sector => sector.condition === 'ABOVE_RANGE');
   const moistureHistory = (demoIrrigation?.measurements ?? latestReadings)
     .filter(reading => !reading.calibrationFailed && reading.unit === referenceMoistureUnit && moistureSectors.some(sector => sector.id === reading.sectorId))
-    .map(reading => ({ date: localDate(new Date(reading.recordedAt)), value: reading.value }));
+    .map(reading => ({ date: farmDay(new Date(reading.recordedAt)), value: reading.value }));
   const nutrientHistory = (demoFertilization?.analyses ?? analyticsFeatures.flatMap(feature => feature.properties.soilAnalysis ? [feature.properties.soilAnalysis] : []))
     .filter(sample => sample.sampleType === 'SOIL' && data.blocks.some(block => block.id === sample.blockId))
     .flatMap(sample => {

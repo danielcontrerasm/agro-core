@@ -5,7 +5,8 @@ import type { LucideIcon } from 'lucide-react';
 import { AppContext } from './context';
 import { api, ApiError } from './lib/api';
 import { demoData, demoProfile, demoTasks, readDemo, saveDemo } from './lib/demo';
-import { localDate, roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
+import { farmDay } from './lib/farm-business-date';
+import { roleLabels, scopeFarm, todayTasks, transitionTask } from './lib/domain';
 import { changeDemoTask } from './lib/task-changes';
 import type { TaskPlan } from './lib/task-changes';
 import type { FarmData, Mode, Page, Profile, Role, Task } from './lib/types';
@@ -73,7 +74,7 @@ export default function App() {
   const [mapFieldId, setMapFieldId] = useState(0);
   const [mapBlockId, setMapBlockId] = useState(0);
   const [page, setPage] = useState<Page>(pageFromHash);
-  const [date, setDate] = useState(localDate());
+  const [date, setDate] = useState(() => farmDay());
   const [search, setSearch] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);

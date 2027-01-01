@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { financeCategoryLabels, formatCop } from '../lib/costs';
 import { readDemo } from '../lib/demo';
 import { number } from '../lib/domain';
+import { unitName } from '../lib/harvest-totals';
 import { addDays, change, demoFarmReport, demoFinanceReport, periodError, reportToday, type FarmReport, type FinanceReport, type HealthTotals, type ReportFilters } from '../lib/farm-report';
 import { demoInspections, inspectionDemoKey, loadSanitaryProblemsDemo } from '../lib/inspections';
 import { readIrrigationDemo } from '../lib/irrigation';
@@ -26,7 +27,6 @@ const balanceColors = [{ name: 'Gastos', color: colors[1] }, { name: 'Ingresos',
 
 const lastDays = (days: number) => { const until = reportToday(); return { from: addDays(until, 1 - days), until }; };
 const percentText = (value: number | null) => value == null ? 'Sin dato' : `${number(value, 1)}%`;
-const unitName = (unit: string | null) => unit ?? 'sin unidad';
 const quantity = (value: number, unit: string | null) => `${number(value, 1)} ${unitName(unit)}`;
 const perHectare = (value: number | null, unit: string | null) => value == null ? 'Sin dato' : `${number(value, 1)} ${unitName(unit)}/ha`;
 const gradeLabel = (grade: string | null) => qualityGrades.find(item => item.value === grade)?.label ?? 'Sin clasificar';
@@ -104,7 +104,7 @@ export default function Reports({ initialTab = 'Resumen' }: { initialTab?: Repor
           : failure ? <Panel><p className="form-error" role="alert">{failure}</p><LinkButton onClick={() => { farm.retry(); finances.retry(); }}>Reintentar</LinkButton></Panel>
             : pending ? <Loading />
               : visibleTab === 'Costos' ? finances.data && <CostReport report={finances.data} fileName={fileName('costos')} />
-                : farm.data && (visibleTab === 'Producción' ? <ProductionReport report={farm.data} fileName={fileName('produccion')} />
+                : farm.data && (visibleTab === 'Producción' ? <ProductionReport report={farm.data} fileName={unit => fileName(`produccion-${unit.replaceAll(' ', '-')}`)} />
                   : visibleTab === 'Sanidad' ? <HealthReport report={farm.data} fileName={fileName('sanidad')} />
                     : <Summary report={farm.data} finances={finances.data} financeError={admin ? finances.error : undefined} fileName={fileName('resumen')} />)}
   </div>;
@@ -193,7 +193,7 @@ function Summary({ report, finances, financeError, fileName }: { report: FarmRep
   </>;
 }
 
-function ProductionReport({ report, fileName }: { report: FarmReport; fileName: string }) {
+function ProductionReport({ report, fileName }: { report: FarmReport; fileName: (unit: string) => string }) {
   const { units, blocks, quality } = report.production;
   const [selectedUnit, setSelectedUnit] = useState('');
   const selected = units.find(item => unitName(item.unit) === selectedUnit) ?? units[0];
@@ -224,9 +224,9 @@ function ProductionReport({ report, fileName }: { report: FarmReport; fileName: 
         ] }))} />
       </Panel>
     </div>
-    <Panel title="Detalle por bloque" action={<ExportButton fileName={fileName} rows={[
+    <Panel title="Detalle por bloque" action={<ExportButton fileName={fileName(unitName(unit))} rows={[
       ['Campo', 'Bloque', 'Área (ha)', 'Unidad', 'Registros', 'Estimado', 'Cosechado', 'Rechazado', 'Cumplimiento (%)', 'Rechazo (%)', 'Rendimiento por ha'],
-      ...blocks.map(({ totals, ...row }) => [row.fieldName, row.blockCode ?? 'Campo completo', row.areaHa, row.unit, totals.records, totals.estimated, totals.harvested, totals.rejected, totals.achievementPercent, totals.rejectedPercent, totals.yieldPerHa]),
+      ...unitBlocks.map(({ totals, ...row }) => [row.fieldName, row.blockCode ?? 'Campo completo', row.areaHa, row.unit, totals.records, totals.estimated, totals.harvested, totals.rejected, totals.achievementPercent, totals.rejectedPercent, totals.yieldPerHa]),
     ]} />}>
       <AdminTable headers={['Bloque', 'Estimado', 'Cosechado', 'Rechazo', 'Cumplimiento', 'Rendimiento']} rows={unitBlocks.map(row => ({ key: `${row.blockId}-${row.fieldName}`, cells: [
         <>{place(row)}<small>{row.areaHa == null ? 'Área sin dato' : `${number(row.areaHa, 2)} ha`} · {number(row.totals.records)} {row.totals.records === 1 ? 'registro' : 'registros'}</small></>,
