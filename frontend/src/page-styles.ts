@@ -16,3 +16,4 @@ import './planting.css';
 import './workforce.css';
 import './farm-administration.css';
 import './reports.css';
+import './components/ai-models.css';

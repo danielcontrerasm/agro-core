@@ -1,96 +1,73 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Bug, Droplets, FlaskConical, Leaf, Wheat } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, BellRing, Bug, CircleAlert, Droplets, FlaskConical, Leaf, Sparkles, Wheat } from 'lucide-react';
 import { useApp } from '../context';
-import { api } from '../lib/api';
-import { readDemo } from '../lib/demo';
-import { buildFarmAlerts, farmAlertKindLabels, sortFarmAlerts, type FarmAlert, type FarmAlertKind } from '../lib/farmAlerts';
-import { interpretAnalysis, readFertilizationDemo } from '../lib/fertilization';
-import { addDemoMonitoringAlert, monitoringApi, type MonitoringAlert } from '../lib/inspection-monitoring';
-import { demoInspections, inspectionDemoKey, loadSanitaryProblemsDemo, type Inspection } from '../lib/inspections';
-import { readIrrigationDemo } from '../lib/irrigation';
-import { Badge, Empty, Loading, Notice, Panel } from './ui';
-import './ai-models.css';
+import { farmAlertKindLabels, type FarmAlert, type FarmAlertKind } from '../lib/farmAlerts';
+import type { Page } from '../lib/types';
+import { Loading, Notice } from './ui';
 
 const kindIcons: Record<FarmAlertKind, typeof Bug> = { DISEASE: Leaf, PEST: Bug, NUTRIENT: FlaskConical, IRRIGATION: Droplets, HARVEST: Wheat };
-const kindColors: Record<FarmAlertKind, string> = { DISEASE: 'orange', PEST: 'orange', NUTRIENT: 'green', IRRIGATION: 'blue', HARVEST: 'gold' };
 const kinds = Object.keys(farmAlertKindLabels) as FarmAlertKind[];
-const sourceLabels: Record<FarmAlertKind, string> = {
-  DISEASE: 'una inspección con plantas afectadas', PEST: 'un conteo de plagas', NUTRIENT: 'un análisis de suelo o foliar',
-  IRRIGATION: 'un sector con límites y su humedad', HARVEST: 'las cosechas de cada semana',
+const VISIBLE_ALERTS = 5;
+const sources: Record<FarmAlertKind, { text: string; target: Page }> = {
+  DISEASE: { text: 'Registra una inspección con plantas afectadas', target: 'disease' },
+  PEST: { text: 'Registra un conteo de plagas', target: 'disease' },
+  NUTRIENT: { text: 'Agrega un análisis de suelo o foliar', target: 'fertilization' },
+  IRRIGATION: { text: 'Configura un sector con límites y mide su humedad', target: 'irrigation' },
+  HARVEST: { text: 'Registra las cosechas de cada semana', target: 'harvest' },
 };
 
-export default function FarmAlertsPanel({ selectedBlockId, predictions, version }: {
-  selectedBlockId: number; predictions: FarmAlert[]; version: number;
-}) {
-  const { data, farmId, mode, navigate, date } = useApp();
-  const [alerts, setAlerts] = useState<FarmAlert[]>();
-  const [error, setError] = useState('');
+function AlertCard({ alert }: { alert: FarmAlert }) {
+  const { navigate } = useApp();
+  const Icon = kindIcons[alert.kind];
+  const high = alert.level === 'HIGH';
+  return <li className={`ai-alert ${high ? 'is-high' : 'is-review'}`}>
+    <span className="ai-alert-icon"><Icon size={22} aria-hidden /></span>
+    <div>
+      <div className="ai-alert-tags">
+        <span className="ai-alert-level">{high ? 'Prioridad alta' : 'Revisar'}</span>
+        {alert.prediction && <span className="ai-alert-prediction"><Sparkles size={13} aria-hidden />Predicción</span>}
+        <span className="ai-alert-place">{alert.blockCode}</span>
+      </div>
+      <h4>{alert.title}</h4>
+      <p>{alert.detail}</p>
+      <p className="ai-alert-advice"><strong>Recomendación:</strong> {alert.recommendation}</p>
+      <button className="text-button" onClick={() => navigate(alert.target)}>Ir a {farmAlertKindLabels[alert.kind].toLowerCase()}<ArrowRight size={15} aria-hidden /></button>
+    </div>
+  </li>;
+}
+
+/** Receives the alerts of the selection, already sorted. They are undefined while they load. */
+export default function FarmAlertsPanel({ alerts, error }: { alerts?: FarmAlert[]; error: string }) {
+  const { navigate } = useApp();
   const [kind, setKind] = useState<FarmAlertKind | 'ALL'>('ALL');
+  const [showAll, setShowAll] = useState(false);
+  const matching = (alerts ?? []).filter(alert => kind === 'ALL' || alert.kind === kind);
+  const count = (value: FarmAlertKind) => (alerts ?? []).filter(alert => alert.kind === value).length;
+  const shown = showAll ? matching : matching.slice(0, VISIBLE_ALERTS);
 
-  useEffect(() => {
-    let active = true;
-    setAlerts(undefined);
-    setError('');
-    const crops = new Map(data.blocks.map(block => [block.id, block.crop]));
-    const load = async () => {
-      const demo = mode === 'demo';
-      let inspections: Inspection[];
-      let monitoringAlerts: MonitoringAlert[];
-      if (demo) {
-        const monitored = readDemo<Inspection[]>(inspectionDemoKey, demoInspections())
-          .filter(record => record.farmId === farmId).map(addDemoMonitoringAlert);
-        inspections = monitored;
-        monitoringAlerts = monitored.flatMap(record => record.demoMonitoringAlert
-          ? [{ ...record.demoMonitoringAlert, inspectionCanceledAt: record.canceledAt }] : []);
-      } else {
-        [inspections, monitoringAlerts] = await Promise.all([api.inspections(farmId), monitoringApi.alerts(farmId)]);
-      }
-      const [problems, fertilization, irrigation] = demo
-        ? [loadSanitaryProblemsDemo(), readFertilizationDemo(), readIrrigationDemo()]
-        : await Promise.all([api.sanitaryProblems(farmId), api.fertilization(farmId), api.irrigationAlertSources(farmId)]);
-      return buildFarmAlerts({
-        blocks: data.blocks, problems, monitoringAlerts, inspections,
-        analyses: fertilization.analyses,
-        interpret: analysis => interpretAnalysis(analysis, crops.get(analysis.blockId), demo),
-        sectors: irrigation.sectors, waterBalances: irrigation.waterBalances ?? [], today: date,
-      });
-    };
-    load().then(result => { if (active) setAlerts(result); })
-      .catch(failure => { if (active) setError(failure instanceof Error ? failure.message : 'No se pudieron cargar las alertas.'); });
-    return () => { active = false; };
-  }, [farmId, mode, date, data.blocks, version]);
-
-  const inScope = sortFarmAlerts([...alerts ?? [], ...predictions]).filter(alert => !selectedBlockId || alert.blockId === selectedBlockId);
-  const visible = inScope.filter(alert => kind === 'ALL' || alert.kind === kind);
-  const count = (value: FarmAlertKind) => inScope.filter(alert => alert.kind === value).length;
-
-  return <Panel title="Alertas y recomendaciones">
-    <div className="toolbar"><div className="tabs scroll-tabs">
-      <button className={kind === 'ALL' ? 'active' : ''} aria-pressed={kind === 'ALL'} onClick={() => setKind('ALL')}>Todas ({inScope.length})</button>
-      {kinds.map(value => <button key={value} className={kind === value ? 'active' : ''} aria-pressed={kind === value} onClick={() => setKind(value)}>
+  return <section className="panel ai-alerts" aria-labelledby="ai-alerts-title">
+    <h2 id="ai-alerts-title"><BellRing size={20} aria-hidden />Alertas y recomendaciones</h2>
+    <div className="ai-alert-filters" role="group" aria-label="Filtrar alertas">
+      <button aria-pressed={kind === 'ALL'} onClick={() => setKind('ALL')}>Todas ({alerts?.length ?? 0})</button>
+      {kinds.map(value => <button key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
         {farmAlertKindLabels[value]} ({count(value)})</button>)}
-    </div></div>
-    {error ? <Notice>{error}</Notice> : !alerts ? <Loading /> : !visible.length
-      ? <>
-        <Empty title="Sin alertas activas" description="Ningún registro de la selección supera un límite. Una alerta aparece sola cuando registras datos que lo cruzan." />
-        <p><strong>Qué puedes registrar:</strong></p>
-        <ul className="farm-alert-sources">{kinds.filter(value => kind === 'ALL' || value === kind).map(value => <li key={value}>
-          {farmAlertKindLabels[value]}: {sourceLabels[value]}</li>)}</ul>
-      </>
-      : visible.map(alert => {
-        const Icon = kindIcons[alert.kind];
-        return <div key={alert.id} className="activity-detail-section">
-          <span className={`icon-tile ${kindColors[alert.kind]}`}><Icon size={18} /></span>
-          <div>
-            <strong>{alert.blockCode} · {alert.title}</strong>{' '}
-            <Badge tone={alert.level === 'HIGH' ? 'red' : 'orange'}>{alert.level === 'HIGH' ? 'Prioridad alta' : 'Revisar'}</Badge>{' '}
-            {alert.prediction && <Badge tone="blue">Predicción</Badge>}
-            <p>{alert.detail}</p>
-            <p><strong>Recomendación:</strong> {alert.recommendation}</p>
-            <button className="text-button" onClick={() => navigate(alert.target)}>Ir a {farmAlertKindLabels[alert.kind].toLowerCase()}<ArrowRight size={14} /></button>
-          </div>
-        </div>;
-      })}
-    <p className="muted">Las alertas salen de reglas sobre tus registros. Las marcadas como «Predicción» vienen de una estimación y pueden fallar. Las dosis y tratamientos requieren revisión del agrónomo.</p>
-  </Panel>;
+    </div>
+    {error && <Notice>{error}</Notice>}
+    {!alerts ? !error && <Loading /> : shown.length ? <ul className="ai-alert-list">{shown.map(alert => <AlertCard key={alert.id} alert={alert} />)}</ul>
+      : !error && <>
+        <div className="ai-alert-empty"><CircleAlert size={24} aria-hidden /><div><strong>Sin alertas activas</strong>
+          <p>Ningún registro de la selección cruza un límite. Cuando uno lo haga, la alerta aparecerá aquí.</p></div></div>
+        <h3>Activa tus alertas</h3>
+        <ul className="ai-alert-sources">{kinds.filter(value => kind === 'ALL' || value === kind).map(value => {
+          const Icon = kindIcons[value];
+          return <li key={value}><button className={`kind-${value.toLowerCase()}`} onClick={() => navigate(sources[value].target)}>
+            <span className="ai-alert-icon"><Icon size={20} aria-hidden /></span>
+            <span><strong>{farmAlertKindLabels[value]}</strong>{sources[value].text}</span><ArrowRight size={16} aria-hidden />
+          </button></li>;
+        })}</ul>
+      </>}
+    {matching.length > VISIBLE_ALERTS && <button className="button secondary" onClick={() => setShowAll(value => !value)}>
+      {showAll ? 'Ver menos' : `Ver las ${matching.length} alertas`}</button>}
+    <p className="ai-note">Las alertas salen de reglas sobre tus registros. Las marcadas como «Predicción» vienen de una estimación y pueden fallar. Las dosis y tratamientos requieren revisión del agrónomo.</p>
+  </section>;
 }
