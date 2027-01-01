@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import type { FertilizationData, FertilizationPlan } from '../../src/lib/fertilization';
 import type { ShowFertilizationStep } from './fertilization-resilience-qa';
+import { farmDay } from '../../src/lib/farm-business-date';
 
 type Point = [longitude: number, latitude: number];
 type Rectangle = { type: 'Polygon'; coordinates: Point[][] };
@@ -36,7 +37,7 @@ export async function verifyFertilizationSpatialCoverage(page: Page, farmId: num
   const secondPass = rectangle(-74.1034, 10.4942, -74.1022, 10.4958);
   const field = await create('fields', { farmId, name: 'Campo QA de pasadas', polygon: blockGeometry, areaHa: 5 });
   const block = await create('blocks', { fieldId: field.id, code: 'Bloque QA de pasadas', polygon: blockGeometry, areaHa: 5 });
-  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const day = (offset: number) => farmDay(new Date(Date.now() + offset * 86_400_000));
   const scheduledOn = day(-1);
   const lastOccurrence = day(6);
   const analysis = await create('fertilization/analyses', {

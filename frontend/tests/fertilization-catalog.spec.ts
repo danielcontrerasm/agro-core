@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
+import { farmDay } from '../src/lib/farm-business-date';
 
 test('connected fertilizer catalog enforces the standard dose unit and preserves the plan snapshot', async ({ page }, testInfo) => {
   test.skip(process.env.AGRO_LIVE_TEST !== '1', 'Requires the isolated QA backend.');
@@ -18,7 +19,7 @@ test('connected fertilizer catalog enforces the standard dose unit and preserves
   const polygon = { coordinates: [[[-74.1, 10.5], [-74.11, 10.5], [-74.11, 10.51], [-74.1, 10.5]]] };
   const field = await seed('fields', { farmId: farm.id, name: 'Campo catálogo QA', polygon, areaHa: 12 });
   const block = await seed('blocks', { fieldId: field.id, code: 'Bloque catálogo QA', polygon, areaHa: 10 });
-  const sampledOn = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  const sampledOn = farmDay(new Date(Date.now() - 3 * 86_400_000));
   const analysis = await seed('fertilization/analyses', {
     blockId: block.id, sampleType: 'SOIL', sampledOn, laboratory: 'Laboratorio QA', reference: 'CATALOGO-QA-01',
     depthCm: 15, results: [{ nutrient: 'B', unit: 'MG_KG', value: 0.4, method: 'Agua caliente' }],

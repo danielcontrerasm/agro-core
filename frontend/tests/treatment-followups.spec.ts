@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { farmDateTimeInput } from '../src/lib/farm-business-date';
+import { farmDateTimeInput, farmDay } from '../src/lib/farm-business-date';
 import { createQaFarm, signInAsNewQaUser } from './support/qa-account';
 
 const description = 'Intervención de verificación QA';
@@ -92,7 +92,7 @@ test('connected treatment follow-up records execution against the original inspe
     blockId: block.id, problemCode: 'WEEVILS', inspectedAt: new Date(Date.now() - 60_000).toISOString(),
     inspectedPlants: 20, affectedPlants: 4, affectedAreaHa: 1,
     symptoms: 'Observación de verificación QA', severityPercent: 10, severityMethod: 'Observación de muestra QA',
-    nextVisit: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+    nextVisit: farmDay(new Date(Date.now() + 86_400_000)),
   });
   const product = await create('inventory/products', { farmId: farm.id, code: 'FIT-QA', name: 'Producto de prueba QA', category: 'Fitosanitario', unit: 'kg', minimum: 0 });
   const homonym = await create('inventory/products', { farmId: farm.id, code: 'FIT-HOMONIMO-QA', name: 'Producto de prueba QA', category: 'Fitosanitario', unit: 'L', minimum: 0 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { farmDay } from '../../src/lib/farm-business-date';
 
 type ShowStep = (title: string, description: string, focus: Locator) => Promise<void>;
 
@@ -48,7 +49,7 @@ export async function verifyFertilizationFarmCoverage(page: Page, show?: ShowSte
   };
 
   const now = Date.now();
-  const day = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString().slice(0, 10);
+  const day = (daysAgo: number) => farmDay(new Date(now - daysAgo * 86_400_000));
   const scheduled = day(1);
 
   async function planFor(fixture: typeof blocks.covered, coverage?: number) {

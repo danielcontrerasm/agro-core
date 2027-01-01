@@ -10,8 +10,9 @@ import { attachDemoPhoto, walkthrough } from '../qa/walkthrough';
 import type { FertilizationApplication, FertilizationData } from '../src/lib/fertilization';
 import { localDate } from '../src/lib/domain';
 import { mockEventHistory } from './support/event-history';
+import { farmDay } from '../src/lib/farm-business-date';
 
-const day = (daysAgo: number) => new Date(Date.now() - 86_400_000 * daysAgo).toISOString().slice(0, 10);
+const day = (daysAgo: number) => farmDay(new Date(Date.now() - 86_400_000 * daysAgo));
 
 test('soil results, approved plan, task, partial application, evidence and followup persist', async ({ page }) => {
   await page.goto('/#fertilization');

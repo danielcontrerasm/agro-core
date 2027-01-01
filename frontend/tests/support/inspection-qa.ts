@@ -1,8 +1,9 @@
 import { expect, type Page } from '@playwright/test';
 import { createQaFarm, signInAsNewQaUser } from './qa-account';
+import { farmDay } from '../../src/lib/farm-business-date';
 
 const api = '/api/v1';
-export const qaVisitDay = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+export const qaVisitDay = (offset: number) => farmDay(new Date(Date.now() + offset * 86_400_000));
 
 export async function prepareQaInspectionFarm(page: Page, name = 'Finca QA de focos') {
   await signInAsNewQaUser(page);
