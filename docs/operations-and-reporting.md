@@ -72,10 +72,11 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 
 | Requisito funcional | Estado actual |
 | --- | --- |
-| Comparar el desempeño de la finca con el periodo anterior. | Disponible. La pestaña Resumen compara producción, rendimiento, agua, incidencia, registros y, para administradores, gastos, ingresos y margen. El periodo anterior tiene la misma cantidad de días. Las tendencias cubren seis meses. |
+| Comparar el desempeño de la finca con el periodo anterior. | Disponible. La pestaña Resumen abre con lo que va bien y lo que necesita atención. Compara producción, rendimiento, rechazo, agua, incidencia, labores, prevención, registros y, para administradores, gastos, ingresos y margen. Nombra los bloques con el valor mayor y el menor. El periodo anterior tiene la misma cantidad de días. |
+| Seguir la tendencia de cada indicador. | Disponible en **Tendencias**. Cubre los doce meses que terminan con el periodo e indica si cada indicador mejora, empeora o se mantiene, con el cambio por bloque. Los costos son solo para administradores. |
 | Filtrar los reportes por periodo, campo y bloque. | Disponible en todas las pestañas salvo Historial, que conserva sus filtros. El periodo admite hasta 366 días entre fechas y usa la fecha de Colombia. |
 | Analizar la producción por bloque. | Disponible. Compara estimado y cosechado, rechazo, calidad y rendimiento. Los pesos se convierten a kg; cajas, racimos y unidades se mantienen separados. |
-| Analizar la sanidad por problema y bloque. | Disponible. La incidencia divide plantas afectadas entre inspeccionadas y excluye anuladas y descartadas. Muestra bloques sin inspección y visitas vencidas al día de la consulta. |
+| Analizar las plagas y enfermedades por problema y bloque. | Disponible en **Plagas y enfermedades**. Muestra la evolución mensual de cada problema, qué sube y qué baja, la incidencia por bloque y mes, el estado de los hallazgos y la prevención cumplida. La incidencia divide plantas afectadas entre inspeccionadas y excluye anuladas y descartadas. Muestra bloques sin inspección y visitas vencidas al día de la consulta. |
 | Analizar gastos, ingresos y margen de un periodo. | Disponible solo para administradores. El presupuesto se compara por meses completos y solo cuando el reporte abarca toda la finca. |
 | Sumar el fertilizante aplicado. | Disponible en **Nutrición**, por producto y por bloque, con la comparación del periodo anterior. Separa kg y L. |
 | Comparar entradas, salidas y existencias. | Disponible en **Inventario** para toda la finca. Muestra lo disponible hoy y los productos bajo el mínimo, sin costos. La demostración no guarda movimientos y lo indica. |
@@ -84,7 +85,7 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 | Consultar eventos de la finca por actividad, bloque, rango de fechas y búsqueda. | Disponible en Historial. Lista ordenada por fecha, detalle con autor, ubicación, notas, fotos y referencias de archivos. |
 | Exportar cada reporte. | Disponible en CSV por pestaña. La ficha de bloque se guarda en PDF. El escape de celdas protege los prefijos de fórmula. |
 | Comparar plan de riego y volumen aplicado por sector, bloque y periodo. | Disponible en Agua. Se distinguen volumen medido y estimado, lluvia y déficit de balances registrados, humedad, varianza y cumplimiento. |
-| Ampliar los reportes a la operación. | Pendiente. Faltan tareas y horas, la ficha por ciclo, los filtros guardados y el envío programado. |
+| Ampliar los reportes a la operación. | Parcial. Las labores cuentan por estado y fecha programada. Faltan las horas trabajadas, la ficha por ciclo, los filtros guardados y el envío programado. |
 
 **Reglas de cálculo**
 
@@ -93,12 +94,20 @@ Implementación de referencia en [Mapas](../frontend/src/pages/Maps.tsx) y [API 
 - Rendimiento: cosechado en el periodo dividido entre el área de los bloques cosechados. Excluye las cosechas de campo completo y los bloques sin área.
 - Los conteos de cosechas e inspecciones suman los registros estructurados y los eventos de campo de la misma actividad. El tablero cuenta solo los registros estructurados de cosecha, así que su conteo puede ser menor. Las cantidades sí coinciden.
 - El tablero, el reporte y la demostración suman los pesos en kg y dejan aparte cajas, racimos y unidades. Las API del mapa y del tablero conservan cada unidad registrada en `harvestByUnit`, sin convertir t, lb ni g. La del mapa omite las cosechas de campo completo, que no pertenecen a un bloque.
+- Labores completadas: `completadas / programadas` en el periodo, por fecha programada. Excluye las canceladas y las visitas retiradas. Un trabajador solo cuenta las suyas, como en Mi trabajo de hoy. Una tarea de campo completo cuenta en la finca y en su campo, no en un bloque.
+- Prevención cumplida: `completadas / programadas`, por fecha programada.
+- Un indicador mejora o empeora según su sentido: más rechazo o más incidencia es peor. Un cambio menor que 1% o que 0,3 puntos se lee como estable, salvo en Moko y Fusarium, donde cuenta cualquier cambio. Los gastos no se califican.
+- En «Lo que necesita atención» van primero Moko y Fusarium con plantas afectadas, después las visitas vencidas, el problema que más sube y los indicadores que empeoran. Son reglas fijas sobre los datos del reporte y no un diagnóstico.
+- El último mes de una tendencia termina con el periodo. Si está incompleto, la página lo avisa y no lo usa para nombrar el mes más alto y el más bajo. En los costos, cada mes está completo.
+- Un mes sin inspecciones o sin tareas aparece sin dato y no como cero.
 - El agua aplicada suma las ejecuciones por su fecha de inicio, aunque su plan sea de otro periodo.
 - Los días empiezan y terminan a medianoche en Colombia en el tablero, las tareas, la fecha de cosecha, los reportes y el historial, sea cual sea la zona horaria del dispositivo.
 - La ficha de bloque toma estado sanitario, humedad, ciclos y suelo del día de la consulta, con las mismas reglas del mapa. El periodo solo cambia producción, agua, sanidad, labores y margen.
 - Nutrición suma la cantidad vigente de cada aplicación registrada en Fertilización, con sus correcciones, en la fecha en que se aplicó. No incluye los eventos de fertilización del historial, que no guardan producto ni cantidad; por eso el conteo del Resumen puede ser mayor.
 - En Inventario, una salida por aplicación cuenta el día de la aplicación; los demás movimientos, el día del registro. Corregir una aplicación crea un movimiento por la diferencia el día de la corrección: una entrada si baja la cantidad y una salida si sube. Nutrición muestra la cantidad corregida el día de la aplicación, así que ambos reportes pueden diferir en un mismo periodo. Lo disponible excluye los lotes vencidos.
 - El CSV contiene lo que muestran los filtros. En Producción, también el filtro de unidad. Los valores negativos, como un margen, se exportan como números.
+
+En `farm-report`, `production.blocks` y `health.problems` también incluyen los bloques y problemas con registros solo en el periodo anterior o, en los problemas, en los meses de la tendencia. Sus totales del periodo llegan en cero.
 
 Los datos provienen de `GET /api/v1/analytics/farm-report` y `GET /api/v1/finances/report`, con los parámetros `farmId`, `from`, `until`, `fieldId` y `blockId`. Sin fechas, abarcan los últimos 30 días. La ficha añade `GET /api/v1/analytics/block-sheet`, con `farmId` y `blockId`, y responde 404 si el bloque es de otra finca. Nutrición usa `GET /api/v1/analytics/nutrition-report`, con los mismos parámetros del reporte de finca, e Inventario `GET /api/v1/analytics/inventory-report`, sin campo ni bloque.
 

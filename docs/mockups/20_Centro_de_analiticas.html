@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Centro de analíticas</title>
+<meta name="claude:search" content="Mockup interactivo en español de un centro de analíticas y reportes para una finca de banano. Tiene filtros de periodo y bloque, gráficas de líneas, columnas, donas, anillos y mapa de calor, vistas de sanidad, tendencias, cumplimiento y costos, y una lista priorizada de indicadores. Usa datos de ejemplo.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
+<style>
+:root{--green:#16834f;--dark:#0f4a31;--mint:#e3f1e7;--ink:#192a24;--mute:#5b6a63;--line:#e1e9e3;--bg:#f4f8f5;--bad:#b3261e;--warn:#8a5300;--good:#0d6b3c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'DM Sans',system-ui,sans-serif;color-scheme:light;overflow-x:clip}
+h1,h2,h3,p,ul,ol{margin:0}h1,h2,h3{font-family:Manrope,system-ui,sans-serif;text-wrap:balance}
+h1{font-size:clamp(26px,3vw,34px);line-height:1.1;letter-spacing:-.03em}h3{font-size:17px;line-height:1.3;letter-spacing:-.01em}
+button,select{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid #5fb17f;outline-offset:2px}
+.note{background:var(--dark);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:8px 20px;font-size:14px}
+.note p{flex:1 1 260px}.note div{display:flex;background:#0a3422;border-radius:10px;padding:3px}
+.note button{border:0;background:none;color:#fff;min-height:40px;padding:0 14px;border-radius:8px}.note button[aria-pressed=true]{background:#fff;color:var(--dark);font-weight:600}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr)}
+aside{min-height:calc(100vh - 56px);background:#edf6ec;border-right:1px solid var(--line);padding:22px 14px}
+.brand{font:800 23px Manrope,sans-serif;color:#176d3f;letter-spacing:-.04em;padding:0 12px 16px}.brand small{display:block;font:500 13px 'DM Sans';letter-spacing:0;color:#80602a}
+aside span{display:block;padding:9px 12px;border-radius:9px;color:#53635a;font-size:14px}aside .on{background:#d5ead6;color:#0f6336;font-weight:600}
+main{padding:24px clamp(16px,2.4vw,32px) 48px;max-width:1440px}
+.head{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}.head p{color:var(--mute);margin-top:6px}
+.filters{display:flex;flex-wrap:wrap;gap:10px}.filters label{font-size:13px;color:var(--mute)}
+select{display:block;height:44px;border:1px solid #cfdcd3;border-radius:10px;background:#fff;padding:0 12px;font-size:16px;color:var(--ink);margin-top:3px;max-width:100%}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin:20px 0 16px;padding:3px}
+.tabs button{flex:none;border:0;background:#e6eee8;border-radius:10px;min-height:44px;padding:0 16px;font-weight:500;color:#40514a}.tabs button[aria-selected=true]{background:var(--green);color:#fff;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;grid-column:span 6}
+.s3{grid-column:span 3}.s4{grid-column:span 4}.s5{grid-column:span 5}.s7{grid-column:span 7}.s8{grid-column:span 8}.s12{grid-column:span 12}.s2{grid-column:span 2}
+.top{display:flex;gap:10px;justify-content:space-between;align-items:start;margin-bottom:12px}.top p,.sub{color:var(--mute);font-size:14px;margin-top:3px}
+.top button,.plain{border:1px solid #cfdcd3;background:#fff;border-radius:9px;min-height:36px;padding:0 11px;font-size:13px;flex:none}
+.hero{grid-column:span 12;background:var(--dark);color:#fff;border-radius:16px;padding:clamp(20px,2.6vw,32px);display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:28px}
+.hero h2{font-size:clamp(24px,2.5vw,34px);line-height:1.12;letter-spacing:-.03em}.hero>div>p{color:#c3dccd;margin-top:12px}
+.hero h3{display:flex;gap:8px;align-items:center;margin-bottom:8px}.hero ul{list-style:none;padding:0}.hero li{padding:9px 0;border-top:1px solid #2f6a4e;font-size:15px}
+.ic{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font:700 14px 'DM Sans';color:#0b2b1c;flex:none}
+.kpi{padding:15px}.kpi>span{font-size:14px;color:var(--mute)}.kpi b{display:block;font:700 25px/1.25 Manrope,sans-serif;letter-spacing:-.03em}.kpi b small{font-size:14px;letter-spacing:0;font-weight:600}
+.d{font-size:13px;font-weight:600}.d.g{color:var(--good)}.d.b{color:var(--bad)}.d.n{color:var(--mute)}.kpi svg{display:block;width:100%;height:30px;margin-top:8px}
+.leg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mute);margin-bottom:8px}.leg i,.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px}
+svg text{font:13px 'DM Sans',sans-serif;fill:#5b6a63}svg .v{font-weight:700;fill:#192a24}.hit{outline-offset:-2px}.hit .x{opacity:0}.hit:hover .x,.hit:focus .x{opacity:1}
+.plot svg{display:block;width:100%}
+.bars{display:grid;gap:10px}.bar{display:grid;grid-template-columns:minmax(84px,34%) 1fr 74px;gap:10px;align-items:center;font-size:14px}.bar>div{height:16px;position:relative}.bar i{position:absolute;top:0;bottom:0;background:var(--c,var(--green));border-radius:0 4px 4px 0}.bar b{text-align:right;font-variant-numeric:tabular-nums}
+.sh .bar{grid-template-columns:34px 1fr 74px}.bar.dv>div{background:linear-gradient(#b9c7be,#b9c7be) center/1px 100% no-repeat}
+.donut{display:grid;grid-template-columns:minmax(130px,170px) minmax(0,1fr);gap:18px;align-items:center}.donut li{display:flex;gap:8px;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.donut ul{list-style:none;padding:0}
+.rings{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;text-align:center}.rings svg{width:100%;max-width:130px;display:block;margin:0 auto 6px}.rings b{display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-weight:600;color:var(--mute);text-align:left}th,td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}.heat td,.heat th{padding:2px;border:0;text-align:center}.heat th{vertical-align:middle}.heat th:first-child{text-align:left;padding-right:10px}.heat td div{border-radius:5px;padding:9px 2px;min-width:40px;font-size:13px;font-variant-numeric:tabular-nums}
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.minis h4{margin:0;font-size:14px;display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.strip{display:grid;grid-template-columns:170px 132px minmax(0,1fr) 132px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}.strip>div{height:24px;position:relative;background:linear-gradient(#d5e0d8,#d5e0d8) center/100% 2px no-repeat;margin:0 8px}.strip i{position:absolute;top:6px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#9db3a6;box-shadow:0 0 0 2px #fff}.strip i.e{background:var(--green)}.strip .r{text-align:right}
+.sig{width:100%;border:0;background:none;text-align:left;display:grid;grid-template-columns:minmax(0,1.5fr) 74px minmax(0,1fr);gap:10px;align-items:center;padding:9px 8px;border-bottom:1px solid var(--line);min-height:52px;font-size:14px}.sig[aria-pressed=true]{background:var(--mint);border-radius:8px}.sig svg{width:74px;height:26px}.sig small{font-size:13px;display:block;color:var(--mute)}
+.chip{display:inline-block;border-radius:6px;padding:2px 8px;font-size:13px;font-weight:600;white-space:nowrap}.cg{background:#dff1e5;color:#0b5e34}.cy{background:#fdefc9;color:#6b4300}.cb{background:#dfeafb;color:#1a4c90}.cr{background:#fbe1de;color:#8f1d16}
+.rep{width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:12px 10px;min-height:60px}.rep b,.rep small{display:block}.rep small{font-size:14px;color:var(--mute)}.rep[aria-pressed=true]{background:var(--mint);border-radius:10px}
+.sheet{border:1px solid var(--line);box-shadow:0 8px 30px #1c4a3014;border-radius:6px;padding:clamp(18px,3vw,36px)}.sheet h2{font-size:25px;letter-spacing:-.02em}.sheet table{margin:16px 0}.sheet li{margin:6px 0}
+.list{max-width:1180px;margin:auto}.list h2{margin:30px 0 8px;font-size:23px;letter-spacing:-.02em}.list td:first-child{font:700 18px Manrope;color:var(--green);width:44px}.list td b{display:block;font-size:15px}.keys{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px;font-size:14px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:#10271c;color:#fff;border-radius:8px;padding:8px 11px;font-size:13px;white-space:pre-line;max-width:250px;display:none}
+[hidden]{display:none!important}
+@media(max-width:1180px){.s2{grid-column:span 4}.s3{grid-column:span 6}.s4,.s5,.s7,.s8{grid-column:span 6}.hero{grid-template-columns:1fr 1fr}.hero>div:first-child{grid-column:span 2}}
+@media(max-width:920px){.app{display:block}aside{display:none}.card{grid-column:span 12}.card.kpi{grid-column:span 4}.strip{grid-template-columns:1fr 1fr;gap:4px 12px}.strip>b{grid-column:span 2}.strip>div{grid-column:span 2;grid-row:3}}
+@media(max-width:600px){.card.kpi{grid-column:span 6}.kpi b{font-size:21px}.hero{grid-template-columns:1fr}.hero>div:first-child{grid-column:auto}.grid{gap:10px}.card{padding:14px}.rings{grid-template-columns:repeat(2,minmax(0,1fr))}.minis{grid-template-columns:1fr 1fr}.bar{grid-template-columns:96px 1fr 68px}.donut{grid-template-columns:120px 1fr;gap:12px}
+.list thead{display:none}.list tr{display:grid;grid-template-columns:40px 1fr;padding:10px 0;border-bottom:1px solid var(--line)}.list td{border:0;padding:2px 4px}.list td:not(:first-child){grid-column:2}.list td:first-child{grid-row:1/5}}
+</style></head><body>
+<div class="note"><p><b>Mockup con datos de ejemplo.</b> Los filtros y las pestañas funcionan.</p><div><button id="v-app" aria-pressed="true">Pantalla</button><button id="v-list" aria-pressed="false">Datos prioritarios</button></div></div>
+<div class="app" id="app"><aside aria-hidden="true"><div class="brand">AgroVision<small>Cultivos con futuro</small></div><div id="nav"></div></aside>
+<main><div class="head"><div><h1>Analíticas y reportes</h1><p id="scope"></p></div><div class="filters"><label>Periodo<select id="per"><option value="3">Últimos 3 meses</option><option value="6" selected>Últimos 6 meses</option><option value="12">Últimos 12 meses</option></select></label><label>Bloque<select id="blk"></select></label></div></div>
+<div class="tabs" role="tablist" id="tabs"></div><div class="grid" id="view"></div></main></div>
+<main class="list" id="list" hidden></main><div id="tip" role="status"></div>
+<script>{
+const $=i=>document.getElementById(i),sum=a=>a.reduce((x,y)=>x+y,0);
+const C={g:'#16834f',y:'#f2a600',b:'#257de0',o:'#f47230',v:'#6a4ce2',p:'#ee7fac',n:'#afc1b6'};
+const B=[['A1',14],['A2',12],['B1',10],['B2',9],['C1',15],['D1',8]].map(([n,ha])=>({n,ha}));
+const P=['Sigatoka negra','Moko','Fusarium','Bacteriosis','Picudos','Nematodos'];
+const CAT=['Mano de obra','Fertilizantes','Fitosanitarios','Riego y energía','Mantenimiento','Otros'];
+const MN=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+const mes=m=>MN[m%12]+' '+(m<12?25:26);
+/* Datos de ejemplo: seis bloques por 24 meses. Todas las cifras de la pantalla se suman desde aquí. */
+const R=(a,b,c)=>{const x=Math.sin(a*12.9+b*78.2+c*37.7)*43758.5;return x-Math.floor(x)};
+const D=B.map((b,i)=>Array.from({length:24},(_,m)=>{
+ const s=1+.1*Math.sin((m-2)/12*6.283),n=k=>R(i+1,m+1,k),t=m/23,o={};
+ o.e=b.ha*2.7*s*[1.1,1.04,.98,.9,1,.86][i];
+ o.h=o.e*(.83+.1*t+.07*n(1)-(i==3&&m>19?.09:0));
+ o.r=o.h*(.072-.03*t+.012*n(2)+(i==4?.018:0));
+ const rate=[.045+.012*n(3)+(m>18?(m-18)*(i==3?.018:.004):0),i==5&&m>21?.009:0,0,.016-.011*t,.05-.028*t+.008*n(4),.026+.006*n(5)];
+ rate.forEach((q,k)=>{o['n'+k]=Math.round(150+60*n(6+k));o['a'+k]=Math.round(o['n'+k]*q)});
+ const f=sum(rate.map((q,k)=>o['a'+k]));o.fc=Math.round(f*.34);o.fs=Math.round(f*.2);o.fd=Math.round(f*.12);
+ o.tp=11+Math.round(5*n(12));o.tc=Math.min(o.tp,Math.round(o.tp*(.64+.17*t+.09*n(13))));const left=o.tp-o.tc;o.tb=n(21)<.35&&left?1:0;o.tr=Math.round((left-o.tb)*.45);o.tn=left-o.tb-o.tr;
+ o.pp=5+Math.round(3*n(14));o.pc=Math.min(o.pp,Math.round(o.pp*(.66+.22*t+.1*n(15))));
+ o.vp=6+Math.round(3*n(16));o.vc=Math.min(o.vp,Math.round(o.vp*((i==3?.7:.84)+.1*n(17))));
+ o.wp=b.ha*400*(2-s);o.wa=o.wp*(i==5?.74+.06*n(18):.93+.09*n(18));
+ o.fp=b.ha*78;o.fa=o.fp*(.82+.12*t+.05*n(19));
+ const k=b.ha*1120*(1+.05*t)*(.95+.1*n(20));[.43,.24,.13,.08,.07,.05].forEach((q,j)=>o['c'+j]=k*q*(j==2&&i==3&&m>19?1.5:1));
+ o.inc=o.h*1180;[.38,.36,.18,.08].forEach((q,j)=>{const a=(i==4?[-.08,-.02,.06,.04]:[.02*t,0,-.01*t,-.01*t])[j];o['q'+j]=o.h*(q+a)});
+ return o}));
+let per=6,blk='',tab='resumen',sig='inc',rep=0;
+const bs=()=>blk===''?B.map((_,i)=>i):[+blk];
+const rng=(k=0)=>Array.from({length:per},(_,j)=>24-per*(k+1)+j);
+const agg=(ms,ix=bs())=>{const o={ha:sum(ix.map(i=>B[i].ha))};for(const i of ix)for(const m of ms)for(const k in D[i][m])o[k]=(o[k]||0)+D[i][m][k];
+ o.af=sum(P.map((_,k)=>o['a'+k]));o.ins=sum(P.map((_,k)=>o['n'+k]));o.cost=sum(CAT.map((_,k)=>o['c'+k]));return o};
+const nf=(v,d=0)=>(Math.abs(v)<.5*10**-d?0:v).toLocaleString('es-CO',{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct=v=>nf(v,1)+'\u00a0%',mill=v=>'$'+nf(v/1000,1)+' M';
+/* g: 1 si subir es bueno, -1 si subir es malo. pp: el cambio se expresa en puntos. */
+const K={
+ prod:{n:'Producción',f:a=>a.h,t:v=>nf(v,0)+' t',g:1},yld:{n:'Rendimiento',f:a=>a.h/a.ha,t:v=>nf(v,1)+' t/ha',g:1},
+ ach:{n:'Cumplimiento del estimado',f:a=>(a.h+a.r)/a.e*100,t:pct,g:1,pp:1},rej:{n:'Rechazo',f:a=>a.r/(a.h+a.r)*100,t:pct,g:-1,pp:1},
+ inc:{n:'Incidencia sanitaria',f:a=>a.af/a.ins*100,t:pct,g:-1,pp:1},sgk:{n:'Sigatoka negra',f:a=>a.a0/a.n0*100,t:pct,g:-1,pp:1},
+ pic:{n:'Picudos',f:a=>a.a4/a.n4*100,t:pct,g:-1,pp:1},task:{n:'Labores completadas',f:a=>a.tc/a.tp*100,t:pct,g:1,pp:1},
+ prev:{n:'Prevención cumplida',f:a=>a.pc/a.pp*100,t:pct,g:1,pp:1},vis:{n:'Visitas sanitarias hechas',f:a=>a.vc/a.vp*100,t:pct,g:1,pp:1},
+ wat:{n:'Riego aplicado del plan',f:a=>a.wa/a.wp*100,t:pct,g:1,pp:1},fer:{n:'Fertilización aplicada del plan',f:a=>a.fa/a.fp*100,t:pct,g:1,pp:1},
+ ckg:{n:'Costo por kg',f:a=>a.cost/a.h,t:v=>'$'+nf(v,0),g:-1},mar:{n:'Margen',f:a=>a.inc-a.cost,t:mill,g:1}};
+const val=(k,p=0,ix)=>K[k].f(agg(rng(p),ix));
+const chg=(k,ix)=>{const a=val(k,0,ix),b=val(k,1,ix),d=K[k].pp?a-b:(a/b-1)*100,flat=Math.abs(d)<(K[k].pp?.3:1);return{d,flat,ok:flat?0:Math.sign(d)*K[k].g,s:(d>0?'+':'−')+nf(Math.abs(d),1)+(K[k].pp?' puntos':'\u00a0%')}};
+const delta=k=>{const c=chg(k);return `<span class="d ${c.flat?'n':c.ok>0?'g':'b'}">${c.flat?'● Estable':(c.d>0?'▲ ':'▼ ')+c.s}</span>`};
+const series=(k,p=0,ix)=>rng(p).map(m=>K[k].f(agg([m],ix)));
+/* Gráficas */
+let draws=[],id=0;
+const T=s=>`tabindex="0" data-t="${s}" aria-label="${s.replace(/\n/g,', ')}"`;
+const leg=s=>`<div class="leg">${s.map(x=>`<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div>`;
+const tbl=(h,r,L)=>`<div class="scroll"><table><thead><tr>${h.map((x,i)=>`<th${i&&!(L>i)?' class="num"':''}>${x}</th>`).join('')}</tr></thead><tbody>${r.map(q=>`<tr>${q.map((x,i)=>`<td${i&&!(L>i)?' class="num"':''}>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const card=(cls,t,s,body,data)=>{const n=++id;return `<section class="card ${cls}"><div class="top"><div><h3>${t}</h3><p>${s}</p></div>${data?`<button data-flip="${n}" aria-pressed="false">Ver datos</button>`:''}</div><div id="c${n}">${body}</div>${data?`<div id="d${n}" hidden>${data}</div>`:''}</section>`};
+const nice=m=>{const r=m/4||1,p=10**Math.floor(Math.log10(r)),s=[1,2,2.5,5,10].find(x=>x*p>=r-1e-9)*p;return{s,n:Math.ceil(m/s-1e-9)}};
+function plot(o){const n='p'+(++id);draws.push(()=>{const e=$(n);if(!e||!e.clientWidth)return;const w=e.clientWidth,h=o.h||230,l=o.mini?4:56,b=h-24,t=18,S=o.s,all=o.stack?o.x.map((_,i)=>sum(S.map(q=>q.v[i]))):S.flatMap(q=>q.v);
+ const N=o.max?{s:o.max,n:1}:nice(Math.max(...all)),top=N.s*N.n,Y=v=>b-(b-t)*v/top,bw=(w-l-8)/o.x.length,X=i=>l+bw*(i+.5);let g='';
+ if(!o.mini)for(let i=0;i<=N.n;i++)g+=`<path d="M${l} ${Y(N.s*i)}H${w}" stroke="${i?'#e4ebe6':'#b5c3ba'}"/><text x="${l-8}" y="${Y(N.s*i)+4}" text-anchor="end">${nf(N.s*i,N.s%1?1:0)}</text>`;else g+=`<path d="M0 ${b}H${w}" stroke="#b5c3ba"/>`;
+ const step=Math.ceil(o.x.length/(w/(o.mini?70:58)));o.x.forEach((x,i)=>{if((o.x.length-1-i)%step==0)g+=`<text x="${o.mini&&i==o.x.length-1?w:X(i)}" y="${h-4}" text-anchor="${o.mini&&i==o.x.length-1?'end':'middle'}">${x}</text>`});
+ if(o.line)S.forEach((q,k)=>{const d=q.v.map((v,i)=>(i?'L':'M')+X(i)+' '+Y(v)).join('');if(!k&&!o.mini)g+=`<path d="${d}L${X(q.v.length-1)} ${b}L${X(0)} ${b}Z" fill="${q.c}" opacity=".1"/>`;
+  g+=`<path d="${d}" fill="none" stroke="${q.c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;const e=q.v.length-1;g+=`<circle cx="${X(e)}" cy="${Y(q.v[e])}" r="4.5" fill="${q.c}" stroke="#fff" stroke-width="2"/>`;if(!k&&!o.mini)g+=`<text class="v" x="${Math.min(X(e)+8,w-2)}" y="${Y(q.v[e])-11}" text-anchor="end">${o.f(q.v[e])}</text>`});
+ else o.x.forEach((_,i)=>{let base=0;const u=o.stack?Math.min(24,bw*.6):Math.min(22,(bw*.76-2)/S.length);S.forEach((q,k)=>{const v=q.v[i],x=o.stack?X(i)-u/2:X(i)-(u+2)*S.length/2+1+k*(u+2),y=Y(base+v),H=Math.max(0,Y(base)-y-(o.stack&&base?2:0)),r=o.stack&&k<S.length-1?0:Math.min(4,H,u/2);
+   if(H>0)g+=`<path fill="${q.c}" d="M${x} ${y+H}v${-(H-r)}q0 ${-r} ${r} ${-r}h${u-2*r}q${r} 0 ${r} ${r}v${H-r}z"/>`;if(o.stack)base+=v})});
+ o.x.forEach((x,i)=>g+=`<g class="hit" ${T((o.xl?o.xl[i]:x)+'\n'+S.map(q=>q.n+': '+(o.ft||o.f)(q.v[i],i)).join('\n'))}><rect x="${X(i)-bw/2}" y="0" width="${bw}" height="${b}" fill="transparent"/>${o.line?`<path class="x" d="M${X(i)} ${t}V${b}" stroke="#6f8277"/>`:`<rect class="x" x="${X(i)-bw/2}" y="${t}" width="${bw}" height="${b-t}" fill="#16834f12"/>`}</g>`);
+ e.innerHTML=`<svg height="${h}" viewBox="0 0 ${w} ${h}" role="group">${g}</svg>`});return (S=>S.length>1?leg(S):'')(o.s)+`<div class="plot" id="${n}"></div>`}
+const ptab=(o)=>tbl(['',...o.s.map(q=>q.n)],o.x.map((x,i)=>[o.xl?o.xl[i]:x,...o.s.map(q=>o.f(q.v[i]))]));
+const pc=(cls,t,s,o)=>card(cls,t,s,plot(o),ptab(o));
+const spark=(v,c=C.g)=>{const a=Math.min(...v),z=Math.max(...v)-a||1,X=i=>3+i*94/(v.length-1),Y=q=>25-(q-a)/z*20;return `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path d="${v.map((q,i)=>(i?'L':'M')+X(i)+' '+Y(q)).join('')}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`};
+const bars=(r,f,c=C.g)=>{const m=Math.max(...r.map(x=>x[1]))||1;return `<div class="bars${r.every(x=>x[0].length<4)?' sh':''}">${r.map(([n,v])=>`<div class="bar" ${T(n+'\n'+f(v))}><span>${n}</span><div><i style="left:0;width:${v/m*100}%;--c:${c}"></i></div><b>${f(v)}</b></div>`).join('')}</div>`};
+const dv=(r,f,g)=>{const m=Math.max(...r.map(x=>Math.abs(x[1])))||1;return leg([{n:'Mejora',c:C.b},{n:'Empeora',c:C.o}])+`<div class="bars${r.every(x=>x[0].length<4)?' sh':''}">${r.map(([n,v])=>{const w=Math.abs(v)/m*50;return `<div class="bar dv" ${T(n+'\n'+f(v))}><span>${n}</span><div><i style="left:${v<0?50-w:50}%;width:${w}%;--c:${v*g>=0?C.b:C.o};border-radius:${v<0?'4px 0 0 4px':'0 4px 4px 0'}"></i></div><b>${f(v)}</b></div>`}).join('')}</div>`};
+const arc=(r,a,z,c,w)=>{const L=2*Math.PI*r;return `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${c}" stroke-width="${w}" stroke-dasharray="${Math.max(0,(z-a)*L-(z-a<1?2:0))} ${L}" stroke-dashoffset="${-a*L}" transform="rotate(-90 60 60)"`};
+const donut=(r,big,small,f=nf)=>{const t=sum(r.map(x=>x[1]))||1;let a=0;return `<div class="donut"><svg viewBox="0 0 120 120">${r.map(([n,v,c])=>{const z=a+v/t,s=v?arc(48,a,z,c,17)+` ${T(n+'\n'+f(v)+' · '+pct(v/t*100))}/>`:'';a=z;return s}).join('')}<text x="60" y="61" text-anchor="middle" style="font:800 20px Manrope;fill:#192a24">${big}</text><text x="60" y="77" text-anchor="middle" style="font-size:11px">${small}</text></svg><ul>${r.map(([n,v,c])=>`<li><span><i class="sw" style="background:${c}"></i>${n}</span><b>${pct(v/t*100)}</b></li>`).join('')}</ul></div>`};
+const dtab=(r,f=nf)=>tbl(['','Valor'],r.map(x=>[x[0],f(x[1])]));
+const X=()=>({x:rng().map(m=>per>6?MN[m%12]:mes(m)),xl:rng().map(mes)});
+const each=k=>bs().map(i=>[B[i].n,val(k,0,[i])]);
+const rank=r=>[...r].sort((a,b)=>b[1]-a[1]);
+const kpis=l=>l.map(k=>`<section class="card kpi s2"><span>${K[k].n}</span><b>${K[k].t(val(k))}</b>${delta(k)}${spark(series(k))}</section>`).join('');
+const prob=p=>{const c=agg(rng()),q=agg(rng(1));return P.map((n,k)=>({n,k,v:c['a'+k]/c['n'+k]*100,a:c['a'+k],d:c['a'+k]/c['n'+k]*100-q['a'+k]/q['n'+k]*100}))};
+function news(){const good=[],bad=[],p=prob();
+ for(const k of['prod','rej','task','prev','pic','ckg','ach','vis','wat','fer','mar']){const c=chg(k);if(c.ok)(c.ok>0?good:bad).push([Math.abs(c.d),`<b>${K[k].n}:</b> ${K[k].t(val(k))} (${c.s})`])}
+ const up=p.filter(x=>x.d>.3&&x.k!=1).sort((a,b)=>b.d-a.d)[0];
+ if(up){const w=rank(bs().map(i=>{const a=agg(rng(),[i]);return[B[i].n,a['a'+up.k]/a['n'+up.k]*100]}))[0];bad.unshift([99,`<b>${up.n}</b> sube ${nf(up.d,1)} puntos. El valor más alto está en ${w[0]}, con ${pct(w[1])}.`])}
+ if(p[1].a)bad.unshift([100,`<b>Moko:</b> ${p[1].a} plantas con hallazgos. Revisar y contener primero.`]);
+ if(!p[2].a)good.push([3,`<b>Fusarium:</b> sin plantas afectadas en las inspecciones del periodo.`]);
+ const s=a=>a.sort((x,y)=>y[0]-x[0]).slice(0,4).map(x=>`<li>${x[1]}</li>`).join('')||'<li>Sin cambios relevantes.</li>';
+ const c=chg('prod');return{h:`La producción ${c.flat?'se mantiene estable':(c.d>0?'sube ':'baja ')+nf(Math.abs(c.d),1)+'\u00a0%'}${up?` ${c.d>0?'y':'mientras'} ${up.n} aumenta`:''}`,g:s(good),b:s(bad),up}}
+const V={
+ resumen(){const n=news(),x=X(),m=rng(),a=agg(m);const st=[['Completadas',a.tc,C.g],['En curso o revisión',a.tr,C.y],['Pendientes',a.tn,C.b],['Bloqueadas',a.tb,C.o]];
+  return `<section class="hero"><div><h2>${n.h}</h2><p>Comparado con los ${per} meses anteriores, del ${mes(rng(1)[0])} al ${mes(rng(1)[per-1])}.</p></div><div><h3><span class="ic" style="background:#8fdcae">✓</span>Lo que va bien</h3><ul>${n.g}</ul></div><div><h3><span class="ic" style="background:#ffc94d">!</span>Lo que necesita atención</h3><ul>${n.b}</ul></div></section>`
+  +kpis(['prod','yld','inc','task','rej','ckg'])
+  +pc('s7','Producción frente al estimado','Toneladas por mes',{...x,s:[{n:'Cosechado',c:C.g,v:m.map(q=>agg([q]).h)},{n:'Estimado',c:C.n,v:m.map(q=>agg([q]).e)}],f:v=>nf(v,0)+' t',line:1})
+  +card('s5','Estado de las labores','Tareas programadas en el periodo',donut(st,nf(a.tp),'tareas'),dtab(st))
+  +(blk===''?card('s12','Mayor y menor por bloque','Cada punto es un bloque. Los extremos están nombrados.',['prod','yld','rej','inc','task','wat','ckg'].map(k=>{const r=rank(each(k)),z=r[0],q=r[r.length-1],d=z[1]-q[1]||1;return `<div class="strip"><b>${K[k].n}</b><span class="r">Menor: ${q[0]}<br>${K[k].t(q[1])}</span><div>${r.map((e,i)=>`<i class="${!i||i==r.length-1?'e':''}" style="left:${(e[1]-q[1])/d*100}%" ${T(e[0]+'\n'+K[k].t(e[1]))}></i>`).join('')}</div><span>Mayor: ${z[0]}<br>${K[k].t(z[1])}</span></div>`}).join(''),tbl(['Bloque',...['prod','yld','rej','inc','task'].map(k=>K[k].n)],B.map((b,i)=>[b.n,...['prod','yld','rej','inc','task'].map(k=>K[k].t(val(k,0,[i])))]))):'')},
+ produccion(){const x=X(),m=rng(),a=agg(m),q=[['Premium',a.q0,C.g],['Grado A',a.q1,C.y],['Grado B',a.q2,C.b],['Grado C',a.q3,C.o]],t=v=>nf(v,0)+' t',cause=[['Golpes y cicatrices',a.r*.39],['Calibre corto',a.r*.26],['Daño por insectos',a.r*.2],['Madurez avanzada',a.r*.15]];
+  return kpis(['prod','yld','ach','rej','ckg','mar'])+pc('s8','Cosechado y estimado por mes','Toneladas',{...x,s:[{n:'Cosechado',c:C.g,v:m.map(q=>agg([q]).h)},{n:'Estimado',c:C.n,v:m.map(q=>agg([q]).e)}],f:t})
+  +card('s4','Calidad de la fruta','Toneladas cosechadas por grado',donut(q,nf(a.h),'toneladas'),dtab(q,t))
+  +card('s4','Rendimiento por bloque','Toneladas por hectárea en el periodo',bars(rank(each('yld')),v=>nf(v,1)),dtab(rank(each('yld')),v=>nf(v,1)))
+  +card('s4','Causas de rechazo','Toneladas rechazadas',bars(cause,v=>nf(v,1)+' t',C.o),dtab(cause,v=>nf(v,1)+' t'))
+  +card('s4','Cambio de producción por bloque','Frente al periodo anterior',dv(bs().map(i=>[B[i].n,chg('prod',[i]).d]),v=>(v>0?'+':'')+nf(v,1)+'\u00a0%',1),tbl(['Bloque','Cambio'],bs().map(i=>[B[i].n,chg('prod',[i]).s])))},
+ sanidad(){const m=rng(),a=agg(m),x=X(),p=prob(),mx=Math.max(...P.flatMap((_,k)=>m.map(q=>{const c=agg([q]);return c['a'+k]/c['n'+k]*100})));
+  const st=[['Confirmados',a.fc,C.g],['Sospechosos',a.fs,C.y],['Descartados',a.fd,C.b]],ramp=['#fff1e8','#fdd9c3','#f9b68f','#ee8a55','#cf5d23','#9c3d0e'],hv=bs().map(i=>m.map(q=>K.inc.f(agg([q],[i])))),hm=Math.max(...hv.flat()),h0=Math.min(...hv.flat());
+  const late=[['B2','Sigatoka negra','22 dic',10],['D1','Moko','27 dic',5],['A2','Picudos','29 dic',3],['B2','Nematodos','30 dic',2]].filter(r=>blk===''||r[0]==B[blk].n);
+  return kpis(['inc','sgk','pic','vis','prev','rej'])
+  +card('s7','Evolución por enfermedad y plaga','Plantas afectadas de las inspeccionadas. Misma escala en las seis gráficas.',`<div class="minis">${p.map(q=>`<div><h4><span>${q.n}</span><span>${q.a&&q.v<.05?'&lt;\u00a00,1\u00a0%':pct(q.v)}</span></h4>${plot({...x,mini:1,h:104,line:1,max:mx*1.1,s:[{n:q.n,c:C.g,v:m.map(z=>{const c=agg([z]);return c['a'+q.k]/c['n'+q.k]*100})}],f:pct})}</div>`).join('')}</div>`,tbl(['Problema','Incidencia','Cambio','Plantas'],p.map(q=>[q.n,pct(q.v),(q.d>0?'+':'')+nf(q.d,1),q.a])))
+  +card('s5','Qué sube y qué baja','Cambio de incidencia en puntos',dv([...p].sort((a,b)=>b.d-a.d).map(q=>[q.n,q.d]),v=>(v>0?'+':'')+nf(v,1),-1),tbl(['Problema','Cambio'],p.map(q=>[q.n,nf(q.d,1)])))
+  +card('s7','Incidencia por bloque y mes','Porcentaje de plantas afectadas. Un tono más oscuro indica mayor incidencia.',`<div class="scroll"><table class="heat"><thead><tr><th>Bloque</th>${x.x.map(q=>`<th>${q}</th>`).join('')}</tr></thead><tbody>${hv.map((r,j)=>`<tr><th>${B[bs()[j]].n}</th>${r.map((v,z)=>{const s=Math.min(5,Math.floor((v-h0)/(hm-h0||1)*5.99));return `<td><div style="background:${ramp[s]};color:${s>3?'#fff':'#192a24'}" ${T(B[bs()[j]].n+' · '+x.xl[z]+'\n'+pct(v))}>${nf(v,1)}</div></td>`}).join('')}</tr>`).join('')}</tbody></table></div>`)
+  +card('s5','Estado de los hallazgos','Revisión de las inspecciones',donut(st,nf(sum(st.map(q=>q[1]))),'hallazgos'),dtab(st))
+  +card('s12','Visitas sanitarias vencidas','Pendientes hoy, sin importar el periodo',late.length?tbl(['Bloque','Problema','Fecha prevista','Días de atraso'],late,3):'<p>No hay visitas vencidas en este bloque.</p>')},
+ tendencias(){const k=K[sig],x=X(),c=chg(sig),s=series(sig),hi=s.indexOf(Math.max(...s)),lo=s.indexOf(Math.min(...s));const o={...x,line:1,s:[{n:'Este periodo',c:C.g,v:s},{n:'Periodo anterior',c:'#8a9b91',v:series(sig,1)}],f:sig=='mar'?mill:k.t};
+  if(sig=='mar'){o.s=o.s.map(q=>({...q,v:q.v.map(v=>v/1000)}));o.f=v=>'$'+nf(v,1)+' M'}
+  return card('s5','Señales de la finca','Elige un indicador para ver su evolución',Object.keys(K).map(q=>{const d=chg(q);return `<button class="sig" data-sig="${q}" aria-pressed="${q==sig}"><span>${K[q].n}<small>${K[q].t(val(q))}</small></span>${spark(series(q))}<span class="chip ${d.flat?'cb':d.ok>0?'cg':'cr'}">${d.flat?'Estable':(d.ok>0?'Mejora ':'Empeora ')}${d.flat?'':'<br>'+d.s}</span></button>`}).join(''))
+  +`<div class="s7 grid" style="align-content:start">`+pc('s12',k.n,'Mes a mes, con el periodo anterior como referencia',{...o,h:280})
+  +card('s12','Lectura de la tendencia','Calculada con los meses filtrados',`<p>${c.flat?`${k.n} se mantiene estable frente al periodo anterior.`:`${k.n} ${c.d>0?'sube':'baja'}: ${c.s} frente al periodo anterior. El cambio ${c.ok>0?'es favorable':'es desfavorable'}.`} El mes más alto fue ${x.xl[hi]}, con ${k.t(s[hi])}, y el más bajo fue ${x.xl[lo]}, con ${k.t(s[lo])}.</p>`)
+  +card('s12','Cambio por bloque',k.pp?'En puntos, frente al periodo anterior':'En porcentaje, frente al periodo anterior',dv(bs().map(i=>[B[i].n,chg(sig,[i]).d]),v=>(v>0?'+':'')+nf(v,1)+(k.pp?'':'\u00a0%'),k.g),tbl(['Bloque','Valor','Cambio'],bs().map(i=>[B[i].n,k.t(val(sig,0,[i])),chg(sig,[i]).s])))+'</div>'},
+ agua(){const x=X(),m=rng(),f=v=>nf(v,0)+' m³',N=['N','P','K','Ca','Mg','B'],L=[[1,1,1,1,1,0],[1,0,1,1,1,1],[1,1,0,1,1,1],[0,1,0,1,1,1],[1,1,1,2,1,1],[1,1,0,1,0,1]];
+  return kpis(['wat','fer'])+`<section class="card kpi s8"><span>Lectura</span><b style="font-size:20px">${blk===''?`${rank(each('wat')).at(-1)[0]} recibe ${pct(rank(each('wat')).at(-1)[1])} del riego planificado`:`${B[blk].n} recibe ${pct(val('wat'))} del riego planificado`}</b><span>Revisar presión, turnos y lecturas de humedad antes de cambiar el plan.</span></section>`
+  +pc('s7','Agua planificada y aplicada','Metros cúbicos por mes',{...x,s:[{n:'Aplicada',c:C.b,v:m.map(q=>agg([q]).wa)},{n:'Planificada',c:C.n,v:m.map(q=>agg([q]).wp)}],f})
+  +card('s5','Cumplimiento del riego por bloque','Agua aplicada de la planificada',bars(rank(each('wat')),pct,C.b),dtab(rank(each('wat')),pct))
+  +pc('s6','Fertilizante planificado y aplicado','Kilogramos por mes',{...x,s:[{n:'Aplicado',c:C.g,v:m.map(q=>agg([q]).fa)},{n:'Planificado',c:C.n,v:m.map(q=>agg([q]).fp)}],f:v=>nf(v,0)+' kg'})
+  +card('s6','Nutrientes por bloque','Último análisis de suelo frente al rango del perfil',`<div class="scroll"><table><thead><tr><th>Bloque</th>${N.map(n=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${bs().map(i=>`<tr><th>${B[i].n}</th>${L[i].map(v=>`<td><span class="chip ${['cr','cg','cy'][v]}">${['Bajo','Bien','Alto'][v]}</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>`)},
+ cumplimiento(){const x=X(),m=rng(),k=['task','vis','prev','wat','fer'];const S=[['Completadas','tc',C.g],['En curso o revisión','tr',C.y],['Pendientes','tn',C.b],['Bloqueadas','tb',C.o]];
+  return card('s12','Cumplimiento del plan','Hecho frente a lo programado en el periodo',`<div class="rings">${k.map(q=>{const v=Math.min(100,val(q));return `<div><svg viewBox="0 0 120 120" ${T(K[q].n+'\n'+pct(val(q)))}><circle cx="60" cy="60" r="48" fill="none" stroke="#d8ebdd" stroke-width="12"/>${arc(48,0,v/100,C.g,12)} stroke-linecap="butt"/><text x="60" y="67" text-anchor="middle" style="font:800 21px Manrope;fill:#192a24">${nf(val(q),0)} %</text></svg><b>${K[q].n}</b>${delta(q)}</div>`}).join('')}</div>`)
+  +pc('s7','Labores por estado','Tareas programadas cada mes',{...x,stack:1,s:S.map(([n,q,c])=>({n,c,v:m.map(z=>agg([z])[q])})),f:v=>nf(v)})
+  +card('s5','Labores completadas por bloque','Porcentaje de las programadas',bars(rank(each('task')),pct),dtab(rank(each('task')),pct))
+  +pc('s6','Medidas preventivas','Porcentaje cumplido por mes',{...x,line:1,s:[{n:'Prevención',c:C.g,v:series('prev')}],f:pct})
+  +card('s6','Cambio en labores completadas','Puntos frente al periodo anterior',dv(bs().map(i=>[B[i].n,chg('task',[i]).d]),v=>(v>0?'+':'')+nf(v,1),1),tbl(['Bloque','Cambio'],bs().map(i=>[B[i].n,chg('task',[i]).s])))},
+ costos(){const x=X(),m=rng(),a=agg(m),f=v=>'$'+nf(v,1)+' M',c=CAT.map((n,k)=>[n,a['c'+k]/1000,[C.g,C.y,C.b,C.o,C.v,C.p][k]]),mg=rank(each('mar')).map(q=>[q[0],q[1]/1000]);
+  return `<section class="card kpi s4"><span>Ingresos</span><b>${mill(a.inc)}</b></section><section class="card kpi s4"><span>Gastos</span><b>${mill(a.cost)}</b></section>`+kpis(['mar','ckg'])
+  +pc('s7','Ingresos y gastos por mes','Millones de pesos colombianos',{...x,s:[{n:'Ingresos',c:C.g,v:m.map(q=>agg([q]).inc/1000)},{n:'Gastos',c:C.y,v:m.map(q=>agg([q]).cost/1000)}],f})
+  +card('s5','En qué se gasta','Gasto por categoría',donut(c,mill(a.cost).replace(/,\d/,''),'gastos',f),dtab(c,f))
+  +card('s6','Margen por bloque','Millones de pesos',bars(mg,f),dtab(mg,f))
+  +card('s6','Costo por kg y bloque','Pesos por kilogramo cosechado',bars(rank(each('ckg')),K.ckg.t,C.y),dtab(rank(each('ckg')),K.ckg.t))},
+ reportes(){const L=[['Resumen gerencial','Resultados, logros y prioridades',['prod','yld','inc','task','mar']],['Sanidad vegetal','Plagas, enfermedades y visitas',['inc','sgk','pic','vis','prev']],['Producción y calidad','Cosecha, rendimiento y rechazo',['prod','yld','ach','rej']],['Cumplimiento','Labores, riego y prevención',['task','prev','vis','wat','fer']],['Costos y margen','Solo para administradores',['ckg','mar']]],r=L[rep],n=news();
+  return card('s4','Informes','Usan el periodo y el bloque elegidos',L.map((q,i)=>`<button class="rep" data-rep="${i}" aria-pressed="${i==rep}"><b>${q[0]}</b><small>${q[1]}</small></button>`).join(''))
+  +`<section class="card s8"><div class="top"><div><h3>Vista previa</h3><p>En el producto se exportaría a PDF y CSV.</p></div><button id="copy">Copiar texto</button></div><div class="sheet" id="sheet"><h2>${r[0]}</h2><p class="sub">Finca El Paraíso · ${scope()}</p>${tbl(['Indicador','Actual','Anterior','Cambio'],r[2].map(k=>[K[k].n,K[k].t(val(k)),K[k].t(val(k,1)),delta(k)]))}${rep?'':`<h3>Lo que va bien</h3><ul>${n.g}</ul><br><h3>Lo que necesita atención</h3><ul>${n.b}</ul>`}</div></section>`}};
+const TB=[['resumen','Resumen'],['produccion','Producción'],['sanidad','Plagas y enfermedades'],['tendencias','Tendencias'],['agua','Agua y nutrición'],['cumplimiento','Cumplimiento'],['costos','Costos'],['reportes','Informes']];
+const scope=()=>`${mes(rng()[0])} a ${mes(23)}, ${blk===''?'todos los bloques':'bloque '+B[blk].n}`;
+function draw(){draws.forEach(f=>f())}
+function render(){const list=tab=='datos';$('app').hidden=list;$('list').hidden=!list;$('v-app').setAttribute('aria-pressed',!list);$('v-list').setAttribute('aria-pressed',list);if(list)return;
+ draws=[];id=0;$('scope').textContent='Finca El Paraíso · '+scope();$('tabs').innerHTML=TB.map(([k,n])=>`<button role="tab" data-tab="${k}" aria-selected="${k==tab}">${n}</button>`).join('');$('view').innerHTML=V[tab]();draw()}
+/* Lista priorizada */
+const E={l:['Listo','cg','Aparece en Reportes, incluidas las tres pestañas nuevas'],p:['Parcial','cy','Existe una parte; falta un dato o un cálculo'],s:['Sin gráfica','cb','El dato se guarda, pero no tiene reporte'],f:['Falta capturar','cr','Hay que empezar a registrarlo']};
+const DL=[['Para actuar hoy',[
+['Moko y Fusarium: hallazgos sospechosos y confirmados','¿Hay que aislar un foco ahora?','Alerta y mapa de focos','p','Ya encabeza el Resumen si hay plantas afectadas. Falta el mapa de focos.'],
+['Incidencia de cada plaga y enfermedad, por bloque y mes','¿Qué crece, dónde y desde cuándo?','Líneas y mapa de calor','l'],
+['Visitas sanitarias vencidas','¿Qué foco quedó sin revisar?','Lista por días de atraso','l'],
+['Labores atrasadas y bloqueadas','¿Qué está frenando el trabajo?','Dona y columnas apiladas','p','El estado ya aparece. La tarea no guarda cuándo terminó, así que no se puede medir si fue a tiempo.'],
+['Humedad del suelo fuera de rango','¿Qué sector necesita agua?','Línea con rango objetivo','p','La ficha de bloque muestra la última lectura. Falta la serie en el tiempo.'],
+['Insumos por vencer o bajo el mínimo','¿Qué hay que comprar o usar primero?','Barras por producto','p','Los productos bajo el mínimo ya aparecen. Falta avisar los lotes por vencer.']]],
+['Para revisar cada semana o mes',[
+['Producción cosechada frente al estimado','¿Vamos a cumplir?','Líneas','l'],
+['Rendimiento por hectárea y bloque','¿Cuál es el mejor y el peor bloque?','Barras ordenadas','l'],
+['Margen y costo por kg','¿Qué bloque gana y cuál pierde?','Barras y columnas','p','El margen ya existe. El costo por kg exige imputar insumos y jornales a la cosecha.'],
+['Rechazo y sus causas','¿Por qué se pierde fruta?','Barras ordenadas','p','La causa es texto libre. Conviene un catálogo.'],
+['Riego planificado y aplicado','¿Se riega lo previsto?','Columnas','l'],
+['Eficacia de los tratamientos','¿Bajó el problema después de aplicar?','Antes y después','s'],
+['Medidas preventivas cumplidas','¿La prevención se hace a tiempo?','Anillo y línea','l'],
+['Fertilización planificada y aplicada','¿El cultivo recibió lo recomendado?','Columnas','p','Lo aplicado ya aparece. Falta compararlo con el plan.'],
+['Nutrientes fuera de rango','¿Qué le falta a cada bloque?','Tabla por bloque','p','La ficha de bloque interpreta el último análisis. Falta la vista de toda la finca.'],
+['Calidad por grado','¿Mejora la fruta vendible?','Dona','l']]],
+['Para planificar el ciclo',[
+['Pronóstico de cosecha frente al resultado','¿Qué tan confiable es el pronóstico?','Líneas','s'],
+['Ejecución del presupuesto','¿Gastamos más de lo previsto?','Barra de avance','l'],
+['Horas y asistencia por cuadrilla','¿Dónde se va la mano de obra?','Barras','s'],
+['Supervivencia y resiembra','¿La siembra se estableció bien?','Línea por ciclo','s'],
+['Mantenimiento del riego','¿Qué equipo está pendiente?','Lista y anillo','s'],
+['Lluvia y clima frente a enfermedades','¿El clima explica el aumento?','Dos gráficas alineadas','p','La lluvia solo se registra en los balances de riego.'],
+['Peso por racimo y mermas de poscosecha','¿Cuánto se pierde después del corte?','Línea y barras','f']]]];
+{const all=DL.flatMap(g=>g[1]);let n=0;$('list').innerHTML=`<h1>Datos que conviene mostrar, por importancia</h1><p class="sub" style="max-width:68ch;font-size:16px">El orden pone primero lo que puede causar una pérdida rápida y se puede corregir hoy. El estado compara cada dato con lo que Agro Core guarda actualmente.</p><div class="keys">${Object.entries(E).map(([k,e])=>`<span><span class="chip ${e[1]}">${e[0]}: ${all.filter(r=>r[3]==k).length}</span> ${e[2]}</span>`).join('')}</div>`+DL.map(g=>`<h2>${g[0]}</h2><table><thead><tr><th>Orden</th><th>Dato y pregunta que responde</th><th>Gráfica sugerida</th><th>Estado</th></tr></thead><tbody>${g[1].map(r=>`<tr><td>${++n}</td><td><b>${r[0]}</b>${r[1]}${r[4]?`<br><span class="sub">${r[4]}</span>`:''}</td><td>${r[2]}</td><td><span class="chip ${E[r[3]][1]}">${E[r[3]][0]}</span></td></tr>`).join('')}</tbody></table>`).join('')}
+$('nav').innerHTML=['Dashboard','Mi trabajo de hoy','Campos','Mapas','Plantas','Siembra y ciclos','Riego','Fertilización','Plagas y Enfermedades','Cosecha','Trabajadores','Inventario','Costos','Analíticas y reportes','IA y Recomendaciones','Configuración'].map(n=>`<span class="${n[0]=='A'?'on':''}">${n}</span>`).join('');
+$('blk').innerHTML='<option value="">Todos los bloques</option>'+B.map((b,i)=>`<option value="${i}">Bloque ${b.n}</option>`).join('');
+const go=t=>{tab=t;try{history.replaceState(null,'','#'+t)}catch{}hide();render()},hash=()=>{const h=location.hash.slice(1);tab=V[h]||h=='datos'?h:'resumen';render()};
+const tip=$('tip'),hide=()=>tip.style.display='none',show=(e,x,y)=>{tip.textContent=e.dataset.t;tip.style.display='block';tip.style.left=Math.max(8,Math.min(x+14,innerWidth-tip.offsetWidth-8))+'px';tip.style.top=Math.max(8,y-tip.offsetHeight-12)+'px'};
+$('per').onchange=e=>{per=+e.target.value;render()};$('blk').onchange=e=>{blk=e.target.value;render()};$('v-app').onclick=()=>go('resumen');$('v-list').onclick=()=>go('datos');
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.tab){go(d.tab);const t=document.querySelector(`[data-tab=${d.tab}]`);t.focus({preventScroll:true});$('tabs').scrollLeft=t.offsetLeft-$('tabs').offsetLeft-40}
+ if(d.sig){const y=scrollY;sig=d.sig;render();scrollTo(0,y);document.querySelector(`[data-sig=${sig}]`).focus({preventScroll:true})}
+ if(d.rep){rep=+d.rep;render();document.querySelector(`[data-rep="${rep}"]`).focus({preventScroll:true})}
+ if(d.flip){const c=$('c'+d.flip),o=!c.hidden;c.hidden=o;$('d'+d.flip).hidden=!o;b.textContent=o?'Ver gráfica':'Ver datos';b.setAttribute('aria-pressed',o);if(!o)draw()}
+ if(b.id=='copy')navigator.clipboard?.writeText($('sheet').innerText).then(()=>b.textContent='Copiado',()=>b.textContent='No se pudo copiar')});
+document.addEventListener('pointermove',e=>{const t=e.target.closest?.('[data-t]');t?show(t,e.clientX,e.clientY):hide()});
+document.addEventListener('focusin',e=>{if(e.target.dataset.t&&e.target.matches(':focus-visible')){const r=e.target.getBoundingClientRect();show(e.target,r.left+r.width/2,r.top+20)}else hide()});
+addEventListener('scroll',hide,{passive:true});addEventListener('hashchange',hash);let lw=0;const ro=new ResizeObserver(()=>{const w=$('view').clientWidth;if(w!=lw){lw=w;draw()}});ro.observe($('view'));hash();document.fonts?.ready.then(draw);
+}</script></body></html>

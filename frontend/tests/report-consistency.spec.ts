@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { summarizeWaterUsage } from '../src/lib/analytics';
 import { mockEventHistory } from './support/event-history';
+import { emptyHealth, emptyWork } from './support/report-fixture';
 
 // A device outside Colombia must see the same days and totals as the farm.
 test.use({ timezoneId: 'Europe/Madrid' });
@@ -10,18 +11,17 @@ const farm = { id: 1, name: 'Finca de contraste' };
 const field = { id: 1, name: 'Norte', farm };
 const block = { id: 1, code: 'A', field, crop: 'banana', areaHa: 2 };
 const totals = (values: object) => ({ records: 1, harvested: 0, estimated: 0, rejected: 0, achievementPercent: null, rejectedPercent: null, yieldPerHa: null, ...values });
-const health = { inspections: 0, discarded: 0, inspectedPlants: 0, affectedPlants: 0, incidencePercent: null, averageSeverityPercent: null };
 const activity = { harvests: 2, irrigations: 0, fertilizerApplications: 0, inspections: 0 };
 const farmReport = {
   farmId: 1, from: '2026-09-16', until: '2026-10-15', previousFrom: '2026-08-17', previousUntil: '2026-09-15', activity, previousActivity: activity,
-  water: { appliedVolumeM3: 0, previousAppliedVolumeM3: 0 }, months: [],
+  water: { appliedVolumeM3: 0, previousAppliedVolumeM3: 0 }, months: [], tasks: emptyWork, prevention: emptyWork,
   production: {
     units: [{ unit: 'kg', current: totals({ harvested: 1500 }), previous: totals({}) }, { unit: 'cajas', current: totals({ harvested: 20 }), previous: totals({}) }],
-    blocks: [{ blockId: 1, blockCode: 'A', fieldName: 'Norte', areaHa: 2, unit: 'kg', totals: totals({ harvested: 1500 }) },
-      { blockId: 1, blockCode: 'A', fieldName: 'Norte', areaHa: 2, unit: 'cajas', totals: totals({ harvested: 20 }) }],
+    blocks: [{ blockId: 1, blockCode: 'A', fieldName: 'Norte', areaHa: 2, unit: 'kg', totals: totals({ harvested: 1500 }), previous: totals({}) },
+      { blockId: 1, blockCode: 'A', fieldName: 'Norte', areaHa: 2, unit: 'cajas', totals: totals({ harvested: 20 }), previous: totals({}) }],
     quality: [],
   },
-  health: { current: health, previous: health, problems: [], blocks: [], overdueVisits: [] },
+  health: { current: emptyHealth, previous: emptyHealth, problems: [], blocks: [], overdueVisits: [] },
 };
 
 async function openFarm(page: Page, harvests: unknown[] = []) {

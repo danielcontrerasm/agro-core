@@ -9,6 +9,7 @@ test('the reports page summarizes production, health and costs from each module'
   await expect(metric(page, 'Producción')).toContainText('1.180 kg');
   await expect(metric(page, 'Incidencia')).toContainText('4 de 40');
   await expect(page.getByRole('row').filter({ hasText: 'Registros de cosecha' })).toContainText('2');
+  await expect(page.locator('.report-hero')).toContainText('Lo que necesita atención');
 
   await page.getByRole('button', { name: 'Producción', exact: true }).click();
   await expect(metric(page, 'Cumplimiento del estimado')).toContainText('100%');
@@ -19,7 +20,7 @@ test('the reports page summarizes production, health and costs from each module'
   expect(lines).toHaveLength(2);
   expect(lines[1]).toContain('"Bloque A"');
 
-  await page.getByRole('button', { name: 'Sanidad', exact: true }).click();
+  await page.getByRole('button', { name: 'Plagas y enfermedades', exact: true }).click();
   await expect(metric(page, 'Bloques sin inspección')).toContainText('2 de 5');
   await page.getByRole('combobox', { name: 'Bloque', exact: true }).selectOption('1');
   await expect(metric(page, 'Incidencia')).toContainText('20%');

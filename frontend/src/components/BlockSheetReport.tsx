@@ -24,6 +24,7 @@ export default function BlockSheetReport({ sheet, report, finances, financeError
   const { block, cycles, irrigationSectors, soilAnalysis } = sheet;
   const { activity, health, production, water } = report;
   const main = production.units[0];
+  const inspectedProblems = health.problems.filter(row => row.totals.inspections > 0);
   const statusOf = new Map(soilAnalysis?.interpretations?.map(item => [item.nutrient, item]));
   return <>
     <Panel title={`Bloque ${block.blockCode}`.replace('Bloque Bloque', 'Bloque')} action={<Badge tone={healthTones[sheet.healthStatus]}>{healthLabels[sheet.healthStatus]}</Badge>}>
@@ -77,7 +78,7 @@ export default function BlockSheetReport({ sheet, report, finances, financeError
     </Panel>
     <div className="admin-lower-grid">
       <Panel title="Sanidad del periodo">
-        {health.problems.length ? <AdminTable headers={['Problema', 'Inspecciones', 'Incidencia', 'Severidad']} rows={health.problems.map(row => ({ key: row.problemCode, cells: [
+        {inspectedProblems.length ? <AdminTable headers={['Problema', 'Inspecciones', 'Incidencia', 'Severidad']} rows={inspectedProblems.map(row => ({ key: row.problemCode, cells: [
           row.problemName, number(row.totals.inspections), percentText(row.totals.incidencePercent), percentText(row.totals.averageSeverityPercent),
         ] }))} /> : <p className="admin-empty-copy">No hay inspecciones en este periodo.</p>}
         {health.overdueVisits.length > 0 && <ul className="block-sheet-visits">{health.overdueVisits.map(visit =>
