@@ -2,6 +2,8 @@ import type { FarmData, Task } from './types.ts';
 
 export const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export const number = (value: number, digits = 0) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: digits }).format(value);
+const cop = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', currencyDisplay: 'code', minimumFractionDigits: 0, maximumFractionDigits: 2 });
+export const formatCop = (amount: number) => cop.format(amount);
 export const eventLabels = {
   SCOUTING_OBSERVATION: 'Inspección del cultivo', TREATMENT_APPLICATION: 'Aplicación de tratamiento',
   FERTILIZER_APPLICATION: 'Fertilización', IRRIGATION_EVENT: 'Riego', HANDLING_EVENT: 'Labores del cultivo',

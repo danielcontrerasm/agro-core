@@ -4,17 +4,17 @@ import { csvCell, number } from '../lib/domain';
 import { Donut } from './ui';
 
 export const colors = ['#138c4e', '#4380e4', '#efa924', '#9770d1', '#9fb0bc'];
-type Metric = { label: string; value: ReactNode; note: string; icon: LucideIcon; tone?: string };
+type Metric = { label: string; value: ReactNode; note: string; icon: LucideIcon; tone?: string; extra?: ReactNode };
 
 export function AdminHeading({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return <header className="admin-heading"><div><h1>{title}</h1><p>{description}</p></div>{action}</header>;
 }
 
 export function Metrics({ items }: { items: Metric[] }) {
-  return <div className="admin-metrics">{items.map(({ label, value, note, icon: Icon, tone = 'green' }) =>
+  return <div className="admin-metrics">{items.map(({ label, value, note, icon: Icon, tone = 'green', extra }) =>
     <article className="module-kpi" key={label}>
       <span className={`module-kpi-icon ${tone}`}><Icon size={23} /></span>
-      <div><small>{label}</small><strong>{value}</strong><span>{note}</span></div>
+      <div><small>{label}</small><strong>{value}</strong><span>{note}</span>{extra}</div>
     </article>
   )}</div>;
 }

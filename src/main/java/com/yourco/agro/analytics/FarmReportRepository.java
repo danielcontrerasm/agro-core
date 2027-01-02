@@ -1,6 +1,7 @@
 package com.yourco.agro.analytics;
 
 import com.yourco.agro.events.entity.EventType;
+import com.yourco.agro.farm.FarmBusinessDate;
 import com.yourco.agro.farm.entity.Block;
 import com.yourco.agro.monitoring.MonitoringRecordType;
 import org.springframework.data.jpa.repository.Query;
@@ -63,8 +64,8 @@ interface FarmReportRepository extends Repository<Block, Long> {
   // The whole history is needed: a later visit, even through an annulled one, closes the pending visit of its origin.
   @Query("""
     select new com.yourco.agro.analytics.FarmReportRepository$InspectionRow(
-      i.id, i.parentInspectionId, i.blockId, i.problemCode, p.name, p.active, i.inspectedAt, i.inspectedPlants,
-      i.affectedPlants, i.severityPercent, i.assessmentStatus, i.resolved, i.canceledAt,
+      i.id, i.parentInspectionId, i.blockId, i.problemCode, p.name, p.category, p.active, i.inspectedAt,
+      i.inspectedPlants, i.affectedPlants, i.severityPercent, i.assessmentStatus, i.resolved, i.canceledAt,
       coalesce(i.scheduledVisitDate, i.nextVisit))
     from PhytosanitaryInspection i join PhytosanitaryProblem p on p.code = i.problemCode
     join Block b on b.id = i.blockId
@@ -83,6 +84,32 @@ interface FarmReportRepository extends Repository<Block, Long> {
   BigDecimal sumAppliedWater(@Param("farmId") Long farmId, @Param("fieldId") Long fieldId, @Param("blockId") Long blockId,
                              @Param("start") Instant start, @Param("end") Instant end);
 
+  // Workers only see their own tasks, like in the task list. Canceled and withdrawn tasks are not pending work.
+  @Query("""
+    select new com.yourco.agro.analytics.FarmReportRepository$WorkRow(t.scheduledDate, t.blockId, t.status)
+    from FarmTask t join FarmMembership m on m.farmId = t.farmId and m.userId = :userId and m.status = 'ACTIVE'
+    left join Block b on b.id = t.blockId
+    where t.farmId = :farmId and t.scheduledDate between :from and :until
+      and (m.role <> 'WORKER' or t.assigneeId = m.userId)
+      and t.canceled = false and t.fertilizationCanceled = false
+      and (t.inspectionWorkActive is null or t.inspectionWorkActive = true or t.status = 'completed')
+      and (:fieldId is null or coalesce(t.fieldId, b.field.id) = :fieldId) and (:blockId is null or t.blockId = :blockId)
+    """)
+  List<WorkRow> findTasks(@Param("farmId") Long farmId, @Param("userId") Long userId, @Param("fieldId") Long fieldId,
+                          @Param("blockId") Long blockId, @Param("from") LocalDate from, @Param("until") LocalDate until);
+
+  @Query("""
+    select new com.yourco.agro.analytics.FarmReportRepository$WorkRow(a.scheduledFor, a.blockId, a.status)
+    from PreventiveMeasureAssignment a join Block b on b.id = a.blockId
+    where b.field.farm.id = :farmId and a.scheduledFor between :from and :until
+      and (:fieldId is null or b.field.id = :fieldId) and (:blockId is null or b.id = :blockId)
+    """)
+  List<WorkRow> findPreventiveWork(@Param("farmId") Long farmId, @Param("fieldId") Long fieldId, @Param("blockId") Long blockId,
+                                   @Param("from") LocalDate from, @Param("until") LocalDate until);
+
+  /** The block is null for tasks of a whole field. */
+  record WorkRow(LocalDate date, Long blockId, String status) {}
+
   record BlockRow(Long id, String code, String fieldName, Double areaHa) {}
 
   record HarvestRow(LocalDate harvestDate, Instant recordedAt, Long blockId, String fieldName, String unit,
@@ -92,7 +119,11 @@ interface FarmReportRepository extends Repository<Block, Long> {
 
   record EventRow(EventType type, Instant occurredAt) {}
 
-  record InspectionRow(Long id, Long parentId, Long blockId, String problemCode, String problemName, Boolean problemActive,
-                       Instant inspectedAt, Integer inspectedPlants, Integer affectedPlants, Double severityPercent,
-                       String assessmentStatus, Boolean resolved, Instant canceledAt, LocalDate dueDate) {}
+  record InspectionRow(Long id, Long parentId, Long blockId, String problemCode, String problemName, String problemCategory,
+                       Boolean problemActive, Instant inspectedAt, Integer inspectedPlants, Integer affectedPlants, Double severityPercent,
+                       String assessmentStatus, Boolean resolved, Instant canceledAt, LocalDate dueDate) {
+    LocalDate inspectedOn() {
+      return FarmBusinessDate.from(inspectedAt);
+    }
+  }
 }

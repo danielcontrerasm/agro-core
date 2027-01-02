@@ -4,7 +4,8 @@ import { pendingInspectionVisits, visitDueDate, type Inspection, type SanitaryPr
 import type { IrrigationData } from './irrigation.ts';
 import type { ProductionRecord } from './production.ts';
 import type { FinanceCategory, FinanceEntryData } from './costs.ts';
-import type { Block, FarmData, FieldEvent } from './types.ts';
+import type { PreventiveAssignment } from './preventive.ts';
+import type { Block, FarmData, FieldEvent, Task } from './types.ts';
 
 export interface ReportFilters { from: string; until: string; fieldId: number; blockId: number }
 export interface ReportActivity { harvests: number; irrigations: number; fertilizerApplications: number; inspections: number }
@@ -13,13 +14,25 @@ export interface ProductionTotals {
   achievementPercent: number | null; rejectedPercent: number | null; yieldPerHa: number | null;
 }
 export interface HealthTotals {
-  inspections: number; discarded: number; inspectedPlants: number; affectedPlants: number;
+  inspections: number; discarded: number; confirmed: number; inspectedPlants: number; affectedPlants: number;
   incidencePercent: number | null; averageSeverityPercent: number | null;
 }
 export interface UnitProduction { unit: string | null; current: ProductionTotals; previous: ProductionTotals }
 export interface BlockProduction {
   blockId: number | null; blockCode: string | null; fieldName: string | null; areaHa: number | null;
-  unit: string | null; totals: ProductionTotals;
+  unit: string | null; totals: ProductionTotals; previous: ProductionTotals;
+}
+export interface MonthIncidence { month: string; inspectedPlants: number; affectedPlants: number; incidencePercent: number | null }
+export interface WorkTotals {
+  scheduled: number; completed: number; started: number; pending: number; blocked: number; completedPercent: number | null;
+}
+export interface WorkReport {
+  current: WorkTotals; previous: WorkTotals;
+  blocks: { blockId: number; blockCode: string; fieldName: string; totals: WorkTotals; previous: WorkTotals }[];
+}
+export interface ReportMonth {
+  month: string; records: number; production: { unit: string | null; harvested: number; totals: ProductionTotals }[];
+  health: HealthTotals; tasks: WorkTotals; prevention: WorkTotals;
 }
 export interface FarmReport {
   farmId: number; from: string; until: string; previousFrom: string; previousUntil: string;
@@ -31,11 +44,14 @@ export interface FarmReport {
   };
   health: {
     current: HealthTotals; previous: HealthTotals;
-    problems: { problemCode: string; problemName: string; totals: HealthTotals }[];
-    blocks: { blockId: number; blockCode: string; fieldName: string; totals: HealthTotals }[];
+    problems: {
+      problemCode: string; problemName: string; category: SanitaryProblem['category'];
+      totals: HealthTotals; previous: HealthTotals; months: MonthIncidence[];
+    }[];
+    blocks: { blockId: number; blockCode: string; fieldName: string; totals: HealthTotals; previous: HealthTotals; months: MonthIncidence[] }[];
     overdueVisits: { inspectionId: number; blockId: number; blockCode: string; problemName: string; dueDate: string; daysOverdue: number }[];
   };
-  months: { month: string; records: number; production: { unit: string | null; harvested: number }[] }[];
+  months: ReportMonth[]; tasks: WorkReport; prevention: WorkReport;
 }
 
 interface FinanceTotals { expenses: number; income: number; margin: number; entryCount: number }
@@ -48,7 +64,7 @@ export interface FinanceReport {
 }
 
 const day = 86_400_000;
-const trendMonths = 6;
+export const trendMonths = 12;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const percent = (part: number, total: number) => total === 0 ? null : part * 100 / total;
 const daysBetween = (from: string, until: string) => Math.round((Date.parse(until) - Date.parse(from)) / day);
@@ -58,7 +74,7 @@ export function addDays(date: string, days: number) {
   return new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
 }
 
-function addMonths(month: string, months: number) {
+export function addMonths(month: string, months: number) {
   const [year, value] = month.split('-').map(Number);
   return new Date(Date.UTC(year, value - 1 + months, 1)).toISOString().slice(0, 7);
 }
@@ -127,9 +143,21 @@ function healthTotals(visits: Inspection[]): HealthTotals {
   const inspectedPlants = sum(assessed.map(visit => visit.inspectedPlants));
   const affectedPlants = sum(assessed.map(visit => visit.affectedPlants));
   return {
-    inspections: visits.length, discarded: visits.length - assessed.length, inspectedPlants, affectedPlants,
+    inspections: visits.length, discarded: visits.length - assessed.length,
+    confirmed: assessed.filter(visit => visit.assessmentStatus === 'CONFIRMED').length, inspectedPlants, affectedPlants,
     incidencePercent: percent(affectedPlants, inspectedPlants),
     averageSeverityPercent: assessed.length ? sum(assessed.map(visit => visit.severityPercent)) / assessed.length : null,
+  };
+}
+
+type WorkRecord = { date: string; blockId?: number; status: string };
+
+function workTotals(rows: WorkRecord[]): WorkTotals {
+  const count = (...statuses: string[]) => rows.filter(row => statuses.includes(row.status)).length;
+  const completed = count('completed', 'COMPLETED');
+  return {
+    scheduled: rows.length, completed, started: count('progress', 'review', 'IN_PROGRESS'), pending: count('pending', 'PLANNED'),
+    blocked: count('blocked'), completedPercent: percent(completed, rows.length),
   };
 }
 
@@ -141,10 +169,11 @@ function groupBy<T>(rows: T[], key: (row: T) => string) {
 
 export interface DemoRecords {
   data: FarmData; harvests: ProductionRecord[]; inspections: Inspection[]; problems: SanitaryProblem[]; irrigation: IrrigationData;
+  tasks: Task[]; prevention: PreventiveAssignment[];
 }
 
 /** Local counterpart of the server report, for the demonstration records kept in the browser. */
-export function demoFarmReport({ data, harvests, inspections, problems, irrigation }: DemoRecords, filters: ReportFilters,
+export function demoFarmReport({ data, harvests, inspections, problems, irrigation, tasks, prevention }: DemoRecords, filters: ReportFilters,
   today = reportToday()): FarmReport {
   const { from, until, fieldId, blockId } = filters;
   const previous = previousPeriod(from, until);
@@ -170,7 +199,8 @@ export function demoFarmReport({ data, harvests, inspections, problems, irrigati
 
   const scopedInspections = inspections.filter(visit => blocks.has(visit.blockId));
   const visits = scopedInspections.filter(visit => !visit.canceledAt);
-  const currentVisits = visits.filter(visit => inPeriod(businessDateOf(visit.inspectedAt)));
+  const visitsWhere = (rows: Inspection[], includes: (date: string) => boolean) => rows.filter(visit => includes(businessDateOf(visit.inspectedAt)));
+  const currentVisits = visitsWhere(visits, inPeriod);
   const pending = pendingInspectionVisits(scopedInspections, problems);
 
   const events = data.events.filter(event => blocks.has((event.block ?? event.row?.block)?.id ?? 0));
@@ -193,6 +223,28 @@ export function demoFarmReport({ data, harvests, inspections, problems, irrigati
   const appliedWater = (includes: (date: string) => boolean) => sum(irrigation.executions
     .filter(execution => planIds.has(execution.planId) && includes(businessDateOf(execution.startedAt))).map(execution => execution.volumeM3));
   const lastMonth = until.slice(0, 7);
+  const months = monthsBetween(addMonths(lastMonth, 1 - trendMonths), lastMonth);
+  const inMonth = (month: string) => (date: string) => date.startsWith(month) && date <= until;
+  const monthlyIncidence = (rows: Inspection[]) => months.map((month): MonthIncidence => {
+    const { inspectedPlants, affectedPlants, incidencePercent } = healthTotals(visitsWhere(rows, inMonth(month)));
+    return { month, inspectedPlants, affectedPlants, incidencePercent };
+  });
+  const historyVisits = visitsWhere(visits, date => date <= until && (date >= months[0] || date >= previous.from));
+
+  const scheduledTasks: WorkRecord[] = tasks.filter(task => !task.canceled && !task.fertilizationCanceled
+    && (task.inspectionWorkActive !== false || task.status === 'completed')
+    && (blockId ? task.blockId === blockId : task.blockId != null ? blocks.has(task.blockId)
+      : data.fields.some(field => field.id === task.fieldId && (!fieldId || field.id === fieldId))));
+  const measures: WorkRecord[] = prevention.filter(item => blocks.has(item.blockId))
+    .map(item => ({ date: item.scheduledFor, blockId: item.blockId, status: item.status }));
+  const workWhere = (rows: WorkRecord[], includes: (date: string) => boolean) => workTotals(rows.filter(row => includes(row.date)));
+  const work = (rows: WorkRecord[]): WorkReport => ({
+    current: workWhere(rows, inPeriod), previous: workWhere(rows, inPrevious),
+    blocks: [...blocks.values()].map(block => {
+      const ofBlock = rows.filter(row => row.blockId === block.id);
+      return { blockId: block.id, blockCode: block.code, fieldName: block.field.name, totals: workWhere(ofBlock, inPeriod), previous: workWhere(ofBlock, inPrevious) };
+    }),
+  });
 
   return {
     farmId: data.farms[0]?.id ?? 0, from, until, previousFrom: previous.from, previousUntil: previous.until,
@@ -203,10 +255,11 @@ export function demoFarmReport({ data, harvests, inspections, problems, irrigati
         unit, current: productionTotals(current.filter(row => row.unit === unit), blocks),
         previous: productionTotals(former.filter(row => row.unit === unit), blocks),
       })),
-      blocks: groupBy(current, row => JSON.stringify([row.blockId, row.fieldName, row.unit])).map(rows => {
+      blocks: groupBy([...current, ...former], row => JSON.stringify([row.blockId, row.fieldName, row.unit])).map(rows => {
         const block = blocks.get(rows[0].blockId ?? 0);
         return { blockId: rows[0].blockId, blockCode: block?.code ?? null, fieldName: rows[0].fieldName, areaHa: block?.areaHa ?? null,
-          unit: rows[0].unit, totals: productionTotals(rows, blocks) };
+          unit: rows[0].unit, totals: productionTotals(rows.filter(row => inPeriod(row.date)), blocks),
+          previous: productionTotals(rows.filter(row => inPrevious(row.date)), blocks) };
       }).sort((first, second) => compareUnits(first.unit, second.unit) || second.totals.harvested - first.totals.harvested),
       quality: groupBy(current, row => JSON.stringify([row.unit, row.grade])).map(rows => ({
         grade: rows[0].grade, unit: rows[0].unit, records: rows.length, harvested: sum(rows.map(row => row.harvested)),
@@ -214,23 +267,34 @@ export function demoFarmReport({ data, harvests, inspections, problems, irrigati
     },
     health: {
       current: healthTotals(currentVisits),
-      previous: healthTotals(visits.filter(visit => inPrevious(businessDateOf(visit.inspectedAt)))),
-      problems: groupBy(currentVisits, visit => visit.problemCode)
-        .map(rows => ({ problemCode: rows[0].problemCode, problemName: rows[0].problemName, totals: healthTotals(rows) }))
+      previous: healthTotals(visitsWhere(visits, inPrevious)),
+      problems: groupBy(historyVisits, visit => visit.problemCode)
+        .map(rows => ({ problemCode: rows[0].problemCode, problemName: rows[0].problemName,
+          category: problems.find(problem => problem.code === rows[0].problemCode)?.category ?? 'DISEASE',
+          totals: healthTotals(visitsWhere(rows, inPeriod)), previous: healthTotals(visitsWhere(rows, inPrevious)), months: monthlyIncidence(rows) }))
         .sort((first, second) => (second.totals.incidencePercent ?? -1) - (first.totals.incidencePercent ?? -1)
           || first.problemName.localeCompare(second.problemName, 'es')),
-      blocks: [...blocks.values()].map(block => ({ blockId: block.id, blockCode: block.code, fieldName: block.field.name,
-        totals: healthTotals(currentVisits.filter(visit => visit.blockId === block.id)) })),
+      blocks: [...blocks.values()].map(block => {
+        const ofBlock = visits.filter(visit => visit.blockId === block.id);
+        return { blockId: block.id, blockCode: block.code, fieldName: block.field.name, totals: healthTotals(visitsWhere(ofBlock, inPeriod)),
+          previous: healthTotals(visitsWhere(ofBlock, inPrevious)), months: monthlyIncidence(ofBlock) };
+      }),
       overdueVisits: scopedInspections.filter(visit => pending.has(visit.id) && visitDueDate(visit) < today)
         .sort((first, second) => visitDueDate(first).localeCompare(visitDueDate(second)) || first.id - second.id)
         .map(visit => ({ inspectionId: visit.id, blockId: visit.blockId, blockCode: blocks.get(visit.blockId)!.code,
           problemName: visit.problemName, dueDate: visitDueDate(visit), daysOverdue: daysBetween(visitDueDate(visit), today) })),
     },
-    months: monthsBetween(addMonths(lastMonth, 1 - trendMonths), lastMonth).map(month => {
-      const rows = cuts.filter(row => row.date.startsWith(month) && row.date <= until);
+    tasks: work(scheduledTasks), prevention: work(measures),
+    months: months.map(month => {
+      const rows = cuts.filter(row => inMonth(month)(row.date));
       return { month, records: recordDates.filter(date => date.startsWith(month)).length,
         production: [...new Set(rows.map(row => row.unit))].sort(compareUnits)
-          .map(unit => ({ unit, harvested: sum(rows.filter(row => row.unit === unit).map(row => row.harvested)) })) };
+          .map(unit => {
+            const totals = productionTotals(rows.filter(row => row.unit === unit), blocks);
+            return { unit, harvested: totals.harvested, totals };
+          }),
+        health: healthTotals(visitsWhere(visits, inMonth(month))), tasks: workWhere(scheduledTasks, inMonth(month)),
+        prevention: workWhere(measures, inMonth(month)) };
     }),
   };
 }

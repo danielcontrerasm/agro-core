@@ -75,8 +75,7 @@ export interface FinanceMonth {
   entries: FinanceEntry[];
 }
 
-const cop = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', currencyDisplay: 'code', minimumFractionDigits: 0, maximumFractionDigits: 2 });
-export const formatCop = (amount: number) => cop.format(amount);
+export { formatCop } from './domain';
 
 export const financeApi = {
   async month(farmId: number, month: string) {

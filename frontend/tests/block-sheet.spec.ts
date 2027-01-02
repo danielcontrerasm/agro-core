@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { emptyHealth, emptyWork } from './support/report-fixture';
 
 const section = (page: Page, name: string) => page.getByLabel('Secciones').getByRole('button', { name, exact: true });
 const metric = (page: Page, label: string) =>
@@ -10,7 +11,6 @@ const fitsTheWindow = (page: Page) => page.evaluate(() => document.documentEleme
 async function mockFarm(page: Page, role: 'ADMIN' | 'WORKER') {
   const state = { sheetFails: false, requested: [] as string[] };
   const field = { id: 1, name: 'Campo QA', farm: { id: 1, name: 'Finca QA' } };
-  const totals = { inspections: 0, discarded: 0, inspectedPlants: 0, affectedPlants: 0, incidencePercent: null, averageSeverityPercent: null };
   const activity = { harvests: 0, inspections: 0, irrigations: 2, fertilizerApplications: 1 };
   await page.addInitScript(() => sessionStorage.setItem('agrovision.live', 'true'));
   await page.route('**/api/v1/**', async route => {
@@ -29,8 +29,8 @@ async function mockFarm(page: Page, role: 'ADMIN' | 'WORKER') {
         block: { blockId, blockCode: blockId === 7 ? 'N' : 'S', fieldName: 'Campo QA', crop: 'Banano', variety: null, areaHa: null, rows: 0, plantsEstimated: null } };
     }
     if (url.pathname.endsWith('/farm-report')) body = { farmId: 1, ...period, previousFrom: period.from, previousUntil: period.until, activity, previousActivity: activity,
-      months: [], production: { units: [], blocks: [], quality: [] }, water: { appliedVolumeM3: 12, previousAppliedVolumeM3: 10 },
-      health: { current: totals, previous: totals, problems: [], blocks: [], overdueVisits: [] } };
+      months: [], tasks: emptyWork, prevention: emptyWork, production: { units: [], blocks: [], quality: [] }, water: { appliedVolumeM3: 12, previousAppliedVolumeM3: 10 },
+      health: { current: emptyHealth, previous: emptyHealth, problems: [], blocks: [], overdueVisits: [] } };
     if (url.pathname.endsWith('/finances/report')) {
       const totals = { income: 0, expenses: 50000, margin: -50000, entryCount: 1 };
       body = { farmId: 1, ...period, currency: 'COP', totals, previousTotals: totals, unassignedTotals: totals, expensesByCategory: [], blockMargins: [], months: [] };

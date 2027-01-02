@@ -13,6 +13,10 @@ class ReportAccess {
     this.access = access;
   }
 
+  Long userId() {
+    return access.userId();
+  }
+
   /** Requires membership of the farm and hides the locations of other farms. A null location covers the whole farm. */
   void require(Long farmId, Long fieldId, Long blockId) {
     access.require(farmId, false);
